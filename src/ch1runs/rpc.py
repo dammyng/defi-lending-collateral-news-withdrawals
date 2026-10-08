@@ -1,0 +1,294 @@
+"""JSON-RPC client with batching, rate limiting, retries and error classes.
+
+Works with any Ethereum endpoint (own Erigon or Geth node, Alchemy, Infura,
+QuickNode...). Historical eth_call needs an archive node.
+"""
+
+from __future__ import annotations
+
+import itertools
+import json
+import logging
+import random
+import re
+import time
+from collections.abc import Sequence
+from typing import Any
+from urllib.parse import urlsplit
+
+import httpx
+
+from ch1runs import __version__
+from ch1runs.util import chunked, to_hex
+
+log = logging.getLogger("ch1runs.rpc")
+
+
+class RpcError(Exception):
+    """A JSON-RPC error that retrying will not fix."""
+
+    def __init__(self, message: str, code: int | None = None, data: Any = None, method: str | None = None):
+        super().__init__(message)
+        self.code, self.data, self.method = code, data, method
+
+
+class TransientRpcError(RpcError):
+    """Rate limits, timeouts, 5xx: retried with backoff."""
+
+
+class LogRangeTooLarge(RpcError):
+    """eth_getLogs asked for too many blocks or results; the caller splits the range."""
+
+    def __init__(self, message: str, suggested: tuple[int, int] | None = None, **kw: Any):
+        super().__init__(message, **kw)
+        self.suggested = suggested
+
+
+class ArchiveStateMissing(RpcError):
+    """The endpoint has no state for the requested block: an archive node is needed."""
+
+
+_RANGE = re.compile(
+    r"more than \d+ results|query returned more than|log response size|block range|"
+    r"range (is )?too (large|wide|big)|too many (logs|results|blocks)|limit the query|"
+    r"exceed(s|ed)? (the )?(max|maximum|limit)|response (is )?too (big|large)|query timeout|"
+    r"timed out|range too large|10,?000",
+    re.I,
+)
+_RATE = re.compile(
+    r"rate limit|too many requests|capacity|compute units|throughput|quota|request limit|"
+    r"daily limit|credits|try again|temporarily unavailable|overloaded",
+    re.I,
+)
+_ARCHIVE = re.compile(r"missing trie node|header not found|state (is )?not available|pruned|historical state", re.I)
+_SUGGESTED = re.compile(r"\[\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+)\s*\]")
+
+
+def redact(url: str) -> str:
+    """Keep scheme and host only; API keys often sit in the path or query."""
+    parts = urlsplit(url)
+    host = parts.hostname or "?"
+    return f"{parts.scheme}://{host}" + (f":{parts.port}" if parts.port else "")
+
+
+def classify(error: dict[str, Any], method: str) -> RpcError:
+    code = error.get("code")
+    message = str(error.get("message", ""))
+    data = error.get("data")
+    text = f"{message} {data if data is not None else ''}"
+    if method == "eth_getLogs" and _RANGE.search(text):
+        hint = _SUGGESTED.search(text)
+        suggested = (int(hint.group(1), 16), int(hint.group(2), 16)) if hint else None
+        return LogRangeTooLarge(message, suggested=suggested, code=code, data=data, method=method)
+    if code == 429 or _RATE.search(text) or (code == -32005 and "result" not in text.lower()):
+        return TransientRpcError(message, code=code, data=data, method=method)
+    if _ARCHIVE.search(text):
+        return ArchiveStateMissing(
+            f"{message} (the endpoint has no state for that block; use an archive node)",
+            code=code, data=data, method=method,
+        )
+    if code in (-32603, -32000) and re.search(r"internal|unavailable|timeout|busy", text, re.I):
+        return TransientRpcError(message, code=code, data=data, method=method)
+    return RpcError(message, code=code, data=data, method=method)
+
+
+class RateLimiter:
+    """Spaces requests so that, on average, at most `per_second` calls go out.
+
+    A JSON-RPC batch of n calls counts as n, because hosted providers meter
+    each call in a batch separately (compute units, credits or requests).
+    """
+
+    def __init__(self, per_second: float):
+        self.interval = 1.0 / per_second if per_second > 0 else 0.0
+        self._next = 0.0
+
+    def wait(self, calls: int = 1) -> None:
+        if not self.interval:
+            return
+        now = time.monotonic()
+        if now < self._next:
+            time.sleep(self._next - now)
+            now = self._next
+        self._next = now + self.interval * max(1, calls)
+
+
+class RpcClient:
+    def __init__(
+        self,
+        url: str | None,
+        *,
+        max_rps: float = 10.0,
+        max_batch: int = 50,
+        timeout: float = 90.0,
+        max_retries: int = 8,
+    ):
+        if not url:
+            raise SystemExit("ETH_RPC_URL is not set: copy .env.example to .env and add an archive endpoint.")
+        self.url = url
+        self.host = redact(url)
+        self.max_batch = max(1, int(max_batch))
+        self.max_retries = int(max_retries)
+        self._http = httpx.Client(
+            timeout=httpx.Timeout(timeout, connect=30.0),
+            headers={"Content-Type": "application/json", "User-Agent": f"ch1runs/{__version__}"},
+        )
+        self._limiter = RateLimiter(max_rps)
+        self._ids = itertools.count(1)
+        self.requests_sent = 0
+        self.calls_made = 0
+
+    @classmethod
+    def from_settings(cls, settings: Any) -> RpcClient:
+        r = settings.rpc
+        return cls(r.url, max_rps=r.max_requests_per_second, max_batch=r.max_batch_size,
+                   timeout=r.timeout_seconds, max_retries=r.max_retries)
+
+    def close(self) -> None:
+        self._http.close()
+
+    def __enter__(self) -> RpcClient:
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        self.close()
+
+    # ------------------------------------------------------------------ transport
+    def _backoff(self, attempt: int) -> None:
+        time.sleep(min(60.0, 2.0 ** attempt) * (0.5 + random.random()))
+
+    def _post(self, payload: Any) -> Any:
+        err: RpcError | None = None
+        weight = len(payload) if isinstance(payload, list) else 1
+        for attempt in range(self.max_retries + 1):
+            self._limiter.wait(weight)
+            self.requests_sent += 1
+            try:
+                response = self._http.post(self.url, content=json.dumps(payload))
+            except (httpx.TimeoutException, httpx.TransportError) as exc:
+                err = TransientRpcError(f"transport error: {type(exc).__name__}")
+            else:
+                if response.status_code == 429 or response.status_code >= 500:
+                    err = TransientRpcError(f"HTTP {response.status_code}")
+                else:
+                    try:
+                        return response.json()
+                    except ValueError:
+                        if response.status_code >= 400:
+                            raise RpcError(f"HTTP {response.status_code}: {response.text[:300]}") from None
+                        err = TransientRpcError("response was not JSON")
+            if attempt < self.max_retries:
+                log.debug("retrying after %s (attempt %d)", err, attempt + 1)
+                self._backoff(attempt)
+        assert err is not None
+        raise err
+
+    # ------------------------------------------------------------------ calls
+    def call(self, method: str, params: list[Any]) -> Any:
+        for attempt in range(self.max_retries + 1):
+            response = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params})
+            if isinstance(response, list):
+                response = response[0] if response else {}
+            self.calls_made += 1
+            if response.get("error"):
+                exc = classify(response["error"], method)
+                if isinstance(exc, TransientRpcError) and attempt < self.max_retries:
+                    self._backoff(attempt)
+                    continue
+                raise exc
+            return response.get("result")
+        raise TransientRpcError(f"{method}: retries exhausted")
+
+    def batch(self, requests: Sequence[tuple[str, list[Any]]]) -> list[Any]:
+        """Send many calls as JSON-RPC batches; results come back in request order."""
+        results: list[Any] = [None] * len(requests)
+        pending = list(range(len(requests)))
+        last_error: RpcError | None = None
+        for attempt in range(self.max_retries + 1):
+            retry: list[int] = []
+            for group in chunked(pending, self.max_batch):
+                payload = [{"jsonrpc": "2.0", "id": i, "method": requests[i][0], "params": requests[i][1]}
+                           for i in group]
+                response = self._post(payload)
+                self.calls_made += len(group)
+                if isinstance(response, dict):
+                    # The provider refused the batch as a whole (too large or unsupported).
+                    exc = classify(response.get("error") or {}, "batch")
+                    if isinstance(exc, TransientRpcError):
+                        retry.extend(group)
+                        last_error = exc
+                        continue
+                    for i in group:
+                        results[i] = self.call(*requests[i])
+                    continue
+                by_id = {item.get("id"): item for item in response if isinstance(item, dict)}
+                for i in group:
+                    item = by_id.get(i)
+                    if item is None:
+                        retry.append(i)
+                        last_error = TransientRpcError("missing item in batch response")
+                    elif item.get("error"):
+                        exc = classify(item["error"], requests[i][0])
+                        if isinstance(exc, TransientRpcError):
+                            retry.append(i)
+                            last_error = exc
+                        else:
+                            raise exc
+                    else:
+                        results[i] = item.get("result")
+            if not retry:
+                return results
+            pending = retry
+            if attempt < self.max_retries:
+                self._backoff(attempt)
+        raise last_error or TransientRpcError("batch retries exhausted")
+
+    # ------------------------------------------------------------------ helpers
+    def chain_id(self) -> int:
+        return int(self.call("eth_chainId", []), 16)
+
+    def head(self, tag: str = "finalized") -> tuple[int, int]:
+        """(number, timestamp) of the block at `tag`; falls back to latest - 64 if the tag is unsupported."""
+        try:
+            header = self.call("eth_getBlockByNumber", [tag, False])
+        except RpcError:
+            header = None
+        if not header:
+            latest = int(self.call("eth_blockNumber", []), 16) - 64
+            log.warning("the endpoint does not support the %r block tag; using latest - 64 (block %d)", tag, latest)
+            header = self.call("eth_getBlockByNumber", [to_hex(latest), False])
+        return int(header["number"], 16), int(header["timestamp"], 16)
+
+    def batch_supported(self) -> bool:
+        """True if the endpoint answers a two-call JSON-RPC batch with a list of two results."""
+        payload = [{"jsonrpc": "2.0", "id": 1, "method": "eth_chainId", "params": []},
+                   {"jsonrpc": "2.0", "id": 2, "method": "eth_blockNumber", "params": []}]
+        response = self._post(payload)
+        return (isinstance(response, list) and len(response) == 2
+                and all(isinstance(r, dict) and "result" in r for r in response))
+
+    def block_timestamps(self, numbers: Sequence[int]) -> dict[int, int]:
+        reqs = [("eth_getBlockByNumber", [to_hex(n), False]) for n in numbers]
+        out: dict[int, int] = {}
+        for n, header in zip(numbers, self.batch(reqs), strict=True):
+            if not header:
+                raise RpcError(f"block {n} not found (beyond the head?)")
+            out[n] = int(header["timestamp"], 16)
+        return out
+
+    def get_logs(self, addresses: Sequence[str], from_block: int, to_block: int) -> list[dict[str, Any]]:
+        params = [{"address": list(addresses), "fromBlock": to_hex(from_block), "toBlock": to_hex(to_block)}]
+        try:
+            return self.call("eth_getLogs", params) or []
+        except TransientRpcError as exc:
+            # A query that keeps timing out is almost always too wide.
+            raise LogRangeTooLarge(f"eth_getLogs kept failing ({exc}); splitting the range") from exc
+
+    def eth_call(self, to: str, data: str, block: int) -> str:
+        return self.call("eth_call", [{"to": to, "data": data}, to_hex(block)])
+
+    def eth_call_many(self, calls: Sequence[tuple[str, str, int]]) -> list[str]:
+        return self.batch([("eth_call", [{"to": to, "data": data}, to_hex(block)]) for to, data, block in calls])
+
+    def get_code(self, address: str, block: int) -> str:
+        return self.call("eth_getCode", [address, to_hex(block)])

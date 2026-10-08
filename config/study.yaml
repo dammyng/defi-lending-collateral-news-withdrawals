@@ -1,0 +1,50 @@
+# Study-wide settings for the Chapter 1 pipeline.
+# Source of truth for the design: "Experimental design v2" (5 Oct 2026).
+# All times are UTC. All dates are inclusive.
+
+study:
+  title: "Liquidity buffers and run incentives in decentralised lending"
+  design: "Experimental design v2, 5 Oct 2026 (OSF link added at gate G0)"
+
+chain:
+  chain_id: 1
+  name: ethereum-mainnet
+
+# Analysis windows, for the analysis chunks (11 and 12). Extraction never filters
+# on them, and the code that extracts data never looks at outcomes.
+windows:
+  pilot:        {start: 2023-10-01, end: 2024-03-31}
+  confirmatory: {start: 2024-04-01, end: 2026-09-30}
+  prospective:  {start: 2026-10-17, end: 2027-03-31}
+
+extraction:
+  # Event logs and the hour index start early enough to rebuild every balance
+  # from each market's first block (Aave v3 Core launched 27 Jan 2023).
+  history_start: 2023-01-01
+  # Hourly contract state (R05) starts with the pilot window.
+  state_start: 2023-10-01
+  # Last day extracted. Set to 2027-03-31 for the prospective run (week 26).
+  end: 2026-09-30
+  # Spacing of the hour index (R01). Keep 60: later steps read the hourly table.
+  # For episodes use `ch1runs hours --grid-minutes 5`, which writes a separate table.
+  grid_minutes: 60
+  # Only blocks at or below this tag are used, so no row can change after a reorganisation.
+  finality: finalized
+
+rpc:
+  # Endpoint comes from the ETH_RPC_URL environment variable (see .env.example), never from this file.
+  # Calls per second, counting every call inside a JSON-RPC batch (RPC_MAX_RPS overrides it).
+  max_calls_per_second: 10
+  max_batch_size: 50
+  timeout_seconds: 90
+  max_retries: 8
+  logs:
+    initial_block_range: 2000
+    max_block_range: 20000
+    min_block_range: 1
+    target_logs_per_request: 5000
+    max_addresses_per_request: 250
+  multicall:
+    address: "0xcA11bde05977b3631167028862bE2a173976CA11"   # Multicall3, deployed on mainnet in 2022
+    max_calls_per_multicall: 150
+    hours_per_batch: 24

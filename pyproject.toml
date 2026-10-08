@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ch1runs"
+version = "0.1.0"
+description = "Data pipeline for Chapter 1: liquidity buffers and run incentives in decentralised lending."
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.11"
+authors = [{ name = "KD" }]
+keywords = ["DeFi", "Aave", "bank runs", "global games", "Ethereum", "reproducibility"]
+classifiers = [
+  "Programming Language :: Python :: 3",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Topic :: Scientific/Engineering",
+]
+dependencies = [
+  "httpx>=0.27,<1",
+  "eth-abi>=5.1",
+  "eth-utils>=4",
+  "eth-hash[pycryptodome]>=0.7",
+  "pyarrow>=16",
+  "numpy>=1.26",
+  "pyyaml>=6",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+analysis = ["duckdb>=1.0"]
+
+[project.scripts]
+ch1runs = "ch1runs.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 120
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP", "SIM", "RUF"]
+
+[tool.ruff.lint.per-file-ignores]
+# Solidity event declarations and test fixtures are kept on one line each.
+"src/ch1runs/events_aave.py" = ["E501"]
+"tests/*" = ["E501"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["ch1runs"]
+known-local-folder = ["conftest"]

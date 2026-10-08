@@ -1,0 +1,48 @@
+# Lending markets covered by chunks 1-3.
+#
+# Each market is rooted in its PoolAddressesProvider. `ch1runs registry` reads the
+# pool and configurator back from the provider on-chain and stops if they disagree
+# with this file. The oracle may have changed since: a mismatch only warns, because
+# oracles are followed through the provider's events.
+#
+# Sources (opened 7 Oct 2026):
+#   Aave:  https://github.com/bgd-labs/aave-address-book (src/AaveV3Ethereum.sol, src/AaveV3EthereumLido.sol)
+#   Spark: https://github.com/sparkdotfi/spark-address-registry (src/SparkLend.sol)
+#
+# Compound v3 (chunk 4) is added here when its extractor exists.
+
+markets:
+  aave_core:
+    family: aave_v3
+    label: Aave v3 Ethereum Core
+    design_role: primary
+    pool_addresses_provider: "0x2f39d218133AFaB8F2B819B1066c7E434Ad94E9e"
+    pool: "0x87870Bca3F3fD6335C3F4ce8392D69350B4fA4E2"
+    pool_configurator: "0x64b761D848206f447Fe2dd461b0c635Ec39EbB27"
+    oracle: "0x54586bE62E3c3580375aE3723C145253060Ca0C2"
+    # Leave null to find the deployment block by searching eth_getCode (needs an archive node).
+    deploy_block: null
+
+  aave_prime:
+    family: aave_v3
+    label: Aave v3 Ethereum Prime (formerly the Lido market)
+    design_role: primary
+    pool_addresses_provider: "0xcfBf336fe147D643B9Cb705648500e101504B16d"
+    pool: "0x4e033931ad43597d96D6bcc25c280717730B58B1"
+    pool_configurator: "0x342631c6CeFC9cfbf97b2fe4aa242a236e1fd517"
+    oracle: "0xE3C061981870C0C7b1f3C4F4bB36B95f1F260BE6"
+    deploy_block: null
+
+  sparklend:
+    family: aave_v3
+    label: SparkLend (Aave v3 fork)
+    design_role: replication
+    pool_addresses_provider: "0x02C3eA4e34C0cBd694D2adFa2c690EECbC1793eE"
+    pool: "0xC13e21B648A5Ee794902342038FF3aDAB66BE987"
+    pool_configurator: "0x542DBa469bdE58FAeE189ffB60C6b49CE60E0738"
+    oracle: "0x8105f69D9C41644c6A0803fDA7D03Aa70996cFD9"
+    deploy_block: null
+
+# Used only if the deployment search fails (for example on a non-archive node).
+# Block 16,000,000 (19 Nov 2022) precedes all three markets.
+registry_scan_fallback_block: 16000000

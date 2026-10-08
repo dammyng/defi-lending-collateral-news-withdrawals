@@ -1,0 +1,143 @@
+"""Small helpers shared by every chunk: time, months, hex and naming."""
+
+from __future__ import annotations
+
+import datetime as dt
+import logging
+import re
+from collections.abc import Iterable
+
+UTC = dt.UTC
+ZERO_ADDRESS = "0x" + "0" * 40
+
+# The Merge (first proof-of-stake block). After it, block timestamps move in
+# 12-second slots, which the hour index relies on for its fast path.
+MERGE_BLOCK = 15_537_394
+MERGE_TIMESTAMP = 1_663_224_179
+SLOT_SECONDS = 12
+
+log = logging.getLogger("ch1runs")
+
+
+def setup_logging(verbose: int = 0) -> None:
+    level = logging.DEBUG if verbose > 0 else logging.INFO
+    logging.basicConfig(
+        level=level,
+        format="%(asctime)s %(levelname)-7s %(message)s",
+        datefmt="%Y-%m-%d %H:%M:%S",
+    )
+
+
+# --------------------------------------------------------------------------- time
+
+def parse_date(value: str | dt.date) -> dt.date:
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    return dt.date.fromisoformat(str(value))
+
+
+def midnight_utc(day: dt.date) -> dt.datetime:
+    return dt.datetime(day.year, day.month, day.day, tzinfo=UTC)
+
+
+def to_unix(moment: dt.datetime) -> int:
+    if moment.tzinfo is None:
+        raise ValueError("naive datetime; every time in this project is UTC")
+    return int(moment.timestamp())
+
+
+def from_unix(seconds: int) -> dt.datetime:
+    return dt.datetime.fromtimestamp(int(seconds), tz=UTC)
+
+
+def iso(seconds: int) -> str:
+    return from_unix(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def month_key(seconds: int) -> str:
+    return from_unix(seconds).strftime("%Y-%m")
+
+
+def month_start(month: str) -> dt.datetime:
+    year, mon = (int(x) for x in month.split("-"))
+    return dt.datetime(year, mon, 1, tzinfo=UTC)
+
+
+def next_month_start(month: str) -> dt.datetime:
+    start = month_start(month)
+    if start.month == 12:
+        return start.replace(year=start.year + 1, month=1)
+    return start.replace(month=start.month + 1)
+
+
+def iter_months(first: dt.date, last: dt.date) -> list[str]:
+    """Months touched by the inclusive date range [first, last], as 'YYYY-MM'."""
+    if last < first:
+        return []
+    out, cur = [], dt.date(first.year, first.month, 1)
+    while cur <= last:
+        out.append(cur.strftime("%Y-%m"))
+        cur = dt.date(cur.year + (cur.month == 12), cur.month % 12 + 1, 1)
+    return out
+
+
+def boundary_grid(start: dt.datetime, stop: dt.datetime, minutes: int) -> list[int]:
+    """Unix times from start to stop inclusive, every `minutes`."""
+    if 60 % minutes and minutes % 60:
+        raise ValueError("grid_minutes must divide an hour or be a whole number of hours")
+    step = minutes * 60
+    first, last = to_unix(start), to_unix(stop)
+    if first % step:
+        raise ValueError("grid start must sit on the grid")
+    return list(range(first, last + 1, step))
+
+
+# --------------------------------------------------------------------------- hex
+
+def to_hex(n: int) -> str:
+    return hex(int(n))
+
+
+def hex_to_int(value: str | int | None) -> int | None:
+    if value is None:
+        return None
+    if isinstance(value, int):
+        return value
+    return int(value, 16)
+
+
+def norm_address(address: str) -> str:
+    a = address.strip().lower()
+    if not re.fullmatch(r"0x[0-9a-f]{40}", a):
+        raise ValueError(f"not an address: {address!r}")
+    return a
+
+
+def chunked(items: list, size: int) -> Iterable[list]:
+    for i in range(0, len(items), size):
+        yield items[i : i + size]
+
+
+# --------------------------------------------------------------------------- names
+
+_SNAKE_1 = re.compile(r"(.)([A-Z][a-z]+)")
+_SNAKE_2 = re.compile(r"([a-z0-9])([A-Z])")
+
+
+def snake(name: str) -> str:
+    """camelCase to snake_case: onBehalfOf -> on_behalf_of, useATokens -> use_a_tokens."""
+    s = _SNAKE_1.sub(r"\1_\2", name)
+    s = _SNAKE_2.sub(r"\1_\2", s)
+    return s.lower()
+
+
+def bytes32_text(value: str) -> str:
+    """Render a bytes32 hex id as text when it is printable ASCII (e.g. 'POOL')."""
+    raw = bytes.fromhex(value[2:]).rstrip(b"\x00")
+    try:
+        text = raw.decode("ascii")
+    except UnicodeDecodeError:
+        return value
+    return text if text.isprintable() and text else value

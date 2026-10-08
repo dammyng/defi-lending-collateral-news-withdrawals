@@ -1,0 +1,24 @@
+# Secrets
+.env
+
+# Data and generated reports: rebuilt by the pipeline, deposited separately (see README)
+data/*
+!data/README.md
+reports/*
+!reports/README.md
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+build/
+dist/
+
+# OS and editors
+.DS_Store
+.idea/
+.vscode/
+*.tmp

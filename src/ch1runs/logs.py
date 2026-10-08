@@ -1,0 +1,196 @@
+"""Chunk 2: raw event logs by market and month (data/source/logs).
+
+eth_getLogs is asked for every address of a market at once, over block ranges
+that adapt to the provider: a range that returns too many logs (or that the
+provider refuses) is halved, a sparse one is widened. Logs are stored exactly
+as returned, one Parquet file per market and month, before any decoding.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterable, Sequence
+from typing import Any
+
+import numpy as np
+import pyarrow as pa
+
+from ch1runs.rpc import LogRangeTooLarge
+from ch1runs.storage import sha256_text
+from ch1runs.timeindex import TABLE as R01
+from ch1runs.util import (
+    chunked,
+    hex_to_int,
+    month_start,
+    next_month_start,
+    to_unix,
+)
+
+log = logging.getLogger("ch1runs.logs")
+
+TABLE = "source/logs"
+
+SCHEMA = pa.schema(
+    [
+        pa.field("block_number", pa.int64(), nullable=False),
+        pa.field("block_hash", pa.string()),
+        pa.field("transaction_hash", pa.string(), nullable=False),
+        pa.field("transaction_index", pa.int32()),
+        pa.field("log_index", pa.int32(), nullable=False),
+        pa.field("address", pa.string(), nullable=False),
+        pa.field("topic0", pa.string()),
+        pa.field("topic1", pa.string()),
+        pa.field("topic2", pa.string()),
+        pa.field("topic3", pa.string()),
+        pa.field("data", pa.string(), nullable=False),
+    ]
+)
+
+
+def normalise_log(raw: dict[str, Any]) -> dict[str, Any]:
+    if raw.get("removed"):
+        raise ValueError(f"removed log in finalised range: {raw.get('transactionHash')}")
+    topics = list(raw.get("topics") or [])
+    topics = [t.lower() for t in topics] + [None] * (4 - len(topics))
+    return {
+        "block_number": hex_to_int(raw["blockNumber"]),
+        "block_hash": (raw.get("blockHash") or "").lower() or None,
+        "transaction_hash": raw["transactionHash"].lower(),
+        "transaction_index": hex_to_int(raw.get("transactionIndex")),
+        "log_index": hex_to_int(raw["logIndex"]),
+        "address": raw["address"].lower(),
+        "topic0": topics[0],
+        "topic1": topics[1],
+        "topic2": topics[2],
+        "topic3": topics[3],
+        "data": (raw.get("data") or "0x").lower(),
+    }
+
+
+class LogFetcher:
+    """Adaptive eth_getLogs over a block range for a set of addresses."""
+
+    def __init__(self, client, cfg):
+        self.client = client
+        self.cfg = cfg
+        self.span = cfg.initial_block_range
+        self.ceiling = cfg.max_block_range  # lowered when the provider refuses a range
+        self._streak = 0                    # successes since the ceiling last moved
+        self.requests = 0
+        self.refusals = 0
+
+    def fetch_table(self, addresses: Sequence[str], from_block: int, to_block: int) -> pa.Table:
+        """All logs as an Arrow table sorted by (block, log index); pages are kept columnar to save memory."""
+        addrs = sorted({a.lower() for a in addresses})
+        batches: list[pa.RecordBatch] = []
+        for group in chunked(addrs, self.cfg.max_addresses_per_request):
+            batches.extend(self._fetch_group(group, from_block, to_block))
+        table = pa.Table.from_batches(batches, schema=SCHEMA) if batches else SCHEMA.empty_table()
+        table = table.sort_by([("block_number", "ascending"), ("log_index", "ascending")])
+        if table.num_rows > 1:
+            key = table.column("block_number").to_numpy() * 1_000_000 + table.column("log_index").to_numpy()
+            if np.any(np.diff(key) == 0):
+                raise AssertionError("duplicate log (block, log index): the provider returned overlapping ranges")
+        return table
+
+    def fetch(self, addresses: Sequence[str], from_block: int, to_block: int) -> list[dict[str, Any]]:
+        return self.fetch_table(addresses, from_block, to_block).to_pylist()
+
+    def _fetch_group(self, addrs: list[str], start: int, end: int) -> list[pa.RecordBatch]:
+        out: list[pa.RecordBatch] = []
+        wanted = set(addrs)
+        cur = start
+        while cur <= end:
+            hi = min(end, cur + self.span - 1)
+            try:
+                raw = self.client.get_logs(addrs, cur, hi)
+                self.requests += 1
+            except LogRangeTooLarge as exc:
+                self.requests += 1
+                self.refusals += 1
+                refused = hi - cur + 1
+                self.ceiling = max(self.cfg.min_block_range, min(self.ceiling, refused - 1))
+                self._streak = 0
+                if exc.suggested and exc.suggested[0] == cur and cur <= exc.suggested[1] < hi:
+                    self.span = exc.suggested[1] - cur + 1
+                    self.ceiling = min(self.ceiling, self.span)
+                elif hi > cur:
+                    self.span = max(self.cfg.min_block_range, refused // 2)
+                elif len(addrs) > 1:  # one block is too much for all addresses together: split them
+                    half = len(addrs) // 2
+                    out.extend(self._fetch_group(addrs[:half], cur, cur))
+                    out.extend(self._fetch_group(addrs[half:], cur, cur))
+                    cur += 1
+                else:
+                    raise RuntimeError(f"block {cur}: provider refuses even one block for {addrs[0]}") from exc
+                continue
+            page = []
+            for item in raw:
+                row = normalise_log(item)
+                if not (cur <= row["block_number"] <= hi) or row["address"] not in wanted:
+                    raise AssertionError(f"provider returned a log outside the query: {row['transaction_hash']}")
+                page.append(row)
+            if page:
+                out.append(pa.RecordBatch.from_pylist(page, schema=SCHEMA))
+            cur = hi + 1
+            n = len(raw)
+            self._streak += 1
+            if self._streak >= 25 and self.ceiling < self.cfg.max_block_range:
+                # Try a wider ceiling now and then: the refusal may have been a dense patch, not a hard cap.
+                self.ceiling = min(self.cfg.max_block_range, self.ceiling * 2)
+                self._streak = 0
+            if n < self.cfg.target_logs_per_request // 4 and self.span < self.ceiling:
+                self.span = min(self.ceiling, self.span * 2)
+            elif n > self.cfg.target_logs_per_request and self.span > 1:
+                self.span = max(self.cfg.min_block_range, self.span // 2)
+        return out
+
+
+def logs_table(rows: Iterable[dict[str, Any]]) -> pa.Table:
+    rows = list(rows)
+    return pa.table({f.name: pa.array([r[f.name] for r in rows], f.type) for f in SCHEMA}, schema=SCHEMA)
+
+
+def month_block_range(hour_index, month: str, first_unix: int, stop_unix: int) -> tuple[int, int] | None:
+    """Blocks of `month` clipped to [first_unix, stop_unix); None if the month is outside."""
+    lo = max(to_unix(month_start(month)), first_unix)
+    hi = min(to_unix(next_month_start(month)), stop_unix)
+    if hi <= lo:
+        return None
+    return hour_index.block_range(lo, hi)
+
+
+def extract_market_month(
+    settings, client, store, registry, hour_index, market: str, month: str, *, force: bool = False
+) -> dict[str, Any]:
+    first_unix, stop_unix = hour_index.first_unix, hour_index.last_unix
+    rng = month_block_range(hour_index, month, first_unix, stop_unix)
+    path = store.partition(TABLE, market=market, month=month)
+    if rng is None:
+        return {"market": market, "month": month, "status": "outside hour index"}
+    from_block, to_block = rng
+    registry.require_coverage(market, to_block)
+    addresses = registry.addresses_for(market, up_to_block=to_block)
+    if not addresses:
+        return {"market": market, "month": month, "status": "market not deployed yet"}
+    expect = {
+        "from_block": from_block,
+        "to_block": to_block,
+        "addresses_sha256": sha256_text(",".join(sorted(addresses))),
+    }
+    if not force and store.is_complete(path, expect):
+        return {"market": market, "month": month, "status": "skipped (complete)"}
+    fetcher = LogFetcher(client, settings.rpc.logs)
+    table = fetcher.fetch_table(addresses, from_block, to_block)
+    store.write(
+        table,
+        path,
+        name="source_logs",
+        params={**expect, "market": market, "month": month, "n_addresses": len(addresses),
+                "requests": fetcher.requests, "rpc_host": client.host},
+        inputs=[store.file("registry", "market_addresses.parquet"), store.partition(R01, month=month)],
+    )
+    log.info("logs %s %s: %d logs from %d addresses, blocks %d..%d (%d requests, %d refused)",
+             market, month, table.num_rows, len(addresses), from_block, to_block, fetcher.requests,
+             fetcher.refusals)
+    return {"market": market, "month": month, "status": "built", "logs": table.num_rows}
