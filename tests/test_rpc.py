@@ -40,6 +40,57 @@ def test_batch_probe(monkeypatch):
     client.close()
 
 
+def test_empty_results_are_retried(monkeypatch):
+    """A server that is behind answers null; the call is repeated instead of failing or accepting it."""
+    from ch1runs.rpc import RpcClient
+
+    client = RpcClient("http://fake.invalid", max_retries=3)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    answers = {"0x64": [None, None, {"number": "0x64", "timestamp": "0x10"}],
+               "0x65": [{"number": "0x65", "timestamp": "0x1c"}]}
+
+    def post(payload):
+        if isinstance(payload, dict):
+            payload = [payload]
+        return [{"id": p["id"], "result": answers[p["params"][0]].pop(0)} for p in payload]
+
+    monkeypatch.setattr(client, "_post", post)
+    assert client.block_timestamps([100, 101]) == {100: 16, 101: 28}
+
+    answers["0x66"] = [None] * 10  # never answered: stop with a clear error after the retries
+    with pytest.raises(TransientRpcError):
+        client.block_timestamps([102])
+    answers["0x67"] = [None, {"number": "0x67", "timestamp": "0x2"}]
+    assert client.call("eth_getBlockByNumber", ["0x67", False])["timestamp"] == "0x2"
+    answers["finalized"] = [None]
+    assert client.call("eth_getBlockByNumber", ["finalized", False], allow_null=True) is None
+    client.close()
+
+
+def test_missing_state_gets_a_few_retries(monkeypatch):
+    """A lagging server behind a load balancer reports missing state; another server may have it."""
+    from ch1runs.rpc import RpcClient
+
+    client = RpcClient("http://fake.invalid", max_retries=8)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    missing = {"code": -32000, "message": "header not found"}
+    answers = [{"id": 1, "error": missing}, {"id": 1, "result": "0xabcd"}]
+    monkeypatch.setattr(client, "_post", lambda payload: [{**answers.pop(0), "id": payload[0]["id"]}])
+    assert client.eth_call_many([("0x" + "11" * 20, "0x", 17_000_000)]) == ["0xabcd"]
+
+    sent = []
+
+    def always_missing(payload):
+        sent.append(payload)
+        return {"jsonrpc": "2.0", "id": payload["id"], "error": missing}
+
+    monkeypatch.setattr(client, "_post", always_missing)
+    with pytest.raises(ArchiveStateMissing):
+        client.eth_call("0x" + "11" * 20, "0x", 17_000_000)
+    assert len(sent) == client.ARCHIVE_RETRIES + 1  # a few tries, not the full eight
+    client.close()
+
+
 def test_redact_keeps_only_scheme_and_host():
     assert redact("https://eth-mainnet.g.alchemy.com/v2/not-a-real-key") == "https://eth-mainnet.g.alchemy.com"
     assert redact("http://localhost:8545/?key=abc") == "http://localhost:8545"

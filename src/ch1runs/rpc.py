@@ -184,7 +184,20 @@ class RpcClient:
         raise err
 
     # ------------------------------------------------------------------ calls
-    def call(self, method: str, params: list[Any]) -> Any:
+    # An empty (null) result is retried rather than accepted: none of the calls the pipeline makes
+    # has a legitimate null answer, and public endpoints that balance requests over many servers
+    # return null when a request lands on a server that is behind. A retry usually reaches another.
+    _NULL_HINT = "the endpoint returned an empty result (one of its servers may be out of sync)"
+    # "Missing state" is permanent on a single node but can come from one lagging server behind a
+    # load balancer, so it gets a few retries before the run stops.
+    ARCHIVE_RETRIES = 3
+
+    def _retryable(self, exc: RpcError, attempt: int) -> bool:
+        if isinstance(exc, TransientRpcError):
+            return attempt < self.max_retries
+        return isinstance(exc, ArchiveStateMissing) and attempt < self.ARCHIVE_RETRIES
+
+    def call(self, method: str, params: list[Any], *, allow_null: bool = False) -> Any:
         for attempt in range(self.max_retries + 1):
             response = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params})
             if isinstance(response, list):
@@ -192,14 +205,21 @@ class RpcClient:
             self.calls_made += 1
             if response.get("error"):
                 exc = classify(response["error"], method)
-                if isinstance(exc, TransientRpcError) and attempt < self.max_retries:
+                if self._retryable(exc, attempt):
                     self._backoff(attempt)
                     continue
                 raise exc
-            return response.get("result")
+            result = response.get("result")
+            if result is None and not allow_null:
+                if attempt < self.max_retries:
+                    log.debug("%s: %s; retrying", method, self._NULL_HINT)
+                    self._backoff(attempt)
+                    continue
+                raise TransientRpcError(f"{method}: {self._NULL_HINT}, {self.max_retries + 1} times")
+            return result
         raise TransientRpcError(f"{method}: retries exhausted")
 
-    def batch(self, requests: Sequence[tuple[str, list[Any]]]) -> list[Any]:
+    def batch(self, requests: Sequence[tuple[str, list[Any]]], *, allow_null: bool = False) -> list[Any]:
         """Send many calls as JSON-RPC batches; results come back in request order."""
         results: list[Any] = [None] * len(requests)
         pending = list(range(len(requests)))
@@ -219,7 +239,7 @@ class RpcClient:
                         last_error = exc
                         continue
                     for i in group:
-                        results[i] = self.call(*requests[i])
+                        results[i] = self.call(*requests[i], allow_null=allow_null)
                     continue
                 by_id = {item.get("id"): item for item in response if isinstance(item, dict)}
                 for i in group:
@@ -229,15 +249,19 @@ class RpcClient:
                         last_error = TransientRpcError("missing item in batch response")
                     elif item.get("error"):
                         exc = classify(item["error"], requests[i][0])
-                        if isinstance(exc, TransientRpcError):
+                        if self._retryable(exc, attempt):
                             retry.append(i)
                             last_error = exc
                         else:
                             raise exc
+                    elif item.get("result") is None and not allow_null:
+                        retry.append(i)
+                        last_error = TransientRpcError(f"{requests[i][0]}: {self._NULL_HINT}")
                     else:
                         results[i] = item.get("result")
             if not retry:
                 return results
+            log.debug("retrying %d of %d calls (%s)", len(retry), len(requests), last_error)
             pending = retry
             if attempt < self.max_retries:
                 self._backoff(attempt)
@@ -250,7 +274,7 @@ class RpcClient:
     def head(self, tag: str = "finalized") -> tuple[int, int]:
         """(number, timestamp) of the block at `tag`; falls back to latest - 64 if the tag is unsupported."""
         try:
-            header = self.call("eth_getBlockByNumber", [tag, False])
+            header = self.call("eth_getBlockByNumber", [tag, False], allow_null=True)
         except RpcError:
             header = None
         if not header:

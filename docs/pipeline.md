@@ -2,7 +2,7 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 3 are written (version 0.1.0); the rest are
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 3 are written (version 0.1.2); the rest are
 planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
@@ -99,7 +99,10 @@ arguments in `args_json`. Unknown topics and decoding errors are counted per mon
 `reports/qa/decode/<market>/<month>.json`; the logs themselves stay in `source/`.
 
 **Checks** (`ch1runs qa logs`): every market-month after deployment has raw logs and is decoded; no
-decoding errors; unknown topics below 0.1% of logs.
+decoding errors; unknown topics below 0.1% of logs; no market goes 24 hours without a log once it is busy, that is
+from its first month with a log in at least half of its hours (a day-long gap then almost always means
+an endpoint answered an empty list rather than failing; quiet weeks before a soft launch are not
+counted).
 
 **Not yet in R04:** the design's caller type (vote, steward, risk oracle). It needs the transaction
 sender, which comes with transaction metadata (R13, chunk 6), and is joined on `transaction_hash`.
@@ -158,7 +161,7 @@ quantiles by reserve, for feasibility only.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.1.0)
+## Module map (version 0.1.2)
 
 | Module | Role |
 | --- | --- |

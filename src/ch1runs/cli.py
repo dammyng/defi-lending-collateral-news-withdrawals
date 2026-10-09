@@ -94,7 +94,7 @@ def cmd_smoke(settings: Settings, args) -> int:
         cid = client.chain_id()
         results.append(("chain id", cid == settings.chain_id, f"{cid} (expected {settings.chain_id})"))
         try:  # asked for directly: client.head() would quietly fall back to latest - 64
-            header = client.call("eth_getBlockByNumber", [settings.finality, False])
+            header = client.call("eth_getBlockByNumber", [settings.finality, False], allow_null=True)
             when = time.strftime("%Y-%m-%d %H:%M", time.gmtime(int(header["timestamp"], 16))) if header else ""
             results.append((f"'{settings.finality}' block tag", bool(header),
                             f"block {int(header['number'], 16)}, {when} UTC" if header else "not supported"))

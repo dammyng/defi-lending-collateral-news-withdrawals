@@ -23,7 +23,7 @@ from ch1runs.logs import TABLE as LOGS_TABLE
 from ch1runs.logs import month_block_range
 from ch1runs.state import TABLE as R05
 from ch1runs.timeindex import TABLE as R01
-from ch1runs.util import iso, iter_months
+from ch1runs.util import iso, iter_months, month_start, next_month_start, to_unix
 
 log = logging.getLogger("ch1runs.qa")
 getcontext().prec = 60
@@ -140,8 +140,82 @@ def qa_logs(settings, store, registry, hour_index) -> bool:
     checks.append({"check": "unknown topics below 0.1% of logs",
                    "pass": unknown <= 0.001 * max(total_logs, 1),
                    "detail": f"{unknown} of {total_logs}; details in reports/qa/decode/"})
+    gaps = _longest_gaps(settings, store, registry, hour_index)
+    worst = max((g["hours"] for g in gaps), default=0)
+    checks.append({"check": f"no market goes {GAP_LIMIT_HOURS} hours without a log once it is busy",
+                   "pass": worst < GAP_LIMIT_HOURS,
+                   "detail": f"longest gap {worst} hours, counted from each market's first month with a log in "
+                             f"at least {BUSY_SHARE:.0%} of its hours. A long gap usually means a server "
+                             "returned an empty answer: rebuild those months with `ch1runs logs --force` "
+                             "after checking on a block explorer"})
     return _write(settings, "chunk2_logs", "Chunk 2: raw and decoded logs (R02 to R04)", checks,
-                  {"Market-months": rows})
+                  {"Longest stretch without any log, by market": gaps, "Market-months": rows})
+
+
+GAP_LIMIT_HOURS = 24
+BUSY_SHARE = 0.5  # a month counts as busy when at least this share of its hours has a log
+
+
+def _longest_gaps(settings, store, registry, hour_index) -> list[dict[str, Any]]:
+    """For each market, the longest run of hours with no log at all, once the market is busy.
+
+    Markets are often deployed and tested weeks before they open (SparkLend: March to May 2023), so
+    the count starts at the first month in which at least half of the hours have a log, and no earlier
+    than a week after the first listing. From then on, a day without any log is far more likely an
+    endpoint that returned an empty answer (a server that was behind) than a quiet market.
+    """
+    out = []
+    first_index_block = hour_index.block_before(hour_index.first_unix)
+    last_index_block = hour_index.block_before(hour_index.last_unix)
+    for market in registry.markets():
+        listed = [r["listed_block"] for r in registry.reserves(market)]
+        if not listed or min(listed) > last_index_block:
+            continue
+        first = min(listed)
+        start = hour_index.first_unix if first <= first_index_block else int(hour_index.hour_of([first])[0])
+        start += 7 * 86400
+        seen: set[int] = set()
+        for month in _month_list(settings):
+            src = store.partition(LOGS_TABLE, market=market, month=month)
+            if src.is_file():
+                blocks = store.read(src, ["block_number"]).column(0).to_numpy()
+                if len(blocks):
+                    seen.update(int(h) for h in np.unique(hour_index.hour_of(blocks)))
+        busy = _first_busy_hour(settings, hour_index, seen)
+        if busy is None:
+            out.append({"market": market, "checked_from": "never busy", "hours": 0, "from": "", "to": ""})
+            continue
+        start = max(start, busy)
+        best, run_start, run = (0, None, None), None, 0
+        for hour in range(start, hour_index.last_unix, 3600):
+            if hour in seen:
+                run = 0
+                continue
+            if run == 0:
+                run_start = hour
+            run += 1
+            if run > best[0]:
+                best = (run, run_start, hour)
+        checked_from = iso(start)
+        if best[0]:
+            out.append({"market": market, "checked_from": checked_from, "hours": best[0],
+                        "from": iso(best[1]), "to": iso(best[2] + 3600)})
+        else:
+            out.append({"market": market, "checked_from": checked_from, "hours": 0, "from": "", "to": ""})
+    return out
+
+
+def _first_busy_hour(settings, hour_index, seen: set[int]) -> int | None:
+    """Start of the first month in which at least BUSY_SHARE of the hours (within the index) have a log."""
+    for month in _month_list(settings):
+        lo = max(to_unix(month_start(month)), hour_index.first_unix)
+        hi = min(to_unix(next_month_start(month)), hour_index.last_unix)
+        if hi <= lo:
+            continue
+        hours = range(lo, hi, 3600)
+        if sum(h in seen for h in hours) >= BUSY_SHARE * len(hours):
+            return lo
+    return None
 
 
 # ---------------------------------------------------------------------------- chunk 3
