@@ -54,3 +54,29 @@ def test_gap_check_waits_for_a_soft_launch(settings, store):
     # The same launch followed by a silent day in February is still caught.
     index, registry = _world(store, 41, lambda h: h in (30, 500) or (h >= 31 * 24 and not 35 * 24 <= h < 36 * 24 + 2))
     assert _longest_gaps(settings, store, registry, index)[0]["hours"] == 26
+
+
+def test_hour_check_tolerates_network_incidents_but_not_anomalies(settings, store):
+    """Hours with ~72% of slots filled (as on 4 Dec 2025) pass and are listed; half the slots empty fails."""
+    import json
+
+    from ch1runs.qa import qa_hours
+    from ch1runs.timeindex import TABLE as R01
+    from ch1runs.timeindex import Boundary, boundaries_table
+
+    def write(counts):
+        t0, block, rows = to_unix(utc(2025, 12, 4)), 23_000_000, []
+        for i in range(len(counts) + 1):
+            t = t0 + 3600 * i
+            rows.append(Boundary(t, block, t - 5, t + 7))
+            block += counts[i] if i < len(counts) else 0
+        store.write(boundaries_table(rows), store.partition(R01, month="2025-12"), name="R01_hour_blocks")
+
+    write([296, 295, 217, 216, 298])
+    assert qa_hours(settings, store)
+    report = json.loads((settings.reports_dir / "qa" / "chunk1_hour_index.json").read_text())
+    listed = report["tables"]["Steps after the Merge with fewer than 80% of slots filled (network incidents)"]
+    assert [(r["step_start"], r["blocks"]) for r in listed] == [("2025-12-04T02:00:00Z", 217),
+                                                                ("2025-12-04T03:00:00Z", 216)]
+    write([296, 140, 298])
+    assert not qa_hours(settings, store)

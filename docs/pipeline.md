@@ -2,7 +2,7 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.0); chunks 1 to 3
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.1); chunks 1 to 3
 have been run against Ethereum and pass their checks. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
@@ -60,8 +60,12 @@ keeps one file per month and each run replaces that month's file, so build whole
 month's first boundary, so neighbouring files share one row; `HourIndex` removes the duplicate.
 
 **Checks** (`ch1runs qa hours`): every boundary present; ts(B(T)) < T ≤ ts(B(T)+1); first block = last
-block + 1; blocks never go backwards; blocks per hour between 80% and 100% of the 300 slots after the
-Merge, and between 150 and 450 in the proof-of-work hours before it.
+block + 1; blocks never go backwards; blocks per hour between 50% and 100% of the 300 slots after the
+Merge, and between 150 and 450 in the proof-of-work hours before it. The first four checks already fix
+every B(T) exactly, so the last one only guards against gross anomalies; hours after the Merge with fewer
+than 80% of slots filled are listed in the report. They are network incidents, not extraction errors: the
+worst are the finality losses of 11-12 May 2023 and the client bug after the Fusaka upgrade on
+4 December 2025, with about 70% of slots filled.
 
 ## Chunk 2: registry and lending events (R02 to R04)
 
@@ -243,7 +247,7 @@ the six commands above in order, then both checks.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.2.0)
+## Module map (version 0.2.1)
 
 | Module | Role |
 | --- | --- |

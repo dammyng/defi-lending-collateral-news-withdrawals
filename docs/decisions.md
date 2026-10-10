@@ -48,6 +48,13 @@ parameter.
 Aave Core and emits frequent discount events, which would otherwise swell the unknown-topic count that
 gates chunk 2.
 
+**Network incidents in the hour index.** R01 counts the blocks in every hour, and after the Merge each
+missing block is a missed slot. A few hours lost about 30% of their slots: 17:00 and 18:00 UTC on 12 May
+2023 (loss of finality) and 03:00 and 04:00 UTC on 4 December 2025 (a client bug after the Fusaka
+upgrade). The data are right; the check that flagged them now fails only below half the slots and lists
+the rest. The share of slots filled, from R01, could serve as an exclusion or control in D6, since
+transactions are harder to land in such hours.
+
 **Hourly grid only.** The design's 5-minute timing check needs withdrawals placed in 5-minute bars.
 Chunk 9 will either build a 5-minute index for the months that contain shock hours
 (`ch1runs hours --grid-minutes 5`, whole months, since each run replaces a month's file) or read the

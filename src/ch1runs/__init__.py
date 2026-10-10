@@ -6,4 +6,4 @@ contract state (R05) for Aave v3 Core, Aave v3 Prime and SparkLend, and
 Compound v3 (R06, R07) and Sky's savings rates, vaults and balances (R08, R09).
 """
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"

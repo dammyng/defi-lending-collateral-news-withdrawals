@@ -3,6 +3,15 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.2.1, 10 Oct 2026
+
+- Chunk 1 check: after the Merge an hour now fails only with fewer than half its 300 slots filled, and
+  hours below 80% are listed instead. The first full run of `qa hours` flagged four hours with 206 to
+  229 blocks: 17:00 and 18:00 UTC on 12 May 2023 (Ethereum lost finality) and 03:00 and 04:00 UTC on
+  4 December 2025 (a client bug after the Fusaka upgrade). The hour index was right; the bound of 80%
+  was too tight for real network incidents. No data change.
+- 51 offline tests.
+
 ## 0.2.0, 10 Oct 2026
 
 Chunk 4 of 12: Compound v3 and Sky (design tables R6 to R9), tested offline, not yet run against

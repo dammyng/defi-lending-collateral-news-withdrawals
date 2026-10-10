@@ -1,6 +1,6 @@
 # Data dictionary (chunks 1 to 4)
 
-Every table built by version 0.2.0, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.2.1, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 

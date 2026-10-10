@@ -4,7 +4,7 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.2.0 (10 October 2026).** Chunks 1 to 4 of 12 are written and pass 50 offline tests
+**Status, version 0.2.1 (10 October 2026).** Chunks 1 to 4 of 12 are written and pass 51 offline tests
 (a simulated chain, Aave and Compound v3 markets and Sky contracts; no network). Chunks 1 to 3 have been
 run against Ethereum from January 2023 to September 2026 and pass their checks; chunk 4 has not been run
 yet. Chunks 5 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
@@ -36,7 +36,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 50 offline tests, a few seconds, no network
+make test         # 51 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # nine probes: is the endpoint good enough for chunks 1 to 4?
@@ -162,7 +162,7 @@ with its manifest, and months whose manifest matches the request are skipped.
 uncommitted changes, so commit each version before running it:
 
 ```bash
-git add -A && git commit -m "ch1runs 0.2.0"
+git add -A && git commit -m "ch1runs 0.2.1"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
@@ -254,7 +254,7 @@ fails; `qa all` skips the chunk 4 checks until chunk 4 has data.
 
 | Chunk | Checks |
 | --- | --- |
-| 1 | every boundary present; `ts(B(T)) < T <= ts(B(T)+1)`; blocks never go backwards; blocks per hour plausible (wider bounds before the Merge) |
+| 1 | every boundary present; `ts(B(T)) < T <= ts(B(T)+1)`; blocks never go backwards; blocks per hour plausible (wider bounds before the Merge; hours of network incidents listed) |
 | 2 | every market-month has raw logs and is decoded; no decode errors; unknown topics below 0.1% of logs; no market goes 24 hours without a log once it is busy |
 | 3 | core reads succeed; utilisation within [0, 1.05]; normalised income at least the stored index; every active reserve priced |
 | 4, Compound v3 | as chunk 2 for the logs (the gap rule gating only continuously busy markets); every collateral in the events read hourly; every read succeeds; one row per market and hour; utilisation, reserves and both rates equal what the contract's own formulas give (exactly); indexes never fall; collateral rows only ever added |
@@ -290,7 +290,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.2.0`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.2.1`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a

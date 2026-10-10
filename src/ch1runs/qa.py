@@ -70,13 +70,18 @@ def qa_hours(settings, store) -> bool:
     gaps = np.diff(T)
     per_step = np.diff(B)
     expected_blocks = step // 12
-    # After the Merge a step holds at most one block per 12-second slot and rarely misses a fifth of them.
-    # Steps that start before the Merge held proof-of-work blocks at irregular intervals (about 13 s on
-    # average), so they get wide bounds instead.
+    # The boundary checks above verify every B(T) from the two headers around it, so the counts below are
+    # exact; this check only guards against gross anomalies (another chain, a broken endpoint). After the
+    # Merge a step holds at most one block per 12-second slot. Network incidents leave many slots empty
+    # (about 70% were filled in the worst hours: the finality losses of 11-12 May 2023 and the client bug
+    # after the Fusaka upgrade on 4 December 2025), so only fewer than half is implausible, and steps below
+    # 80% are listed. Steps that start before the Merge held proof-of-work blocks at irregular intervals
+    # (about 13 s on average), so they get wide bounds instead.
     pow_step = T[:-1] < MERGE_TIMESTAMP
-    low = np.where(pow_step, 0.5 * expected_blocks, 0.8 * expected_blocks)
+    low = np.full(len(per_step), 0.5 * expected_blocks)
     high = np.where(pow_step, 1.5 * expected_blocks, expected_blocks)
     plausible = (per_step >= low) & (per_step <= high)
+    sparse = np.flatnonzero(~pow_step & (per_step < 0.8 * expected_blocks))
     n_pow = int(pow_step.sum())
     checks = [
         {"check": "every grid boundary present", "pass": bool(np.all(gaps == step)),
@@ -90,14 +95,17 @@ def qa_hours(settings, store) -> bool:
         {"check": "blocks never go backwards", "pass": bool(np.all(per_step >= 0)), "detail": ""},
         {"check": "blocks per step plausible", "pass": bool(np.all(plausible)),
          "detail": f"min {per_step.min()}, median {int(np.median(per_step))}, max {per_step.max()} "
-                   f"(after the Merge {int(0.8 * expected_blocks)} to {expected_blocks} per step, at most one per "
+                   f"(after the Merge {int(0.5 * expected_blocks)} to {expected_blocks} per step, at most one per "
                    f"slot; {n_pow} steps before the Merge allowed {int(0.5 * expected_blocks)} to "
-                   f"{int(1.5 * expected_blocks)}); {int((~plausible).sum())} outside"},
+                   f"{int(1.5 * expected_blocks)}); {int((~plausible).sum())} outside; {len(sparse)} steps after "
+                   "the Merge with fewer than 80% of slots filled are listed below"},
     ]
-    low = [{"boundary": iso(int(T[i + 1])), "blocks": int(per_step[i])}
-           for i in np.argsort(per_step)[:10]]
+    fewest = [{"step_start": iso(int(T[i])), "blocks": int(per_step[i])} for i in np.argsort(per_step)[:10]]
+    incidents = [{"step_start": iso(int(T[i])), "blocks": int(per_step[i]),
+                  "slots_filled": f"{per_step[i] / expected_blocks:.0%}"} for i in sparse]
     return _write(settings, "chunk1_hour_index", "Chunk 1: hour index (R01)", checks,
-                  {"Steps with the fewest blocks": low})
+                  {"Steps after the Merge with fewer than 80% of slots filled (network incidents)": incidents,
+                   "Steps with the fewest blocks": fewest})
 
 
 # ---------------------------------------------------------------------------- chunk 2
