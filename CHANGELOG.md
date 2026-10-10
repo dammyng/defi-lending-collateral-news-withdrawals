@@ -3,6 +3,15 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.1.3, 10 Oct 2026
+
+- Chunk 3: an hour in which a core read failed (reserve data, normalised income or debt, supplies,
+  aToken balance) is read again, up to three times, before the month is written. In the first full run,
+  one request failed part-way at 13:00 on 28 Jul 2025 and left ten Aave Core reserves without data
+  for that hour; `qa state` caught it. Rebuild that month with `--force`.
+- Documented a known gap: SparkLend DAI has no rate curve from Oct 2023 to Jan 2024, because its rate
+  strategy then had no standard curve (see docs/decisions.md).
+
 ## 0.1.2, 9 Oct 2026
 
 - Chunk 2 gap check: counted from each market's first busy month (a log in at least half of its hours)

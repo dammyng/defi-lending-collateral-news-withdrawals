@@ -235,3 +235,34 @@ def test_market_not_yet_deployed_is_skipped(settings, store):
     with pytest.raises(SystemExit):
         registry.require_coverage("aave_core", hidx.block_before(hidx.last_unix) + 1)
     registry.require_coverage("aave_core", hidx.block_before(hidx.last_unix))
+
+
+def test_state_rereads_hours_that_lost_core_reads(settings, store):
+    s = dataclasses.replace(
+        settings,
+        markets={"aave_core": settings.markets["aave_core"]},
+        history_start=dt.date(2023, 9, 29), state_start=dt.date(2023, 9, 29), extraction_end=dt.date(2023, 9, 30),
+    )
+    client, _deploy, _change = make_world(s)
+    build_hour_blocks(s, client, store)
+    hidx = HourIndex.from_store(store)
+    build_registry(s, client, store, hidx, ["aave_core"])
+    registry = Registry.from_store(store)
+    # The endpoint drops USDC's aToken supply once, at 05:00 on 29 September (as on 28 Jul 2025 in the real run).
+    flaky_block = hidx.block_before(to_unix(utc(2023, 9, 29, 5)))
+    good = client.contracts[(AU.lower(), selector("scaledTotalSupply()"))]
+    seen = []
+
+    def flaky(args, block):
+        seen.append(block)
+        if block == flaky_block and seen.count(block) == 1:
+            raise RuntimeError("request dropped")
+        return good(args, block)
+
+    client.register(AU, selector("scaledTotalSupply()"), flaky)
+    assert build_state_month(s, client, store, registry, hidx, "aave_core", "2023-09")["status"] == "built"
+    rows = store.read_all(R05).to_pylist()
+    assert seen.count(flaky_block) == 2  # read again once, then complete
+    assert not any(r["failed_reads"] and "as" in r["failed_reads"].split(",") for r in rows)
+    assert [r["symbol"] for r in rows] == ["USDC", "WETH"] * 48  # hour order and reserve order kept
+    assert [r["snapshot_utc"] for r in rows] == sorted(r["snapshot_utc"] for r in rows)

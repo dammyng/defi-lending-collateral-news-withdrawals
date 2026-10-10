@@ -4,7 +4,7 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.1.2 (9 October 2026).** Chunks 1 to 3 of 12 are written and pass 33 offline tests
+**Status, version 0.1.3 (10 October 2026).** Chunks 1 to 3 of 12 are written and pass 34 offline tests
 (a simulated chain and a simulated Aave market; no network). They have not yet been run against Ethereum.
 Chunks 4 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
@@ -34,7 +34,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 33 offline tests, a few seconds, no network
+make test         # 34 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # seven probes: is the endpoint good enough for chunks 1 to 3?
@@ -150,7 +150,7 @@ with its manifest, and months whose manifest matches the request are skipped.
 uncommitted changes, so put the folder under version control before any real run:
 
 ```bash
-git init && git add -A && git commit -m "ch1runs 0.1.2"
+git init && git add -A && git commit -m "ch1runs 0.1.3"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
@@ -255,7 +255,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.1.2`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.1.3`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a

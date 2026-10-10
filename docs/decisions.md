@@ -54,6 +54,14 @@ providers meter calls, not HTTP requests.
 **Blinding.** The checks in chunks 1 to 3 never relate withdrawals to shocks, and the trial run uses the
 pilot window. Nothing here looks at confirmatory outcomes.
 
+## Known gaps in the data
+
+* **SparkLend DAI rate curve, 1 Oct 2023 to 29 Jan 2024** (2,895 hours in R05). Spark's DAI rate
+  strategy in that period tracked the Sky savings rate and had no kink, and it exposes none of the
+  standard curve functions, so `rate_interface` and the four `*_ray` columns are null. Spark DAI is a
+  design placebo and its rate is not used by the primary test; if needed, it can be rebuilt from the
+  savings rate and D3M data of chunk 4.
+
 ## Open questions
 
 * **Data deposit size.** Raw logs dominate the volume (an estimate of 10 to 20 GB for chunks 1 to 3).

@@ -269,7 +269,7 @@ def build_state_month(settings, client, store, registry, hour_index, market: str
     rows: list[dict[str, Any]] = []
     step = max(1, settings.rpc.multicall.hours_per_batch)
     for i in range(0, len(pairs), step):
-        rows.extend(reader.read(pairs[i : i + step]))
+        rows.extend(_read_with_rereads(reader, pairs[i : i + step], market))
     store.write(state_table(rows), path, name="R05_lending_hourly_state",
                 params={**expect, "market": market, "month": month, "rpc_host": client.host},
                 inputs=[store.file("registry", "reserves.parquet"), store.file("registry", "market_addresses.parquet"),
@@ -277,3 +277,38 @@ def build_state_month(settings, client, store, registry, hour_index, market: str
     log.info("state %s %s: %d rows, %d boundaries (%s .. %s)", market, month, len(rows), len(pairs),
              iso(pairs[0][0]), iso(pairs[-1][0]))
     return {"market": market, "month": month, "status": "built", "rows": len(rows)}
+
+
+# Reads that exist in every Aave v3 version and every reserve; one of them failing means the endpoint
+# failed (a dropped or truncated request), not that the contract lacks the function.
+CORE_READS = frozenset({"rd", "ni", "nd", "as", "ds", "cash"})
+REREADS = 3
+
+
+def _core_failures(rows: list[dict[str, Any]]) -> set[int]:
+    """Boundaries (unix seconds) at which some reserve is missing a core read."""
+    out = set()
+    for r in rows:
+        if r["failed_reads"] and CORE_READS & set(r["failed_reads"].split(",")):
+            out.add(int(r["snapshot_utc"]))
+    return out
+
+
+def _read_with_rereads(reader: StateReader, pairs: list[tuple[int, int]], market: str) -> list[dict[str, Any]]:
+    """Read `pairs`, then read again any hour that lost a core read, up to REREADS times.
+
+    A request that fails part-way leaves a block of reserves without data at one hour; reading that
+    hour again almost always succeeds. Hours that still fail keep their failed reads, and `qa state`
+    reports them.
+    """
+    rows = reader.read(pairs)
+    for attempt in range(1, REREADS + 1):
+        bad = _core_failures(rows)
+        if not bad:
+            break
+        log.warning("state %s: re-reading %d hour(s) with failed core reads (attempt %d of %d), first %s",
+                    market, len(bad), attempt, REREADS, iso(min(bad)))
+        fresh = reader.read([(t, b) for t, b in pairs if t in bad])
+        rows = sorted([r for r in rows if int(r["snapshot_utc"]) not in bad] + fresh,
+                      key=lambda r: int(r["snapshot_utc"]))  # stable: reserve order within an hour is kept
+    return rows

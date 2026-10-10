@@ -5,4 +5,4 @@ the hour index (R01), the lending event logs (R02 to R04) and the hourly
 contract state (R05) for Aave v3 Core, Aave v3 Prime and SparkLend.
 """
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"

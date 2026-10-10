@@ -2,7 +2,7 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 3 are written (version 0.1.2); the rest are
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 3 are written (version 0.1.3); the rest are
 planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
@@ -125,7 +125,9 @@ bundles with `allowFailure`:
 
 A read that does not exist in a version fails harmlessly and is listed in `failed_reads`. The bundles for
 24 hours are sent together, in JSON-RPC batches of up to 50 calls; a bundle that fails as a whole is
-split in half until the failing read is isolated.
+split in half until the failing read is isolated. An hour that still lacks a core read (reserve data,
+normalised income or debt, supplies, the aToken's balance) is read again, up to three times, before the
+month is written.
 
 **Checks** (`ch1runs qa state`): core reads succeeded; utilisation within [0, 1.05]; normalised income at
 least the stored liquidity index; every active reserve has a price. The report adds utilisation
@@ -161,7 +163,7 @@ quantiles by reserve, for feasibility only.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.1.2)
+## Module map (version 0.1.3)
 
 | Module | Role |
 | --- | --- |
