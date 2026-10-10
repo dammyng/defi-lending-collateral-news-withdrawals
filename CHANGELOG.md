@@ -3,6 +3,38 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.2.0, 10 Oct 2026
+
+Chunk 4 of 12: Compound v3 and Sky (design tables R6 to R9), tested offline, not yet run against
+Ethereum.
+
+- Hour index: now starts on 1 August 2022 (`extraction.comet_history_start`), because Compound v3 USDC
+  launched before the Merge. Proof-of-work hours are found by a forward search from the previous hour,
+  and their check allows 150 to 450 blocks an hour. Run `make chunk1` once: it adds the five months of
+  2022 and skips the rest. Aave and SparkLend logs still start on 1 January 2023, so no existing file
+  changes.
+- Compound v3 (`comet-registry`, `comet-logs`, `comet-decode`, `comet-state`): the USDC, WETH, USDT,
+  wstETH and USDS markets; their events (R06_comet_logs) and configuration changes from the shared
+  configurator and from upgrades (R06_comet_config_logs); hourly state for all markets in one file a
+  month (R07_comet_hourly_state), with collateral totals, prices and listing parameters
+  (R07_comet_collateral_hourly). `qa comet` checks three identities that hold exactly on-chain.
+- Sky (`sky-rates`, `sky-state`): every change of the Dai and USDS savings rates, checked against the
+  contracts (R08_sky_rate_changes); hourly savings rates (R09_sky_hourly), the D3Ms that supply SparkLend
+  DAI and Aave Prime USDS and the Spark Liquidity Layer's allocator (R09_d3m_hourly), and the aToken
+  balances of those holders wherever R03 shows them (R09_liquidity_layer_balances). `qa sky` matches
+  every hourly rate change to a logged one.
+- Log fetcher: optional topic filters, checked against what the endpoint returns.
+- History before the Merge: errors that say it was dropped (EIP-4444) get their own message;
+  `comet-logs` reads pre-Merge blocks again until two answers agree, and stops if a pre-Merge market's
+  deployment block comes back without logs; R08 is cross-checked against the rates read at every midnight
+  since August 2022. `smoke` adds two probes: topic filters, and blocks and logs from August 2022.
+- Reads that do not complete are told apart from contract reverts (a revert carries data); R07 reads such
+  hours again, keeps rows whose reads failed, and its checks cover every read and every collateral row.
+  The Compound v3 registry stops on any failed read rather than write an incomplete collateral list.
+- `qa all` runs the chunk 4 checks once chunk 4 has data; `make chunk4` runs the whole chunk.
+- 50 offline tests (a simulated Compound v3 market, Sky's contracts and a chain that crosses the Merge
+  were added, with endpoints that drop requests or old history).
+
 ## 0.1.3, 10 Oct 2026
 
 - Chunk 3: an hour in which a core read failed (reserve data, normalised income or debt, supplies,

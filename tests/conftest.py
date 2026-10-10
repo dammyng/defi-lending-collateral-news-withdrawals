@@ -18,7 +18,7 @@ from eth_abi import encode as abi_encode
 from ch1runs.config import load_settings
 from ch1runs.rpc import ArchiveStateMissing, LogRangeTooLarge, RpcError
 from ch1runs.storage import Store
-from ch1runs.util import UTC, to_hex
+from ch1runs.util import MERGE_BLOCK, MERGE_TIMESTAMP, UTC, to_hex
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -68,6 +68,55 @@ class FakeChain:
         return self.ts[n - self.first]
 
 
+class FakeMergeChain(FakeChain):
+    """Proof-of-work blocks at irregular intervals (mean 13 s) up to the Merge, then 12-second slots.
+
+    Block numbers and the Merge's timestamp are the real ones (block 15,537,394 at 06:42:59 UTC on
+    15 September 2022).
+    """
+
+    def __init__(self, pow_days: float, pos_days: float, seed: int = 5, miss_rate: float = 0.01):
+        rng = random.Random(seed)
+        pos, ts = [MERGE_TIMESTAMP], MERGE_TIMESTAMP
+        for _ in range(int(pos_days * 86400 / 12)):
+            ts += 12
+            if rng.random() >= miss_rate:
+                pos.append(ts)
+        pow_, ts = [], MERGE_TIMESTAMP - 17
+        while ts > MERGE_TIMESTAMP - pow_days * 86400:
+            pow_.append(ts)
+            ts -= max(1, round(rng.expovariate(1 / 13)))
+        pow_.reverse()
+        self.first = MERGE_BLOCK - len(pow_)
+        self.ts = pow_ + pos
+        self.head = self.first + len(self.ts) - 1
+        self.header_requests = 0
+
+
+def topics_match(have: list[str], want: list | None) -> bool:
+    """eth_getLogs topic semantics: None matches anything, a list matches any of its values."""
+    for i, w in enumerate(want or []):
+        if w is None:
+            continue
+        if i >= len(have):
+            return False
+        h = have[i].lower()
+        if isinstance(w, list):
+            if h not in {x.lower() for x in w}:
+                return False
+        elif h != w.lower():
+            return False
+    return True
+
+
+class Revert(Exception):
+    """A contract's own revert, with its return data (for example a 4-byte custom error)."""
+
+    def __init__(self, data: bytes):
+        super().__init__(data.hex())
+        self.data = data
+
+
 class FakeClient:
     host = "fake://chain"
 
@@ -91,7 +140,7 @@ class FakeClient:
         return {n: self.chain.timestamp(n) for n in numbers}
 
     # --- logs
-    def get_logs(self, addresses, from_block, to_block):
+    def get_logs(self, addresses, from_block, to_block, topics=None):
         self.get_logs_calls += 1
         if to_block - from_block + 1 > self.max_range:
             hint = f" this block range should work: [{to_hex(from_block)}, {to_hex(from_block + self.max_range - 1)}]" \
@@ -100,7 +149,7 @@ class FakeClient:
                                    suggested=(from_block, from_block + self.max_range - 1) if self.suggest else None)
         wanted = {a.lower() for a in addresses}
         out = [item for item in self.logs if from_block <= int(item["blockNumber"], 16) <= to_block
-               and item["address"].lower() in wanted]
+               and item["address"].lower() in wanted and topics_match(item["topics"], topics)]
         if len(out) > self.max_logs:
             raise LogRangeTooLarge("query returned more than 10000 results")
         return out
@@ -115,7 +164,9 @@ class FakeClient:
             return False, b""
         try:
             return True, fn(data[4:], block)
-        except Exception:
+        except Revert as exc:  # the contract answered with a revert
+            return False, exc.data
+        except Exception:      # the request did not complete
             return False, b""
 
     def eth_call_many(self, calls):

@@ -12,7 +12,10 @@ whole window costs about five block headers per hour instead of every block.
 Search: after the Merge, consecutive blocks are at least one 12-second slot
 apart, so B(T) <= B(T_prev) + 1 + floor((T - 1 - ts(B(T_prev)+1)) / 12), and
 any header read tightens the bounds further (see `_tighten`). Four headers
-around the guess usually settle B(T); binary search is the fallback.
+around the guess usually settle B(T); binary search is the fallback. Before the
+Merge (Compound v3's first weeks, August and September 2022) blocks came at
+irregular intervals, so each boundary is bracketed forward from the previous one
+and found by interpolation search: about five headers per boundary as well.
 """
 
 from __future__ import annotations
@@ -118,6 +121,23 @@ def bracket(clock: BlockClock, target: int) -> tuple[int, int]:
         width *= 4
 
 
+POW_BLOCK_SECONDS = 13  # average proof-of-work block interval in 2022, for the first guess only
+
+
+def bracket_after(clock: BlockClock, target: int, prev: int) -> tuple[int, int]:
+    """A pair (prev, hi) with ts(hi) >= target, searched forward from `prev` (which has ts(prev) < target).
+
+    Proof-of-work timestamps rise strictly from block to block, so any such pair brackets B(target).
+    """
+    gap = max(1, (target - clock.ts(prev)) // POW_BLOCK_SECONDS)
+    hi = min(clock.head, prev + gap + gap // 4 + 8)
+    while clock.ts(hi) < target:
+        if hi >= clock.head:
+            raise ValueError(f"{iso(target)} is after the finalised head")
+        hi = min(clock.head, prev + 2 * (hi - prev))
+    return prev, hi
+
+
 @dataclass
 class Boundary:
     unix: int
@@ -196,7 +216,7 @@ def find_boundaries(clock: BlockClock, targets: Sequence[int], first_block: int 
     miss_rate = 3.0  # moving average of missed slots per step; centres the first probe
     for target in targets[1:]:
         if target - 1 <= MERGE_TIMESTAMP or prev < MERGE_BLOCK:  # proof-of-work blocks have no slots
-            lo, hi = bracket(clock, target)
+            lo, hi = bracket_after(clock, target, prev)
             block = last_block_before(clock, target, lo, hi)
         else:
             block, missed = _next_boundary(clock, target, prev, round(miss_rate))
@@ -238,7 +258,7 @@ def build_hour_blocks(settings, client, store, *, start=None, end=None, grid_min
     boundary inclusive, so neighbouring files share one edge row (HourIndex
     de-duplicates it). Months already complete are skipped unless `force`.
     """
-    start = start or settings.history_start
+    start = start or settings.index_start
     end = end or settings.extraction_end
     grid = int(grid_minutes or settings.grid_minutes)
     step = grid * 60

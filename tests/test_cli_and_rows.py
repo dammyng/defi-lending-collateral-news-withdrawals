@@ -1,9 +1,24 @@
+import dataclasses
+import datetime as dt
 import json
 
-from ch1runs.cli import build_parser, main
+import numpy as np
+import pytest
+
+from ch1runs.cli import _require_index_from, build_parser, main
 from ch1runs.decode import R02_SCHEMA, _config_rows, _Rows
+from ch1runs.timeindex import HourIndex
 
 from conftest import REPO
+
+
+def test_comet_commands_need_the_extended_hour_index(settings):
+    index = HourIndex(np.array([1_672_531_200, 1_672_534_800]), np.array([16_308_190, 16_308_489]))  # 1 Jan 2023
+    with pytest.raises(SystemExit, match="ch1runs hours"):
+        _require_index_from(index, settings.comet_history_start, "extraction.comet_history_start")
+    _require_index_from(index, dt.date(2023, 1, 1), "history_start")
+    assert settings.index_start == dt.date(2022, 8, 1)
+    assert dataclasses.replace(settings, comets={}).index_start == settings.history_start
 
 
 def test_rows_flush_in_batches(monkeypatch):
@@ -29,9 +44,12 @@ def test_cli_info_offline(settings, capsys):
     assert main(["--config-dir", str(REPO / "config"), "info", "--offline"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert set(out["markets"]) == {"aave_core", "aave_prime", "sparklend"}
-    assert out["history_start"] == "2023-01-01"
+    assert set(out["compound_v3"]) == {"comet_usdc", "comet_weth", "comet_usdt", "comet_wsteth", "comet_usds"}
+    assert out["history_start"] == "2023-01-01" and out["index_start"] == "2022-08-01"
+    assert out["sky_vaults"] == ["DIRECT-SPARK-DAI", "DIRECT-SPK-AAVE-LIDO-USDS", "ALLOCATOR-SPARK-A"]
 
 
 def test_parser_lists_every_command():
     choices = build_parser()._subparsers._group_actions[0].choices
-    assert set(choices) == {"info", "smoke", "hours", "registry", "logs", "decode", "state", "qa", "checksums"}
+    assert set(choices) == {"info", "smoke", "hours", "registry", "logs", "decode", "state", "comet-registry",
+                            "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "qa", "checksums"}

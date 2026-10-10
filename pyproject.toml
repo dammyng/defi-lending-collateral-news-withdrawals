@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ch1runs"
-version = "0.1.3"
+version = "0.2.0"
 description = "Data pipeline for Chapter 1: liquidity buffers and run incentives in decentralised lending."
 readme = "README.md"
 license = { text = "MIT" }
@@ -51,8 +51,9 @@ select = ["E", "F", "W", "B", "I", "UP", "SIM", "RUF"]
 [tool.ruff.lint.per-file-ignores]
 # Solidity event declarations and test fixtures are kept on one line each.
 "src/ch1runs/events_aave.py" = ["E501"]
+"src/ch1runs/events_comet.py" = ["E501"]
 "tests/*" = ["E501"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["ch1runs"]
-known-local-folder = ["conftest"]
+known-local-folder = ["conftest", "worlds"]

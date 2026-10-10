@@ -15,7 +15,9 @@ from ch1runs.util import iter_months, parse_date, setup_logging
 log = logging.getLogger("ch1runs")
 
 USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
+TRANSFER_TOPIC = "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"
 SMOKE_BLOCK = 17_000_000  # early April 2023: Aave v3 Core live, well inside archive range
+PRE_MERGE_BLOCK = 15_400_000  # 24 Aug 2022: Compound v3 needs history from before the Merge
 
 
 def _client(settings: Settings):
@@ -34,6 +36,13 @@ def _markets(settings: Settings, chosen: list[str] | None) -> list[str]:
     keys = chosen or list(settings.markets)
     for k in keys:
         settings.market(k)
+    return keys
+
+
+def _comets(settings: Settings, chosen: list[str] | None) -> list[str]:
+    keys = chosen or list(settings.comets)
+    for k in keys:
+        settings.comet(k)
     return keys
 
 
@@ -64,12 +73,19 @@ def cmd_info(settings: Settings, args) -> int:
         "rpc": redact(settings.rpc.url) if settings.rpc.url else "ETH_RPC_URL not set",
         "windows": {k: f"{w.start} to {w.end}" for k, w in settings.windows.items()},
         "history_start": str(settings.history_start),
+        "comet_history_start": str(settings.comet_history_start),
+        "index_start": str(settings.index_start),
         "state_start": str(settings.state_start),
         "extraction_end": str(settings.extraction_end),
         "markets": {k: m.label for k, m in settings.markets.items()},
-        "files": {t: len(store.files(t)) for t in ("raw/R01_hour_blocks", "source/logs", "raw/R02_lending_pool_logs",
-                                                  "raw/R03_lending_token_logs", "raw/R04_lending_config_logs",
-                                                  "raw/R05_lending_hourly_state")},
+        "compound_v3": {k: m.label for k, m in settings.comets.items()},
+        "sky_vaults": [i.ilk for i in settings.sky.ilks] if settings.sky else [],
+        "files": {t: len(store.files(t)) for t in (
+            "raw/R01_hour_blocks", "source/logs", "raw/R02_lending_pool_logs", "raw/R03_lending_token_logs",
+            "raw/R04_lending_config_logs", "raw/R05_lending_hourly_state", "source/comet_logs",
+            "raw/R06_comet_logs", "raw/R06_comet_config_logs", "raw/R07_comet_hourly_state",
+            "raw/R07_comet_collateral_hourly", "raw/R08_sky_rate_changes", "raw/R09_sky_hourly",
+            "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances")},
     }
     if settings.rpc.url and not args.offline:
         with _client(settings) as client:
@@ -80,7 +96,7 @@ def cmd_info(settings: Settings, args) -> int:
 
 
 def cmd_smoke(settings: Settings, args) -> int:
-    """Seven quick probes that tell you whether the endpoint can run chunks 1 to 3."""
+    """Nine quick probes that tell you whether the endpoint can run chunks 1 to 4."""
     from ch1runs.abi import decode_log, encode_call
     from ch1runs.events_aave import REGISTRY
     from ch1runs.logs import normalise_log
@@ -139,6 +155,19 @@ def cmd_smoke(settings: Settings, args) -> int:
                                 ", ".join(f"{r.key}={'ok' if r.success else 'failed'}" for r in res)))
             except RpcError as exc:
                 results.append(("Multicall3 at a historical block", False, str(exc)[:120]))
+        try:
+            raw = client.get_logs([USDC], SMOKE_BLOCK, SMOKE_BLOCK + 9, [TRANSFER_TOPIC])
+            only = all(item["topics"][0].lower() == TRANSFER_TOPIC for item in raw)
+            results.append(("eth_getLogs with a topic filter", bool(raw) and only, f"{len(raw)} USDC transfers"))
+        except RpcError as exc:
+            results.append(("eth_getLogs with a topic filter", False, str(exc)[:120]))
+        try:  # history expiry (EIP-4444) lets nodes drop blocks and receipts from before the Merge
+            header = client.call("eth_getBlockByNumber", [hex(PRE_MERGE_BLOCK), False], allow_null=True)
+            raw = client.get_logs([USDC], PRE_MERGE_BLOCK, PRE_MERGE_BLOCK + 9, [TRANSFER_TOPIC])
+            results.append(("blocks and logs before the Merge (block 15,400,000)", bool(header) and bool(raw),
+                             f"header {'found' if header else 'missing'}, {len(raw)} USDC transfers in 10 blocks"))
+        except RpcError as exc:
+            results.append(("blocks and logs before the Merge (block 15,400,000)", False, str(exc)[:120]))
         elapsed = time.monotonic() - t0
     for name, passed, detail in results:
         ok &= bool(passed)
@@ -224,6 +253,113 @@ def cmd_state(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_comet_registry(settings: Settings, args) -> int:
+    from ch1runs.comet import build_comet_registry
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    with _client(settings) as client:
+        summary = build_comet_registry(settings, client, store, HourIndex.from_store(store),
+                                       _comets(settings, args.market), verify=not args.no_verify)
+    _print(summary)
+    return 0
+
+
+def _require_index_from(hour_index, day, what: str) -> None:
+    """Stop if the hour index starts after `day`: months before it would be skipped without a word."""
+    from ch1runs.util import iso, midnight_utc, to_unix
+
+    if day and hour_index.first_unix > to_unix(midnight_utc(day)):
+        raise SystemExit(f"the hour index starts at {iso(hour_index.first_unix)}, after {day} ({what}): run "
+                         "`ch1runs hours` (or `make chunk1`) to extend it first.")
+
+
+def _comet_months(settings: Settings, args) -> list[str]:
+    return _months(settings.comet_history_start or settings.index_start, settings.extraction_end,
+                   args.start_month, args.end_month)
+
+
+def cmd_comet_logs(settings: Settings, args) -> int:
+    from ch1runs.comet import CometRegistry, extract_comet_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index, registry = HourIndex.from_store(store), CometRegistry.from_store(store)
+    _require_index_from(hour_index, settings.comet_history_start, "extraction.comet_history_start")
+    out = []
+    with _client(settings) as client:
+        for market in _comets(settings, args.market):
+            for month in _comet_months(settings, args):
+                out.append(extract_comet_month(settings, client, store, registry, hour_index, market, month,
+                                               force=args.force))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
+def cmd_comet_decode(settings: Settings, args) -> int:
+    from ch1runs.comet import CometRegistry, decode_comet_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index, registry = HourIndex.from_store(store), CometRegistry.from_store(store)
+    _require_index_from(hour_index, settings.comet_history_start, "extraction.comet_history_start")
+    out = [decode_comet_month(settings, store, registry, hour_index, market, month, force=args.force)
+           for market in _comets(settings, args.market) for month in _comet_months(settings, args)]
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
+def cmd_comet_state(settings: Settings, args) -> int:
+    from ch1runs.comet import CometRegistry, CometStateReader, build_comet_state_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index, registry = HourIndex.from_store(store), CometRegistry.from_store(store)
+    months = _months(settings.state_start, settings.extraction_end, args.start_month, args.end_month)
+    out = []
+    with _client(settings) as client:
+        reader = CometStateReader(settings, client, registry)
+        for month in months:
+            out.append(build_comet_state_month(settings, client, store, registry, hour_index, month,
+                                               force=args.force, reader=reader))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
+def cmd_sky_rates(settings: Settings, args) -> int:
+    from ch1runs.sky import build_sky_rates
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.index_start, "the start of the hour index in config/study.yaml")
+    with _client(settings) as client:
+        _print(build_sky_rates(settings, client, store, hour_index, force=args.force))
+    return 0
+
+
+def cmd_sky_state(settings: Settings, args) -> int:
+    from ch1runs.registry import Registry
+    from ch1runs.sky import build_sky_state_month, find_holder_tokens, verify_sky_config
+    from ch1runs.timeindex import HourIndex
+
+    if settings.sky is None:
+        raise SystemExit("config/markets.yaml has no `sky:` section")
+    store = _store(settings)
+    hour_index, registry = HourIndex.from_store(store), Registry.from_store(store)
+    pairs = find_holder_tokens(store, registry, settings.sky.holders)
+    log.info("%d holder and aToken pairs found in R03", len(pairs))
+    months = _months(settings.state_start, settings.extraction_end, args.start_month, args.end_month)
+    out = []
+    with _client(settings) as client:
+        for note in verify_sky_config(settings, client, hour_index.block_before(hour_index.last_unix)):
+            log.warning(note)
+        for month in months:
+            out.append(build_sky_state_month(settings, client, store, hour_index, pairs, month, force=args.force))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
 def cmd_qa(settings: Settings, args) -> int:
     from ch1runs import qa
     from ch1runs.registry import Registry
@@ -237,6 +373,20 @@ def cmd_qa(settings: Settings, args) -> int:
         ok &= qa.qa_logs(settings, store, Registry.from_store(store), HourIndex.from_store(store))
     if args.which in ("state", "all"):
         ok &= qa.qa_state(settings, store, Registry.from_store(store))
+    if args.which in ("comet", "all"):
+        from ch1runs.comet import MARKETS_FILE, CometRegistry
+
+        if args.which == "all" and not store.file(*MARKETS_FILE).is_file():
+            print("chunk 4 (Compound v3) not run yet: its checks are skipped")
+        else:
+            ok &= qa.qa_comet(settings, store, CometRegistry.from_store(store), HourIndex.from_store(store))
+    if args.which in ("sky", "all"):
+        from ch1runs.sky import R08
+
+        if args.which == "all" and not store.partition(R08).is_file():
+            print("chunk 4 (Sky) not run yet: its checks are skipped")
+        else:
+            ok &= qa.qa_sky(settings, store, HourIndex.from_store(store))
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -250,7 +400,7 @@ def cmd_checksums(settings: Settings, args) -> int:
 # ---------------------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 3).")
+    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 4).")
     p.add_argument("--version", action="version", version=f"ch1runs {__version__}")
     p.add_argument("-v", "--verbose", action="count", default=0)
     p.add_argument("--config-dir", help="folder with study.yaml and markets.yaml (default: ./config)")
@@ -260,11 +410,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--offline", action="store_true", help="do not contact the RPC endpoint")
     s.set_defaults(func=cmd_info)
 
-    s = sub.add_parser("smoke", help="check that the endpoint can run chunks 1 to 3")
+    s = sub.add_parser("smoke", help="check that the endpoint can run chunks 1 to 4")
     s.set_defaults(func=cmd_smoke)
 
     s = sub.add_parser("hours", help="chunk 1: build the hour index R01")
-    s.add_argument("--start", help="first day (default: extraction.history_start)")
+    s.add_argument("--start", help="first day (default: the earlier of history_start and comet_history_start)")
     s.add_argument("--end", help="last day (default: extraction.end)")
     s.add_argument("--grid-minutes", type=int, help="spacing (default: extraction.grid_minutes)")
     s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
@@ -285,8 +435,34 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
         s.set_defaults(func=func)
 
+    s = sub.add_parser("comet-registry", help="chunk 4: Compound v3 markets and their collateral")
+    s.add_argument("--market", action="append", help="limit to a market (repeatable)")
+    s.add_argument("--no-verify", action="store_true", help="skip the base-token check")
+    s.set_defaults(func=cmd_comet_registry)
+
+    for name, func, helptext in (("comet-logs", cmd_comet_logs, "chunk 4: Compound v3 raw logs by market and month"),
+                                 ("comet-decode", cmd_comet_decode, "chunk 4: decode Compound v3 logs into R06")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--market", action="append", help="limit to a market (repeatable)")
+        s.add_argument("--start-month", help="first month, YYYY-MM")
+        s.add_argument("--end-month", help="last month, YYYY-MM")
+        s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+        s.set_defaults(func=func)
+
+    for name, func, helptext in (("comet-state", cmd_comet_state, "chunk 4: Compound v3 hourly state R07"),
+                                 ("sky-state", cmd_sky_state, "chunk 4: Sky vaults and balances, hourly (R09)")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--start-month", help="first month, YYYY-MM")
+        s.add_argument("--end-month", help="last month, YYYY-MM")
+        s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+        s.set_defaults(func=func)
+
+    s = sub.add_parser("sky-rates", help="chunk 4: Sky savings-rate changes R08")
+    s.add_argument("--force", action="store_true", help="fetch and rebuild even if complete")
+    s.set_defaults(func=cmd_sky_rates)
+
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
-    s.add_argument("which", choices=["hours", "logs", "state", "all"])
+    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

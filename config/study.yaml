@@ -21,6 +21,9 @@ extraction:
   # Event logs and the hour index start early enough to rebuild every balance
   # from each market's first block (Aave v3 Core launched 27 Jan 2023).
   history_start: 2023-01-01
+  # Compound v3's first market (USDC) launched on 26 Aug 2022, before the Merge, so its logs
+  # (chunk 4) and the hour index start here; Aave and SparkLend keep history_start.
+  comet_history_start: 2022-08-01
   # Hourly contract state (R05) starts with the pilot window.
   state_start: 2023-10-01
   # Last day extracted. Set to 2027-03-31 for the prospective run (week 26).

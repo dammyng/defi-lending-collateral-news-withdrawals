@@ -2,7 +2,15 @@ import time
 
 import pytest
 
-from ch1runs.rpc import ArchiveStateMissing, LogRangeTooLarge, RateLimiter, TransientRpcError, classify, redact
+from ch1runs.rpc import (
+    ArchiveStateMissing,
+    HistoryUnavailable,
+    LogRangeTooLarge,
+    RateLimiter,
+    TransientRpcError,
+    classify,
+    redact,
+)
 
 
 def test_rate_limiter_counts_every_call_in_a_batch(monkeypatch):
@@ -27,6 +35,12 @@ def test_error_classes():
     assert isinstance(exc, LogRangeTooLarge) and exc.suggested == (16, 31)
     assert isinstance(classify({"code": 429, "message": "Too Many Requests"}, "eth_call"), TransientRpcError)
     assert isinstance(classify({"code": -32000, "message": "missing trie node abc"}, "eth_call"), ArchiveStateMissing)
+    # History expiry (EIP-4444): retried like missing state, then stops with a message about full history.
+    for error in ({"code": 4444, "message": "pruned history unavailable"},
+                  {"code": -32000, "message": "history has been pruned for this block"}):
+        exc = classify(error, "eth_getLogs")
+        assert isinstance(exc, HistoryUnavailable) and isinstance(exc, ArchiveStateMissing)
+        assert "full history" in str(exc)
 
 
 def test_batch_probe(monkeypatch):

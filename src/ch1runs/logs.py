@@ -67,8 +67,46 @@ def normalise_log(raw: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def normalise_topics(topics: Sequence[Any] | None) -> list[Any] | None:
+    """eth_getLogs topic filter with lower-case hex; trailing wildcards dropped."""
+    if not topics:
+        return None
+    out: list[Any] = []
+    for t in topics:
+        if t is None:
+            out.append(None)
+        elif isinstance(t, (list, tuple)):
+            out.append(sorted({x.lower() for x in t}))
+        else:
+            out.append(t.lower())
+    while out and out[-1] is None:
+        out.pop()
+    return out or None
+
+
+def matches_topics(row: dict[str, Any], topics: list[Any] | None) -> bool:
+    for i, want in enumerate(topics or []):
+        if want is None:
+            continue
+        have = row[f"topic{i}"]
+        if (have not in want) if isinstance(want, list) else (have != want):
+            return False
+    return True
+
+
+def merge_tables(tables: Sequence[pa.Table]) -> pa.Table:
+    """Concatenate log tables, sort by (block, log index) and refuse duplicates."""
+    table = pa.concat_tables(list(tables)) if tables else SCHEMA.empty_table()
+    table = table.sort_by([("block_number", "ascending"), ("log_index", "ascending")])
+    if table.num_rows > 1:
+        key = table.column("block_number").to_numpy() * 1_000_000 + table.column("log_index").to_numpy()
+        if np.any(np.diff(key) == 0):
+            raise AssertionError("duplicate log (block, log index): the provider returned overlapping ranges")
+    return table
+
+
 class LogFetcher:
-    """Adaptive eth_getLogs over a block range for a set of addresses."""
+    """Adaptive eth_getLogs over a block range for a set of addresses (optionally filtered by topics)."""
 
     def __init__(self, client, cfg):
         self.client = client
@@ -79,31 +117,30 @@ class LogFetcher:
         self.requests = 0
         self.refusals = 0
 
-    def fetch_table(self, addresses: Sequence[str], from_block: int, to_block: int) -> pa.Table:
+    def fetch_table(self, addresses: Sequence[str], from_block: int, to_block: int,
+                    topics: Sequence[Any] | None = None) -> pa.Table:
         """All logs as an Arrow table sorted by (block, log index); pages are kept columnar to save memory."""
         addrs = sorted({a.lower() for a in addresses})
+        flt = normalise_topics(topics)
         batches: list[pa.RecordBatch] = []
         for group in chunked(addrs, self.cfg.max_addresses_per_request):
-            batches.extend(self._fetch_group(group, from_block, to_block))
-        table = pa.Table.from_batches(batches, schema=SCHEMA) if batches else SCHEMA.empty_table()
-        table = table.sort_by([("block_number", "ascending"), ("log_index", "ascending")])
-        if table.num_rows > 1:
-            key = table.column("block_number").to_numpy() * 1_000_000 + table.column("log_index").to_numpy()
-            if np.any(np.diff(key) == 0):
-                raise AssertionError("duplicate log (block, log index): the provider returned overlapping ranges")
-        return table
+            batches.extend(self._fetch_group(group, from_block, to_block, flt))
+        return merge_tables([pa.Table.from_batches(batches, schema=SCHEMA)] if batches else [])
 
-    def fetch(self, addresses: Sequence[str], from_block: int, to_block: int) -> list[dict[str, Any]]:
-        return self.fetch_table(addresses, from_block, to_block).to_pylist()
+    def fetch(self, addresses: Sequence[str], from_block: int, to_block: int,
+              topics: Sequence[Any] | None = None) -> list[dict[str, Any]]:
+        return self.fetch_table(addresses, from_block, to_block, topics).to_pylist()
 
-    def _fetch_group(self, addrs: list[str], start: int, end: int) -> list[pa.RecordBatch]:
+    def _fetch_group(self, addrs: list[str], start: int, end: int,
+                     topics: list[Any] | None = None) -> list[pa.RecordBatch]:
         out: list[pa.RecordBatch] = []
         wanted = set(addrs)
         cur = start
         while cur <= end:
             hi = min(end, cur + self.span - 1)
             try:
-                raw = self.client.get_logs(addrs, cur, hi)
+                raw = (self.client.get_logs(addrs, cur, hi, topics) if topics
+                       else self.client.get_logs(addrs, cur, hi))
                 self.requests += 1
             except LogRangeTooLarge as exc:
                 self.requests += 1
@@ -118,8 +155,8 @@ class LogFetcher:
                     self.span = max(self.cfg.min_block_range, refused // 2)
                 elif len(addrs) > 1:  # one block is too much for all addresses together: split them
                     half = len(addrs) // 2
-                    out.extend(self._fetch_group(addrs[:half], cur, cur))
-                    out.extend(self._fetch_group(addrs[half:], cur, cur))
+                    out.extend(self._fetch_group(addrs[:half], cur, cur, topics))
+                    out.extend(self._fetch_group(addrs[half:], cur, cur, topics))
                     cur += 1
                 else:
                     raise RuntimeError(f"block {cur}: provider refuses even one block for {addrs[0]}") from exc
@@ -127,7 +164,8 @@ class LogFetcher:
             page = []
             for item in raw:
                 row = normalise_log(item)
-                if not (cur <= row["block_number"] <= hi) or row["address"] not in wanted:
+                if (not (cur <= row["block_number"] <= hi) or row["address"] not in wanted
+                        or not matches_topics(row, topics)):
                     raise AssertionError(f"provider returned a log outside the query: {row['transaction_hash']}")
                 page.append(row)
             if page:

@@ -1,6 +1,6 @@
-# Lending markets covered by chunks 1-3.
+# Lending markets (chunks 2 and 3), Compound v3 markets and Sky contracts (chunk 4).
 #
-# Each market is rooted in its PoolAddressesProvider. `ch1runs registry` reads the
+# Each Aave-family market is rooted in its PoolAddressesProvider. `ch1runs registry` reads the
 # pool and configurator back from the provider on-chain and stops if they disagree
 # with this file. The oracle may have changed since: a mismatch only warns, because
 # oracles are followed through the provider's events.
@@ -8,8 +8,10 @@
 # Sources (opened 7 Oct 2026):
 #   Aave:  https://github.com/bgd-labs/aave-address-book (src/AaveV3Ethereum.sol, src/AaveV3EthereumLido.sol)
 #   Spark: https://github.com/sparkdotfi/spark-address-registry (src/SparkLend.sol)
-#
-# Compound v3 (chunk 4) is added here when its extractor exists.
+# Sources (opened 10 Oct 2026):
+#   Compound v3: https://github.com/compound-finance/comet (deployments/mainnet/<market>/roots.json)
+#   Sky:   https://github.com/sky-ecosystem/spells-mainnet (src/test/addresses_mainnet.sol, the chainlog)
+#   Spark Liquidity Layer: https://github.com/sparkdotfi/spark-address-registry (src/Ethereum.sol)
 
 markets:
   aave_core:
@@ -46,3 +48,63 @@ markets:
 # Used only if the deployment search fails (for example on a non-archive node).
 # Block 16,000,000 (19 Nov 2022) precedes all three markets.
 registry_scan_fallback_block: 16000000
+
+# Compound v3 (Comet), chunk 4: replication markets. `ch1runs comet-registry` checks each
+# market's base token on-chain and finds its deployment block. The configurator is shared:
+# its events name the market they change (cometProxy), and only those are kept.
+compound_v3:
+  configurator: "0x316f9708bB98af7dA9c68C1C3b5e79039cD336E3"
+  markets:
+    comet_usdc:
+      label: Compound v3 USDC (cUSDCv3)
+      design_role: replication
+      comet: "0xc3d688B66703497DAA19211EEdff47f25384cdc3"
+      base_token: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+    comet_weth:
+      label: Compound v3 WETH (cWETHv3)
+      design_role: replication
+      comet: "0xA17581A9E3356d9A858b789D68B4d866e593aE94"
+      base_token: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2"
+    comet_usdt:
+      label: Compound v3 USDT (cUSDTv3)
+      design_role: replication
+      comet: "0x3Afdc9BCA9213A35503b077a6072F3D0d5AB0840"
+      base_token: "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    comet_wsteth:
+      label: Compound v3 wstETH (cWstETHv3)
+      design_role: replication if it qualifies
+      comet: "0x3D0bb1ccaB520A66e607822fC55BC921738fAFE3"
+      base_token: "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0"
+    comet_usds:
+      label: Compound v3 USDS (cUSDSv3)
+      design_role: replication if it qualifies
+      comet: "0x5D409e56D886231aDAf00c8775665AD0f9897b56"
+      base_token: "0xdC035D45d973E3EC169d2276DDab16f1e407384F"
+
+# Sky (formerly Maker), chunk 4: savings rates (R08) and the vaults that top up lending
+# markets (R09). `ch1runs sky-state` checks that each D3M pool below is the one Sky's D3M hub
+# uses, and reports any hour where it is not.
+sky:
+  pot: "0x197E90f9FAD81970bA7976f33CbD77088E5D7cf7"      # MCD_POT: Dai savings rate (dsr)
+  susds: "0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD"    # SUSDS: USDS savings rate (ssr), from Sep 2024
+  vat: "0x35D1b3F3D7966A1DFe207aa4514C12a259A0492B"      # MCD_VAT: debt and ceilings
+  auto_line: "0xC7Bdd1F2B16447dcf3dE045C4a039A60EC2f0ba3" # MCD_IAM_AUTO_LINE: ceiling rules
+  d3m_hub: "0x12F36cdEA3A28C35aC8C6Cc71D9265c17C74A27F"  # DIRECT_HUB
+  ilks:
+    DIRECT-SPARK-DAI:
+      kind: d3m
+      urn: "0xAfA2DD8a0594B2B24B59de405Da9338C4Ce23437"   # DIRECT_SPARK_DAI_POOL: supplies DAI to SparkLend
+    DIRECT-SPK-AAVE-LIDO-USDS:
+      kind: d3m
+      urn: "0xbf674d0cD6841C1d7f9b8E809B967B3C5E867653"   # DIRECT_SPK_AAVE_LIDO_USDS_POOL: USDS to Aave Prime
+    ALLOCATOR-SPARK-A:
+      kind: allocator
+      urn: "0x691a6c29e9e96dd897718305427Ad5D534db16BA"   # ALLOCATOR_SPARK_A_VAULT: USDS for the Liquidity Layer
+  # Addresses whose aToken balances R09 reads every hour, in every reserve where they ever
+  # received aTokens (found in R03).
+  holders:
+    d3m_spark_dai: "0xAfA2DD8a0594B2B24B59de405Da9338C4Ce23437"
+    d3m_aave_prime_usds: "0xbf674d0cD6841C1d7f9b8E809B967B3C5E867653"
+    alm_proxy: "0x1601843c5E9bC251A3272907010AFa41Fa18347E"            # Spark Liquidity Layer
+    alm_proxy_freezable: "0xe5c6318456a7Cb6f74f93B4eee4616dB5fcef699"  # Spark Liquidity Layer
+    spusdc_pau_alm_proxy: "0x8D719A830b00e5571db00D173505CD56c0Ec224a" # Spark spUSDC unit

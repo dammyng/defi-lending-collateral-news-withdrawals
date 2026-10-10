@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 3)
+# Data dictionary (chunks 1 to 4)
 
-Every table built by version 0.1.3, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.2.0, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -15,8 +15,10 @@ at the end.
 | Token amounts | The token's smallest unit. Divide by `10^decimals` (from `registry/reserves.parquet`) for whole tokens. |
 | Ray | 10^27 = 1. Indexes are ray multipliers (1.0 at listing); rates are annual rates in ray (5% = 5 × 10^25). |
 | Basis points (bps) | 10,000 = 100%. |
-| Market keys | `aave_core`, `aave_prime`, `sparklend` (from `config/markets.yaml`). |
-| Missing values | Null. In R05 a read that failed is null and named in `failed_reads`. |
+| Compound v3 scales | Indexes: 10^15 = 1. Rates (per second), kinks and collateral factors: 10^18 = 100%. Prices: 8 decimals, in the market's unit of account: US dollars in the USDC, USDT and USDS markets, the base asset itself (priced at 1) in the WETH and wstETH markets. A per-second rate × 31,536,000 is the yearly rate Compound displays. |
+| Sky units | wad = 10^18 (DAI and USDS amounts), ray = 10^27 (rates and accumulators), rad = 10^45 (the Vat's ceilings; R09 reports them in wad). Savings rates are per second, in ray: 5% a year is about 1.000000001547 × 10^27. |
+| Market keys | `aave_core`, `aave_prime`, `sparklend`; `comet_usdc`, `comet_weth`, `comet_usdt`, `comet_wsteth`, `comet_usds` (from `config/markets.yaml`). |
+| Missing values | Null. In R05, R07 and R09 a read that failed is null and named in `failed_reads` (or `failed`). |
 
 Column names follow the protocols' own names where they exist (for example `normalized_income`), so
 they keep Aave's American spelling.
@@ -259,6 +261,217 @@ Common derived quantities, all in token units (with `ni` = `normalized_income` a
 * spare cash = `virtual_underlying_balance` from v3.1, otherwise `underlying_balance_of_a_token`
 * value in base currency = amount ÷ 10^decimals × `price` ÷ `base_currency_unit`
 
+## Compound v3 registry
+
+Built by `ch1runs comet-registry` (chunk 4) at the last block of the hour index.
+
+### `registry/comet_markets.parquet`
+
+One row per Compound v3 market with code by the end of the window · key `market`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `market`, `label`, `design_role` | string | From `config/markets.yaml` |
+| `comet` | string | The market's address (a proxy) |
+| `symbol` | string | The market's own symbol, for example `cUSDCv3` |
+| `configurator` | string | The configurator all markets share |
+| `base_token`, `base_symbol`, `base_decimals` | string, string, int32 | The asset lent |
+| `base_scale` | string | 10^`base_decimals` |
+| `deploy_block` | int64 | First block with code at `comet` |
+| `end_block` | int64 | Last block the registry covers; later steps stop rather than go beyond it |
+
+### `registry/comet_assets.parquet`
+
+One row per collateral asset listed at the end of the window · key (`market`, `asset`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `market`, `offset` | string, int32 | Market key; the asset's position in the market |
+| `asset`, `symbol`, `decimals` | string, string, int32 | The collateral token |
+| `price_feed` | string | Its price feed at the end of the window |
+| `scale` | string | 10^`decimals` |
+| `borrow_collateral_factor`, `liquidate_collateral_factor`, `liquidation_factor` | string | 10^18 = 100% |
+| `supply_cap` | string | Token units (smallest unit) |
+
+## Raw Compound v3 logs
+
+`source/comet_logs/market=<market>/month=YYYY-MM/part-0.parquet` · the columns of the raw logs above ·
+every log of the market's contract, plus the configurator's logs whose first indexed argument
+(`cometProxy`) is the market.
+
+## R06: Compound v3 events
+
+Two tables, partitioned by `market=` and `month=`, with the columns shared by R02 to R04 (`market`,
+`block_number`, `hour_utc`, `transaction_hash`, `transaction_index`, `log_index`, `contract`, `event`,
+`args_json`).
+
+### `raw/R06_comet_logs/`
+
+One row per market event · key (`market`, `block_number`, `log_index`).
+
+| Column | Type | Unit | Events and meaning |
+| --- | --- | --- | --- |
+| `from_address` | string | address | Supply, SupplyCollateral: who pays (`from`). Withdraw, WithdrawCollateral: whose balance falls (`src`). Transfer, TransferCollateral: the sender |
+| `to_address` | string | address | Supply, SupplyCollateral: whose balance rises (`dst`). Withdraw, WithdrawCollateral, WithdrawReserves: who receives the tokens. Transfer, TransferCollateral: the receiver |
+| `asset` | string | address | Collateral events, AbsorbCollateral, BuyCollateral |
+| `amount` | string | token units | Supply, Withdraw, Transfer (base asset); SupplyCollateral, WithdrawCollateral, TransferCollateral; WithdrawReserves; Approval (the allowance) |
+| `absorber`, `borrower` | string | address | AbsorbDebt, AbsorbCollateral: a liquidation, in which the protocol takes over the borrower's collateral and debt |
+| `base_paid_out` | string | base units | AbsorbDebt: the debt written off against the collateral |
+| `collateral_absorbed` | string | collateral units | AbsorbCollateral |
+| `usd_value` | string | price units × 10^8 | AbsorbDebt, AbsorbCollateral: value in the market's unit of account (US dollars only in the stablecoin markets, despite the name) |
+| `buyer`, `base_amount`, `collateral_amount` | string | address, base units, collateral units | BuyCollateral: the protocol sells absorbed collateral |
+| `owner`, `spender` | string | address | Approval |
+| `supply_paused`, `transfer_paused`, `withdraw_paused`, `absorb_paused`, `buy_paused` | bool | | PauseAction: the new state of each pause |
+
+Base-asset amounts are present values at the time of the event. Supply and Withdraw report what moved in
+or out; the base Transfer events record **supply balances only**. A Transfer from the zero address
+accompanies the part of a supply that adds to a supply balance (the rest repays debt), and one to the zero
+address the part of a withdrawal that draws on a supply balance (the rest is a new borrow). A transfer
+between two accounts appears as both: a Transfer from the sender to the zero address and one from the
+zero address to the receiver, each for the supply part only; the part that borrows from the sender or
+repays the receiver's debt emits no event. So supply positions, which the design builds from Supply,
+Withdraw and Transfer (chunk 7), can be rebuilt from R06, but borrow positions cannot always be: chunks 7
+and 8 read `userBasic` where they need them (see docs/decisions.md).
+
+### `raw/R06_comet_config_logs/`
+
+Long format, as R04: one row per changed parameter · key (`market`, `block_number`, `log_index`,
+`asset`, `parameter`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `contract_role` | string | `configurator`, or `comet` for the market's proxy events (Upgraded, AdminChanged, Initialized) |
+| `asset` | string | The collateral asset, for asset-level changes; null otherwise |
+| `parameter` | string | The Solidity name in snake case. `Set<Name>` and `UpdateAsset<Name>` events: that name (`borrow_kink`, `supply_cap`). `SetConfiguration`: each field of the configuration that changed, and each changed field of each collateral asset (with `asset`). `AddAsset`: each field of the new asset. `UpdateAsset`: each changed field. `CometDeployed`: `new_comet` (a new implementation, applied by the next `Upgraded`). `Upgraded`: `implementation`. `AdminChanged`: `admin` |
+| `old_value`, `new_value` | string | As emitted; `old_value` is null when the event gives only the new value |
+
+Units: kinks, collateral factors, the liquidation factor and the store-front price factor 10^18 = 100%;
+interest-rate parameters **per year** in configurator events, 10^18 = 100% (R07 reads them per second);
+`supply_cap` in collateral units; `target_reserves`, `base_borrow_min` and `base_min_for_rewards` in base
+units. Configurator events record what governance set; the market uses it from the next `Upgraded`,
+usually in the same transaction.
+
+## R07: Compound v3 hourly state
+
+Both tables hold every market in one file per month, from 1 October 2023; a market appears from the first
+boundary with B(T) at or after its deployment. Values are read at block B(T).
+
+### `raw/R07_comet_hourly_state/month=YYYY-MM/part-0.parquet`
+
+One row per market and boundary T · key (`market`, `snapshot_utc`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `comet`, `base_token` | string | | Market key, its address, the asset lent |
+| `snapshot_utc`, `block_number` | timestamp[s, UTC], int64 | | The boundary T and B(T) |
+| `base_supply_index`, `base_borrow_index` | string | 10^15 = 1 | Indexes stored at the last accrual (`totalsBasic`) |
+| `tracking_supply_index`, `tracking_borrow_index` | string | | Reward tracking indexes |
+| `total_supply_base`, `total_borrow_base` | string | principal | Totals in principal (present value ÷ index) |
+| `last_accrual_time` | int64 | unix seconds | Last accrual |
+| `pause_flags` | int32 | bits | Supply 0, transfer 1, withdraw 2, absorb 3, buy 4; decoded in the five `*_paused` booleans |
+| `total_supply`, `total_borrow` | string | base units | Present values, accrued to the time of B(T) |
+| `utilization` | string | 10^18 = 100% | `getUtilization()`: borrows ÷ supply at the stored indexes; the rates use it |
+| `supply_rate`, `borrow_rate` | string | per second, 10^18 = 100% | `getSupplyRate` and `getBorrowRate` at `utilization` |
+| `reserves` | string | base units, signed | `getReserves()`: base held − supply + borrows |
+| `base_balance` | string | base units | Base asset held by the market: the spare cash available to withdrawals and borrows |
+| `target_reserves` | string | base units | Reserves above which the protocol stops selling collateral |
+| `supply_kink`, `borrow_kink` | string | 10^18 = 100% | Kinks of the two rate curves |
+| `supply_per_second_interest_rate_base`, `…_slope_low`, `…_slope_high`, and the same for `borrow_` | string | per second, 10^18 = 100% | The two rate curves |
+| `base_price_feed`, `base_price` | string, string | price units × 10^8 | Price of the base asset (10^8 where the base asset is the unit of account) |
+| `num_assets` | int32 | | Collateral assets listed |
+| `failed_reads` | string | | `tb` totalsBasic, `ts`/`tbw` total supply/borrow, `u` utilisation, `res` reserves, `bal` base held, `tr` target reserves, `feed` price feed, `n` number of assets, a rate-curve getter by column name, `sr`/`br` rates, `bp` base price. A read that did not complete is read again (up to three times) before it is left here |
+
+### `raw/R07_comet_collateral_hourly/month=YYYY-MM/part-0.parquet`
+
+One row per market, collateral asset in the registry and boundary, when the asset is listed, has
+collateral supplied, or a read about it did not complete (named in `failed_reads`) · key (`market`,
+`snapshot_utc`, `asset`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `snapshot_utc`, `block_number` | | | As above |
+| `asset`, `symbol` | string | | The collateral token |
+| `listed` | bool | | The market lists the asset at B(T) (`getAssetInfoByAddress` answered; it reverts with `BadAsset` for an asset not listed); null if the read did not complete |
+| `offset`, `price_feed`, `scale`, `borrow_collateral_factor`, `liquidate_collateral_factor`, `liquidation_factor`, `supply_cap` | | as in the registry | Listing parameters at B(T) |
+| `total_supply_asset` | string | collateral units | Collateral supplied (`totalsCollateral`) |
+| `price` | string | price units × 10^8 | The market's price for the asset, in its unit of account |
+| `failed_reads` | string | | `ai` listing, `tc` totals, `ap` price |
+
+Derived quantities: base supply and debt = `total_supply`, `total_borrow`; spare cash = `base_balance`;
+yearly rate = per-second rate × 31,536,000 ÷ 10^18.
+
+## R08: Sky savings-rate changes
+
+`raw/R08_sky_rate_changes/part-0.parquet` · one row per change of the Dai savings rate (DSR, Pot) or the
+USDS savings rate (SSR, sUSDS) in the hour index · key (`block_number`, `log_index`). The logs it is built
+from are in `source/sky_logs/contract=pot/` and `contract=susds/`: only the rate-setting calls, selected by
+topic filter.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `rate` | string | `dsr` or `ssr` |
+| `contract` | string | The Pot or sUSDS |
+| `block_number`, `hour_utc`, `block_time_utc` | int64, timestamp, timestamp | Block of the change, its hour (R01) and its time |
+| `transaction_hash`, `log_index` | string, int32 | The call that changed the rate |
+| `caller` | string | Pot: the address that called `file`: Sky's pause proxy (`MCD_PAUSE_PROXY`) when a governance spell set the rate, the rate setter (SP-BEAM) from 2025; null for sUSDS, whose event does not record it |
+| `old_value`, `new_value` | string | Per-second rate in ray. `old_value` is the rate read at the block before (or the previous change in the same block) |
+| `old_annual_rate`, `new_annual_rate` | float64 | (rate ÷ 10^27)^31,536,000 − 1 |
+| `verified` | bool | The rate read from the contract at the block equals the block's last new value |
+
+The manifest of R08 also records a cross-check: both rates read at every midnight of the hour index
+(`daily_reads`) and every move between two days without a logged change in between
+(`daily_moves_without_log`, empty when the logs are complete).
+
+## R09: Sky positions, hourly
+
+Three tables written together, `raw/<table>/month=YYYY-MM/part-0.parquet`, for every boundary T from
+1 October 2023, read at block B(T).
+
+### `raw/R09_sky_hourly/`
+
+One row per boundary · key `snapshot_utc`.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `snapshot_utc`, `block_number` | | | T and B(T) |
+| `dsr`, `ssr` | string | ray per second | Savings rates; `ssr` is null before sUSDS existed (September 2024) |
+| `pot_chi`, `susds_chi` | string | ray | Accumulators at their last update: what one unit deposited at the start is worth |
+| `pot_rho`, `susds_rho` | int64 | unix seconds | Their last update |
+| `dsr_annual`, `ssr_annual` | float64 | | Yearly rates, compounded |
+| `failed_reads` | string | | Reads that failed |
+
+### `raw/R09_d3m_hourly/`
+
+One row per boundary and vault type (ilk), once the ilk exists in the Vat · key (`snapshot_utc`, `ilk`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `ilk` | string | | `DIRECT-SPARK-DAI` (D3M: DAI supplied to SparkLend), `DIRECT-SPK-AAVE-LIDO-USDS` (D3M: USDS supplied to Aave Prime), `ALLOCATOR-SPARK-A` (allocator: USDS minted for the Spark Liquidity Layer) |
+| `kind` | string | | `d3m` or `allocator` |
+| `urn` | string | address | The vault holding the debt, from the config: the D3M pool or the allocator vault |
+| `art` | string | wad | Normalised debt of the ilk |
+| `rate` | string | ray | Accumulated stability fee |
+| `debt` | string | wad | `art` × `rate` ÷ 10^27: DAI or USDS owed to Sky |
+| `line` | string | wad | Debt ceiling in the Vat at B(T) |
+| `urn_ink`, `urn_art` | string | wad | The configured urn's collateral and debt; `urn_art` equals `art` when the urn is right |
+| `autoline_line`, `autoline_gap` | string | wad | The AutoLine's maximum ceiling, and the step by which it raises `line`; 0 when the ilk has no AutoLine |
+| `autoline_ttl` | int64 | seconds | Minimum time between two raises |
+| `hub_pool`, `hub_plan` | string | address | D3Ms only: the pool and plan the D3M hub uses; `hub_pool` should equal `urn` |
+| `failed_reads` | string | | `vat`, `urn`, `auto`, `hub` |
+
+### `raw/R09_liquidity_layer_balances/`
+
+One row per boundary, holder and aToken, from the holder's first aToken Transfer in R03 · key
+(`snapshot_utc`, `holder`, `a_token`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `holder`, `holder_label` | string | | The address and its label in `config/markets.yaml` (`d3m_spark_dai`, `alm_proxy`, ...) |
+| `market`, `reserve`, `symbol`, `a_token` | string | | The lending market and reserve |
+| `balance` | string | token units | `balanceOf(holder)` on the aToken at B(T), interest included |
+| `first_transfer_block` | int64 | | Block of the holder's first aToken Transfer in R03 |
+| `failed` | bool | | The read failed |
+
 ## Manifests
 
 Every `x.parquet` has `x.parquet.json`:
@@ -270,7 +483,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, registry, R05), its scheme and host |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09), its scheme and host |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
@@ -279,6 +492,7 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 
 ## QA reports
 
-`reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`: checks with pass
-or fail and summary tables. `reports/qa/decode/<market>/<month>.json`: unknown topics and decoding errors
-by contract and topic.
+`reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
+`chunk4_comet.md|json`, `chunk4_sky.md|json`: checks with pass or fail and summary tables.
+`reports/qa/decode/<market>/<month>.json` and `reports/qa/decode_comet/<market>/<month>.json`: unknown
+topics and decoding errors by contract and topic.

@@ -28,7 +28,7 @@ from ch1runs.events_aave import REGISTRY as EVENTS
 from ch1runs.logs import LogFetcher, logs_table
 from ch1runs.multicall import Call, run_multicall
 from ch1runs.rpc import RpcError
-from ch1runs.util import ZERO_ADDRESS, bytes32_text
+from ch1runs.util import ZERO_ADDRESS, bytes32_text, midnight_utc, to_unix
 
 log = logging.getLogger("ch1runs.registry")
 
@@ -136,7 +136,9 @@ def build_market_registry(
 ) -> dict[str, Any]:
     m = settings.market(market_key)
     end_block = hour_index.block_before(hour_index.last_unix)
-    history_block = hour_index.block_before(hour_index.first_unix)  # the index starts at history_start
+    # The index may start earlier (Compound v3 needs 2022); Aave-family logs start at history_start.
+    history_unix = max(hour_index.first_unix, to_unix(midnight_utc(settings.history_start)))
+    history_block = hour_index.block_before(history_unix)
 
     if client.get_code(m.pool_addresses_provider, end_block) in (None, "0x", ""):
         log.info("%s: not deployed by block %d (end of the hour index); nothing to register", market_key, end_block)

@@ -48,6 +48,10 @@ class ArchiveStateMissing(RpcError):
     """The endpoint has no state for the requested block: an archive node is needed."""
 
 
+class HistoryUnavailable(ArchiveStateMissing):
+    """The endpoint has dropped old blocks or receipts (history expiry, EIP-4444), typically before the Merge."""
+
+
 _RANGE = re.compile(
     r"more than \d+ results|query returned more than|log response size|block range|"
     r"range (is )?too (large|wide|big)|too many (logs|results|blocks)|limit the query|"
@@ -61,6 +65,7 @@ _RATE = re.compile(
     re.I,
 )
 _ARCHIVE = re.compile(r"missing trie node|header not found|state (is )?not available|pruned|historical state", re.I)
+_HISTORY = re.compile(r"pruned history|history (has been |is )?(pruned|expired|unavailable)|pre-?merge", re.I)
 _SUGGESTED = re.compile(r"\[\s*(0x[0-9a-fA-F]+)\s*,\s*(0x[0-9a-fA-F]+)\s*\]")
 
 
@@ -82,6 +87,12 @@ def classify(error: dict[str, Any], method: str) -> RpcError:
         return LogRangeTooLarge(message, suggested=suggested, code=code, data=data, method=method)
     if code == 429 or _RATE.search(text) or (code == -32005 and "result" not in text.lower()):
         return TransientRpcError(message, code=code, data=data, method=method)
+    if code == 4444 or _HISTORY.search(text):
+        return HistoryUnavailable(
+            f"{message} (the endpoint has dropped this part of the chain's history; the hour index and Compound "
+            "v3 logs need blocks and receipts from August 2022: use an endpoint that keeps full history)",
+            code=code, data=data, method=method,
+        )
     if _ARCHIVE.search(text):
         return ArchiveStateMissing(
             f"{message} (the endpoint has no state for that block; use an archive node)",
@@ -300,8 +311,16 @@ class RpcClient:
             out[n] = int(header["timestamp"], 16)
         return out
 
-    def get_logs(self, addresses: Sequence[str], from_block: int, to_block: int) -> list[dict[str, Any]]:
-        params = [{"address": list(addresses), "fromBlock": to_hex(from_block), "toBlock": to_hex(to_block)}]
+    def get_logs(
+        self, addresses: Sequence[str], from_block: int, to_block: int, topics: Sequence[Any] | None = None
+    ) -> list[dict[str, Any]]:
+        """Logs of `addresses` in [from_block, to_block]. `topics` follows eth_getLogs: one entry per
+        position, None for any value, a list for any of several values."""
+        query: dict[str, Any] = {"address": list(addresses), "fromBlock": to_hex(from_block),
+                                 "toBlock": to_hex(to_block)}
+        if topics:
+            query["topics"] = list(topics)
+        params = [query]
         try:
             return self.call("eth_getLogs", params) or []
         except TransientRpcError as exc:

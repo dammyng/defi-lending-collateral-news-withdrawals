@@ -4,16 +4,18 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.1.3 (10 October 2026).** Chunks 1 to 3 of 12 are written and pass 34 offline tests
-(a simulated chain and a simulated Aave market; no network). They have not yet been run against Ethereum.
-Chunks 4 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+**Status, version 0.2.0 (10 October 2026).** Chunks 1 to 4 of 12 are written and pass 50 offline tests
+(a simulated chain, Aave and Compound v3 markets and Sky contracts; no network). Chunks 1 to 3 have been
+run against Ethereum from January 2023 to September 2026 and pass their checks; chunk 4 has not been run
+yet. Chunks 5 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
-| 1 | Foundations; hour index R01 | R1 | Written, tested offline |
-| 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Written, tested offline |
-| 3 | Hourly contract state R05 (same markets) | R5 | Written, tested offline |
-| 4 to 12 | Compound v3 and Sky, prices, transactions and labels, ledger, panels, checks, analysis | R6 to R19, D1 to D9 | Planned |
+| 1 | Foundations; hour index R01 | R1 | Run, checks pass |
+| 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
+| 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
+| 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Written, tested offline |
+| 5 to 12 | Prices, transactions and labels, ledger, panels, checks, analysis | R10 to R19, D1 to D9 | Planned |
 
 ## Contents
 
@@ -21,7 +23,7 @@ Chunks 4 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 2. [Repository layout](#repository-layout)
 3. [Data availability and provenance](#data-availability-and-provenance)
 4. [Computational requirements](#computational-requirements)
-5. [Running chunks 1 to 3](#running-chunks-1-to-3)
+5. [Running the chunks](#running-the-chunks)
 6. [Outputs](#outputs)
 7. [Quality checks](#quality-checks)
 8. [Reproducibility and blinding](#reproducibility-and-blinding)
@@ -34,14 +36,15 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 34 offline tests, a few seconds, no network
+make test         # 50 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
-make smoke        # seven probes: is the endpoint good enough for chunks 1 to 3?
+make smoke        # nine probes: is the endpoint good enough for chunks 1 to 4?
 make trial        # chunks 1 to 3 for 1-7 March 2024, written to ~/ch1-trial
 make chunk1       # the real run, one chunk at a time
 make chunk2
 make chunk3
+make chunk4
 ```
 
 `make setup` needs `python3.11` on the path (`brew install python@3.11` on a Mac; on Debian or Ubuntu
@@ -69,13 +72,13 @@ ch1-liquidity-runs/
 ├── pyproject.toml          package metadata; test and lint settings
 ├── requirements.lock.txt   exact package versions used to test the code
 ├── requirements-dev.txt    test and lint tools
-├── Makefile                setup, test, smoke, trial, chunk1-3, qa, checksums
+├── Makefile                setup, test, smoke, trial, chunk1-4, qa, checksums
 ├── .env.example            template for the endpoint and paths (.env itself is never committed)
 ├── config/
 │   ├── study.yaml          windows, extraction dates, grid, RPC limits
-│   └── markets.yaml        market addresses, with sources and the date checked
+│   └── markets.yaml        market and Sky addresses, with sources and the dates checked
 ├── src/ch1runs/            the package (one module per step; see docs/pipeline.md)
-├── tests/                  offline tests: fake chain, fake RPC, fake Aave market
+├── tests/                  offline tests: fake chain, fake RPC, simulated markets (tests/worlds.py)
 ├── docs/
 │   ├── pipeline.md         the 12 chunks: inputs, outputs, commands, schedule
 │   ├── data_dictionary.md  every table and column, with types and units
@@ -98,16 +101,23 @@ own node or a hosted provider); no account, licence or payment is needed beyond 
 **Contract addresses** come from Aave's address book
 ([bgd-labs/aave-address-book](https://github.com/bgd-labs/aave-address-book)) and Spark's registry
 ([sparkdotfi/spark-address-registry](https://github.com/sparkdotfi/spark-address-registry)), checked on
-7 October 2026 and pinned in `config/markets.yaml`. `ch1runs registry` reads them back on-chain and stops
-if the pool or configurator disagree. Everything else (reserves, tokens, rate strategies, oracles) is
-discovered on-chain from each market's `PoolAddressesProvider`.
+7 October 2026; Compound's deployment files
+([compound-finance/comet](https://github.com/compound-finance/comet), `deployments/mainnet/*/roots.json`)
+and Sky's chainlog as published in
+[sky-ecosystem/spells-mainnet](https://github.com/sky-ecosystem/spells-mainnet), checked on 10 October
+2026. All are pinned in `config/markets.yaml` and checked on-chain: the registry stops if an Aave-family
+pool or configurator disagrees with its provider, the Compound v3 registry stops if a market reports
+another base token, and `sky-state` stops if a configured vault reports another vault type. Everything
+else (reserves, tokens, rate strategies, oracles, collateral, deployment blocks) is discovered on-chain.
 
 **Event and function signatures** are copied from the protocols' published interfaces
-(aave-v3-core, aave-v3-origin, gho-core), with sources listed in `src/ch1runs/events_aave.py`. Logs that match no known signature are kept and counted, never dropped.
+(aave-v3-core, aave-v3-origin, gho-core, comet, sky-ecosystem's sUSDS and dss), with sources listed in
+`src/ch1runs/events_aave.py`, `src/ch1runs/events_comet.py` and `src/ch1runs/sky.py`. Logs that match no
+known signature are kept and counted, never dropped.
 
 **Which endpoint was used** is recorded in the manifest of every file read from it (R01, the raw and
-registry logs, the registry and R05), as scheme and host only; keys are never written to disk outside
-`.env`.
+registry logs, the registries, R05, R07 to R09), as scheme and host only; keys are never written to disk
+outside `.env`.
 
 **Data deposit.** Extracted data are not in this repository: they are large and the code rebuilds them.
 At gate G1 (data freeze v2.0) the frozen tables, their manifests, `CHECKSUMS.sha256` and the QA reports
@@ -118,48 +128,51 @@ are deposited (see [Publishing on OSF](#publishing-on-osf)).
 **Software.** Python 3.11 or later (tested with 3.11.15) and the packages pinned in
 `requirements.lock.txt`; GNU make is optional. macOS or Linux; on Windows use WSL.
 
-**Endpoint.** An archive Ethereum endpoint that supports `eth_getLogs`; `eth_call` and `eth_getCode` at
-past blocks; `eth_getBlockByNumber` with the `finalized` tag; and JSON-RPC batches. An own node (Erigon,
-Reth or Geth in archive mode) is fastest; hosted providers with archive access also work. `make smoke`
-tests each of these and prints PASS or FAIL.
+**Endpoint.** An archive Ethereum endpoint that supports `eth_getLogs` with topic filters; `eth_call` and
+`eth_getCode` at past blocks; `eth_getBlockByNumber` with the `finalized` tag; and JSON-RPC batches. From
+chunk 4 it must also keep blocks and receipts from before the Merge (August and September 2022), which
+some providers dropped in 2025 (history expiry, EIP-4444). An own node (Erigon, Reth or Geth in archive
+mode) is fastest; hosted providers with archive access also work. `make smoke` tests each of these and
+prints PASS or FAIL.
 
-**Volume.** Estimates for the full extraction (January 2023 to September 2026, three markets). The first
-run records the real counts in the manifests.
+**Volume.** Estimates for the full extraction. The manifests record the real counts.
 
 | Chunk | Calls | Kind |
 | --- | --- | --- |
-| 1 | about 170,000 | block headers: about five per hourly boundary, 33,000 boundaries |
+| 1 | about 190,000 | block headers: about five per hourly boundary, 36,500 boundaries from August 2022 (chunk 4 adds the 3,650 of 2022 to an existing index: about 20,000) |
 | 2 | about 10,000 to 40,000 | `eth_getLogs`, depending on the provider's range and result caps; plus about 1,000 registry calls |
 | 3 | about 250,000 to 300,000 | `eth_call`, each a Multicall3 bundle of up to 150 contract reads |
+| 4 | about 120,000 | about 5,000 to 10,000 `eth_getLogs` (Compound v3 and the savings rates) and 1,000 registry calls; about 80,000 `eth_call` for R07 (three bundles an hour for all five markets) and 26,000 for R09 (one an hour) |
 
 `RPC_MAX_RPS` (in `.env`) caps the rate in calls per second, counting each call inside a batch, because
 providers meter them one by one. At the default of 10, chunks 1 to 3 need roughly 12 to 16 hours of
-unattended running; an own node at 100 or more calls per second needs a fraction of that. Check the total
-against your provider's monthly allowance before starting.
+unattended running and chunk 4 about 4 hours; an own node at 100 or more calls per second needs a
+fraction of that. Check the total against your provider's monthly allowance before starting.
 
-**Disk and memory.** Plan for 20 GB of free disk for chunks 1 to 3 (an estimate: raw logs dominate; the
-trial run gives a better one). Keep `CH1RUNS_DATA_DIR` outside folders synced by iCloud, OneDrive or
-Dropbox. 8 GB of memory is enough: the largest object is one month of one market's logs.
+**Disk and memory.** Plan for 20 GB of free disk for chunks 1 to 4 (an estimate: raw logs dominate;
+chunk 4 adds about 1 GB). Keep `CH1RUNS_DATA_DIR` outside folders synced by iCloud, OneDrive or Dropbox.
+8 GB of memory is enough: the largest object is one month of one market's logs.
 
 **Interruptions.** Every command can be stopped and restarted. Each output file is written atomically
 with its manifest, and months whose manifest matches the request are skipped.
 
-## Running chunks 1 to 3
+## Running the chunks
 
 **1. Commit the code first.** Manifests record the git commit and whether the working tree had
-uncommitted changes, so put the folder under version control before any real run:
+uncommitted changes, so commit each version before running it:
 
 ```bash
-git init && git add -A && git commit -m "ch1runs 0.1.3"
+git add -A && git commit -m "ch1runs 0.2.0"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
 folder outside synced storage (for example `~/ch1-data`). Check with `ch1runs info --offline`, which
 prints the windows, markets and paths without contacting the endpoint.
 
-**3. Probe the endpoint.** `make smoke` runs seven checks: chain id; the `finalized` block tag; JSON-RPC
+**3. Probe the endpoint.** `make smoke` runs nine checks: chain id; the `finalized` block tag; JSON-RPC
 batches; `eth_getCode` and `eth_call` at block 17,000,000 (archive state); `eth_getLogs` over 100 blocks,
-with decoding; and Multicall3 at a past block. Do not continue until it prints `Ready`.
+with decoding; Multicall3 at a past block; `eth_getLogs` with a topic filter; and a block header and logs
+at block 15,400,000, before the Merge. Do not continue until it prints `Ready`.
 
 **4. Trial.** `make trial` runs chunks 1 to 3 for 1-7 March 2024, inside the pilot window, into
 `~/ch1-trial`. It takes a few thousand calls. Read `~/ch1-trial/reports/qa/*.md`. Expected: the
@@ -173,19 +186,27 @@ fail on such a small sample and lists the topics in `reports/qa/decode/`.
 make chunk1   # ch1runs hours; ch1runs qa hours
 make chunk2   # ch1runs registry; ch1runs logs; ch1runs decode; ch1runs qa logs
 make chunk3   # ch1runs state; ch1runs qa state
+make chunk4   # ch1runs hours; qa hours; comet-registry; comet-logs; comet-decode; comet-state;
+              # sky-rates; sky-state; qa comet; qa sky
 ```
+
+Chunk 4 needs the hour index from 1 August 2022 (`extraction.comet_history_start`): `make chunk4` runs
+`ch1runs hours` first, which adds the five months of 2022 to an existing index and skips the rest; the
+Compound v3 commands stop with a message if the index starts later. `sky-state` also reads chunk 2's R03,
+to find the reserves in which Sky's vaults and the Spark Liquidity Layer hold aTokens.
 
 Useful options (all commands accept `--help`):
 
 ```bash
 ch1runs logs --market aave_core --start-month 2024-04 --end-month 2024-06   # part of the work
 ch1runs decode --force --start-month 2024-05 --end-month 2024-05            # rebuild one month
+ch1runs comet-logs --market comet_usdc --start-month 2022-08                # one Compound v3 market
 ch1runs -v state                                                            # more detail in the log
 ```
 
 **After changing `extraction.end`** (for the prospective run in week 26), run `ch1runs hours`, then
-`ch1runs registry`, then the other steps: the registry must cover the longer window, and `logs` and
-`state` stop with a message if it does not. Months already extracted are kept.
+`ch1runs registry` and `ch1runs comet-registry`, then the other steps: the registries must cover the
+longer window, and the later steps stop with a message if they do not. Months already extracted are kept.
 
 ## Outputs
 
@@ -205,6 +226,16 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | R03 token events | `raw/R03_lending_token_logs/market=…/month=…/` | aToken or debt-token event | 2 |
 | R04 configuration events | `raw/R04_lending_config_logs/market=…/month=…/` | changed parameter | 2 |
 | R05 hourly state | `raw/R05_lending_hourly_state/market=…/month=…/` | reserve × hour start | 3 |
+| Compound v3 registry | `registry/comet_markets.parquet`, `registry/comet_assets.parquet` | market; collateral asset | 4 |
+| Compound v3 raw logs | `source/comet_logs/market=…/month=…/` | log, as returned | 4 |
+| R06 Compound v3 events | `raw/R06_comet_logs/market=…/month=…/` | market event | 4 |
+| R06 Compound v3 configuration | `raw/R06_comet_config_logs/market=…/month=…/` | changed parameter | 4 |
+| R07 Compound v3 hourly state | `raw/R07_comet_hourly_state/month=…/` | market × hour start | 4 |
+| R07 Compound v3 collateral | `raw/R07_comet_collateral_hourly/month=…/` | market × collateral × hour start | 4 |
+| R08 savings-rate changes | `raw/R08_sky_rate_changes/` (raw logs in `source/sky_logs/`) | rate change | 4 |
+| R09 savings rates | `raw/R09_sky_hourly/month=…/` | hour start | 4 |
+| R09 Sky vaults | `raw/R09_d3m_hourly/month=…/` | vault type × hour start | 4 |
+| R09 holders' balances | `raw/R09_liquidity_layer_balances/month=…/` | holder × aToken × hour start | 4 |
 
 Example query with DuckDB (`pip install duckdb`; replace `data/` with your `CH1RUNS_DATA_DIR`):
 
@@ -217,14 +248,17 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|all` reads the data, never changes it, and writes `reports/qa/<check>.md`
-(to read) and `.json` (for scripts). The command exits with status 1 if any check fails.
+`ch1runs qa hours|logs|state|comet|sky|all` reads the data, never changes it, and writes
+`reports/qa/<check>.md` (to read) and `.json` (for scripts). The command exits with status 1 if any check
+fails; `qa all` skips the chunk 4 checks until chunk 4 has data.
 
 | Chunk | Checks |
 | --- | --- |
-| 1 | every boundary present; `ts(B(T)) < T <= ts(B(T)+1)`; blocks never go backwards; blocks per hour plausible |
+| 1 | every boundary present; `ts(B(T)) < T <= ts(B(T)+1)`; blocks never go backwards; blocks per hour plausible (wider bounds before the Merge) |
 | 2 | every market-month has raw logs and is decoded; no decode errors; unknown topics below 0.1% of logs; no market goes 24 hours without a log once it is busy |
 | 3 | core reads succeed; utilisation within [0, 1.05]; normalised income at least the stored index; every active reserve priced |
+| 4, Compound v3 | as chunk 2 for the logs (the gap rule gating only continuously busy markets); every collateral in the events read hourly; every read succeeds; one row per market and hour; utilisation, reserves and both rates equal what the contract's own formulas give (exactly); indexes never fall; collateral rows only ever added |
+| 4, Sky | every rate change confirmed by the contract; every daily move since August 2022 and every hourly move since October 2023 matched by a logged change; vault and balance reads succeed; the D3M hub uses the configured pools; each vault type's debt sits in its configured vault |
 
 These checks gate the next chunk. The reconciliation checks in the design (supply, indexes, spare cash,
 coverage against BigQuery, published figures) need later chunks and are listed in
@@ -235,7 +269,8 @@ coverage against BigQuery, published figures) need later chunks and are listed i
 * **Finalised blocks only.** Nothing beyond the endpoint's `finalized` head is read, so no row can change
   after a chain reorganisation.
 * **Exact numbers.** Token amounts, rates and indexes are integers of up to 256 bits; they are stored
-  exactly, as decimal strings, never as floats.
+  exactly, as decimal strings, never as floats (yearly savings rates in R08 and R09 are float
+  conveniences beside the exact values).
 * **Time.** All times are UTC. A block's hour is its timestamp rounded down to the hour; state "at hour
   T" is the state after the last block before T.
 * **Provenance.** Every Parquet file has a manifest (`<file>.json`) with its row count, SHA-256, the
@@ -243,7 +278,7 @@ coverage against BigQuery, published figures) need later chunks and are listed i
   without a matching manifest is treated as missing and rebuilt.
 * **Pinned environment.** `requirements.lock.txt` fixes every runtime package version, and
   `requirements-dev.txt` the test and lint tools.
-* **Blinding.** No command in chunks 1 to 3 relates withdrawals to shocks. Confirmatory outcomes stay
+* **Blinding.** No command in chunks 1 to 4 relates withdrawals to shocks. Confirmatory outcomes stay
   unexamined until the design and code are registered (gate G2); the trial uses the pilot window.
 
 Choices that differ from, or add to, the design document are explained in
@@ -255,7 +290,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.1.3`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.2.0`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a
@@ -266,8 +301,8 @@ Choices that differ from, or add to, the design document are explained in
    at 50 GB, with files of at most 5 GB ([OSF Support](https://help.osf.io/article/555-add-ons-storage-api-integration-faq-s),
    checked 7 October 2026). If the frozen data exceed the cap, deposit them in a data repository (the
    university's or a general one) and link the deposit from the *Data* component. Raw logs in
-   `source/` can be left out: the code rebuilds them, and the manifests of R02 to R04 record their
-   SHA-256.
+   `source/` can be left out: the code rebuilds them, and the manifests of the decoded tables record
+   their SHA-256.
 
 ## Citation, licence and contact
 

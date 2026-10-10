@@ -16,10 +16,21 @@ from eth_abi import decode as abi_decode
 from eth_abi import encode as abi_encode
 from eth_utils import keccak
 
+# Compound v3 structs in Configurator events (compound-finance/comet, contracts/CometConfiguration.sol):
+# AssetConfig(asset, priceFeed, decimals, borrowCollateralFactor, liquidateCollateralFactor,
+# liquidationFactor, supplyCap) and Configuration(governor, pauseGuardian, baseToken,
+# baseTokenPriceFeed, extensionDelegate, 12 uint64 rate and tracking parameters, baseMinForRewards,
+# baseBorrowMin, targetReserves, assetConfigs).
+COMET_ASSET_CONFIG = "(address,address,uint8,uint64,uint64,uint64,uint128)"
+COMET_CONFIGURATION = ("(address,address,address,address,address," + ",".join(["uint64"] * 12)
+                       + ",uint104,uint104,uint104," + COMET_ASSET_CONFIG + "[])")
+
 # Solidity types in declarations that the ABI encodes as something simpler.
 TYPE_ALIASES = {
     "DataTypes.InterestRateMode": "uint8",
     "InterestRateMode": "uint8",
+    "AssetConfig": COMET_ASSET_CONFIG,
+    "Configuration": COMET_CONFIGURATION,
 }
 
 _STATIC = re.compile(r"^(address|bool|u?int\d*|bytes([1-9]|[12]\d|3[0-2]))$")

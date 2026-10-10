@@ -1,7 +1,9 @@
 import random
 
+import pytest
+
 from ch1runs.config import LogsConfig
-from ch1runs.logs import LogFetcher
+from ch1runs.logs import LogFetcher, normalise_topics
 
 from conftest import FakeClient, raw_log
 
@@ -55,3 +57,23 @@ def test_addresses_are_split_into_groups():
     fetcher = LogFetcher(client, LogsConfig(max_addresses_per_request=1))
     rows = fetcher.fetch([A, B, C], 1, 60_000)
     assert len(rows) == 500
+
+
+def test_topic_filters_reach_the_provider_and_are_checked():
+    client = FakeClient()
+    other = "0x" + "11" * 32
+    for i in range(30):
+        client.logs.append(raw_log(100 + i, 0, A, [TRANSFER if i % 3 else other, "0x" + "00" * 32], "0x"))
+    fetcher = LogFetcher(client, LogsConfig())
+    rows = fetcher.fetch([A], 1, 1_000, topics=[TRANSFER.upper().replace("0X", "0x"), None])
+    assert len(rows) == 20 and {r["topic0"] for r in rows} == {TRANSFER}
+    assert normalise_topics([None, None]) is None and normalise_topics([[B, A], None]) == [[A, B]]
+
+    class Careless(FakeClient):  # a provider that ignores the filter
+        def get_logs(self, addresses, from_block, to_block, topics=None):
+            return super().get_logs(addresses, from_block, to_block)
+
+    careless = Careless()
+    careless.logs = client.logs
+    with pytest.raises(AssertionError, match="outside the query"):
+        LogFetcher(careless, LogsConfig()).fetch([A], 1, 1_000, topics=[TRANSFER])

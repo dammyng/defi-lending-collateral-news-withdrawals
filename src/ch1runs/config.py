@@ -67,6 +67,43 @@ class MarketConfig:
 
 
 @dataclass(frozen=True)
+class CometConfig:
+    """A Compound v3 market: the Comet proxy, its base token and the shared configurator."""
+
+    key: str
+    label: str
+    design_role: str
+    comet: str
+    base_token: str
+    configurator: str
+    deploy_block: int | None = None
+
+
+@dataclass(frozen=True)
+class IlkConfig:
+    """A Sky vault type that supplies a lending market: a D3M or an allocator.
+
+    `urn` is the address whose vault holds the debt in the Vat: the D3M pool, or the allocator vault.
+    """
+
+    ilk: str
+    kind: str  # "d3m" or "allocator"
+    urn: str
+    note: str = ""
+
+
+@dataclass(frozen=True)
+class SkyConfig:
+    pot: str
+    susds: str
+    vat: str
+    auto_line: str
+    d3m_hub: str
+    ilks: tuple[IlkConfig, ...]
+    holders: dict[str, str]  # label -> address whose aToken balances R09 reads
+
+
+@dataclass(frozen=True)
 class Settings:
     root: Path
     config_dir: Path
@@ -82,12 +119,28 @@ class Settings:
     rpc: RpcConfig
     markets: dict[str, MarketConfig]
     registry_scan_fallback_block: int
+    comet_history_start: dt.date | None = None
+    comets: dict[str, CometConfig] = field(default_factory=dict)
+    sky: SkyConfig | None = None
+
+    @property
+    def index_start(self) -> dt.date:
+        """First day of the hour index R01: early enough for every protocol's event history."""
+        if self.comets and self.comet_history_start:
+            return min(self.history_start, self.comet_history_start)
+        return self.history_start
 
     def market(self, key: str) -> MarketConfig:
         try:
             return self.markets[key]
         except KeyError:
             raise SystemExit(f"unknown market {key!r}; choose from {sorted(self.markets)}") from None
+
+    def comet(self, key: str) -> CometConfig:
+        try:
+            return self.comets[key]
+        except KeyError:
+            raise SystemExit(f"unknown Compound v3 market {key!r}; choose from {sorted(self.comets)}") from None
 
 
 def load_dotenv(path: Path) -> None:
@@ -154,6 +207,31 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
             oracle=norm_address(m["oracle"]),
             deploy_block=m.get("deploy_block"),
         )
+    comets: dict[str, CometConfig] = {}
+    comet_raw = markets_yaml.get("compound_v3") or {}
+    for key, m in (comet_raw.get("markets") or {}).items():
+        comets[key] = CometConfig(
+            key=key,
+            label=m["label"],
+            design_role=m.get("design_role", ""),
+            comet=norm_address(m["comet"]),
+            base_token=norm_address(m["base_token"]),
+            configurator=norm_address(comet_raw["configurator"]),
+            deploy_block=m.get("deploy_block"),
+        )
+    sky = None
+    if markets_yaml.get("sky"):
+        s = markets_yaml["sky"]
+        sky = SkyConfig(
+            pot=norm_address(s["pot"]),
+            susds=norm_address(s["susds"]),
+            vat=norm_address(s["vat"]),
+            auto_line=norm_address(s["auto_line"]),
+            d3m_hub=norm_address(s["d3m_hub"]),
+            ilks=tuple(IlkConfig(ilk=name, kind=v["kind"], urn=norm_address(v["urn"]), note=v.get("note", ""))
+                       for name, v in (s.get("ilks") or {}).items()),
+            holders={label: norm_address(a) for label, a in (s.get("holders") or {}).items()},
+        )
 
     data_dir = Path(os.environ.get("CH1RUNS_DATA_DIR") or root_path / "data").expanduser().resolve()
     reports_dir = Path(os.environ.get("CH1RUNS_REPORTS_DIR") or root_path / "reports").expanduser().resolve()
@@ -172,4 +250,7 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         rpc=rpc,
         markets=markets,
         registry_scan_fallback_block=int(markets_yaml.get("registry_scan_fallback_block", 16_000_000)),
+        comet_history_start=parse_date(ext["comet_history_start"]) if ext.get("comet_history_start") else None,
+        comets=comets,
+        sky=sky,
     )

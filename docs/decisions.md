@@ -1,6 +1,6 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 3 led to
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 4 led to
 the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
 change what the design says about data collection should be entered in its deviations log before the
 design is registered (gate G0); the first table is written in the log's own columns for that purpose.
@@ -14,6 +14,11 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 7 Oct 2026 | Data collection, part 1: R2 to R4 | Event logs start on 1 January 2023, not 1 October 2023; R5 still starts on 1 October 2023 | Wallet balances (D1, D2) must be rebuilt from each market's first listing, and Aave Core listed its first reserves on 27 January 2023 |
 | 7 Oct 2026 | Data collection, part 1: R5 | Two rounds of Multicall3 reads per market and hour, in bundles of up to 150 reads: about 5 to 7 calls an hour for Aave Core, about 250,000 to 300,000 in all, not 26,000 a market | Oracle prices and rate curves can only be read once round one has named the oracle and each reserve's strategy; Aave Core has about 60 reserves |
 | 7 Oct 2026 | Data collection, part 1: R4 | The caller type (vote, steward, risk oracle) is added in chunk 6 from transaction senders (R13) and the governance list (R18), joined on the transaction hash | A log does not record who sent its transaction |
+| 10 Oct 2026 | Data collection, part 1: R1 and R6 | Compound v3 logs and the hour index start on 1 August 2022, before the Merge; Aave and SparkLend logs keep 1 January 2023, and hourly state 1 October 2023 | Base-asset positions (D1, D2) must be rebuilt from each market's launch, and Compound v3 USDC launched on 26 August 2022 |
+| 10 Oct 2026 | Data collection, part 1: R6 | Configuration changes come from the shared configurator, filtered by market, and from the market's upgrades, in a second table with R4's layout; `SetConfiguration` gives one row per changed field | One row per parameter change, as for Aave; a configuration takes effect only when the market is upgraded, so upgrades are kept with it |
+| 10 Oct 2026 | Data collection, part 1: R7 | R7 adds the base asset held by each market (its spare cash), the rate curve and the base price every hour, and a second table with each collateral's total, price and listing parameters | Spare cash is the design's moderator; the curve gives kink and slope2 for D6; collateral totals reconcile D2 and give exposure shares (D4) |
+| 10 Oct 2026 | Data collection, part 1: R8 | DSR changes come from the Pot's anonymous LogNote records, and every change in R8 is checked against the contract at its block | The Pot predates named events; LogNote is what it emits |
+| 10 Oct 2026 | Data collection, part 1: R9 | R9 also covers the D3M that supplies USDS to Aave Prime, the Liquidity Layer's aToken balances in any Aave-family market (not only SparkLend), and the savings rates every hour | The intermediated share (secondary heterogeneity) is needed in every pool; hourly rates check R8 |
 
 ## Further choices (no change to the design)
 
@@ -51,8 +56,45 @@ timestamps of blocks that contain withdrawals; both cost far less than a 5-minut
 **Rate limit counted in calls.** `RPC_MAX_RPS` counts every call inside a JSON-RPC batch, because hosted
 providers meter calls, not HTTP requests.
 
-**Blinding.** The checks in chunks 1 to 3 never relate withdrawals to shocks, and the trial run uses the
+**Blinding.** The checks in chunks 1 to 4 never relate withdrawals to shocks, and the trial run uses the
 pilot window. Nothing here looks at confirmatory outcomes.
+
+**History before the Merge (chunk 4).** Since 2025 some endpoints drop blocks and receipts from before the
+Merge (history expiry, EIP-4444), and a load-balanced endpoint may mix servers that kept them with servers
+that did not, so a request can come back as an empty list rather than an error. The hour index, Compound
+v3 USDC and the savings rates need August and September 2022. Four guards: `make smoke` probes block
+15,400,000; an error that names pruned or expired history stops the run with a message; `comet-logs` reads
+blocks before the Merge again until two answers agree, and stops if a pre-Merge market's deployment block
+(where its proxy logs `Upgraded` and `AdminChanged`) comes back without logs; and R08 is cross-checked
+against the rates read at every midnight since August 2022, so a missing rate change shows. The final
+backstop is chunk 7's supply reconciliation: positions opened in 2022 and missed would leave balances
+that do not add up to the market's total supply.
+
+**One Compound v3 file per month.** R07 reads every market in the same Multicall3 bundles, which takes
+about a third of the calls that reading market by market would. The cost is that adding a market to the
+config rebuilds the months already read; collateral listed later does not, since it has no rows in
+earlier months.
+
+**Dropped reads and reverts are told apart.** A Multicall3 sub-call that fails with return data is the
+contract's answer (Compound's `getAssetInfoByAddress` reverts with `BadAsset` for collateral not yet
+listed); one that fails or answers without data is a request that did not complete. R07 names both in
+`failed_reads` but reads the hour again only for the second kind, so a deterministic revert never costs
+repeated reads.
+
+**Gap check for thin markets.** Chunk 2's rule (no 24 hours without a log once a market is busy) catches an
+endpoint that answered an empty list, but only where a quiet day is implausible. For Compound v3 it gates
+only markets with a log in at least 90% of their hours once busy (USDC, WETH and USDT are expected to
+qualify); thinner ones, perhaps wstETH and USDS, are reported without failing the check.
+
+**Holders found in R03.** An aToken balance can only become positive through a Transfer to the holder, so
+R09 reads each configured holder's balance only in the reserves where R03 shows such a transfer, from its
+block: a dozen reads an hour instead of several hundred. R09 therefore needs chunk 2's R03 for the same
+months, and the manifest records the pairs read, so a month is rebuilt if R03 later shows a new one.
+
+**Configured addresses are checked.** The Compound v3 registry stops if a market reports another base
+token; `sky-state` stops if a configured D3M pool or allocator vault reports another ilk, and the checks
+fail if the D3M hub names a pool other than the configured one at any hour (a replaced pool, to be added
+to the config).
 
 ## Known gaps in the data
 
@@ -63,6 +105,15 @@ pilot window. Nothing here looks at confirmatory outcomes.
   savings rate and D3M data of chunk 4.
 
 ## Open questions
+
+* **Exact Compound v3 principals and borrow positions (chunks 7 and 8).** Supply, Withdraw and Transfer
+  report present values; a wallet's principal (its scaled balance) needs the supply index at the event's
+  block, which no event carries. R07 gives the index each hour, and between accruals it grows by rate ×
+  time, so chunk 7 can either replay the accruals event by event (each event accrues interest first) or
+  approximate with the hourly index and reconcile against `userBasic` read at month ends. Borrow positions
+  are harder: a base transfer that borrows from the sender or repays the receiver's debt emits no event,
+  so the pure-supplier check (chunk 8) will read `userBasic` for the wallets it classifies. To decide when
+  chunks 7 and 8 are written.
 
 * **Data deposit size.** Raw logs dominate the volume (an estimate of 10 to 20 GB for chunks 1 to 3).
   OSF Storage allows 5 GB for a private project and 50 GB for a public one; depositing the R-tables
