@@ -2,7 +2,7 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.2); chunks 1 to 3
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.3); chunks 1 to 3
 have been run against Ethereum and pass their checks. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
@@ -247,7 +247,7 @@ the six commands above in order, then both checks.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.2.2)
+## Module map (version 0.2.3)
 
 | Module | Role |
 | --- | --- |

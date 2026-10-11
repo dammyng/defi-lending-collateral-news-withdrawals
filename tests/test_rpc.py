@@ -134,3 +134,47 @@ def test_items_left_out_of_a_batch_are_asked_for_one_by_one(monkeypatch, caplog)
     assert len(batches) == 2 and singles == [["0x2", False]]  # one more batch try, then on its own
     assert "left 1 of 3 calls out" in caplog.text and "limit" in caplog.text
     client.close()
+
+
+def test_batch_ids_returned_as_text_still_match(monkeypatch):
+    from ch1runs.rpc import RpcClient
+
+    client = RpcClient("http://fake.invalid")
+    monkeypatch.setattr(client, "_post", lambda payload: [{"id": str(p["id"]), "result": "0x1"} for p in payload]
+                        if isinstance(payload, list) else {"id": payload["id"], "result": "0x2"})
+    assert client.batch([("eth_blockNumber", [])] * 3) == ["0x1"] * 3 and client.batches_usable
+    client.close()
+
+
+def test_unmatchable_batch_answers_switch_to_single_calls(monkeypatch, caplog):
+    """An endpoint whose batch answers carry no usable ids: after two such answers, every call goes alone."""
+    from ch1runs.rpc import RpcClient
+
+    client = RpcClient("http://fake.invalid", max_retries=8)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    batches, singles = [], []
+
+    def post(payload):
+        if isinstance(payload, list):
+            batches.append(len(payload))
+            return [{"jsonrpc": "2.0", "id": None, "result": "0xbad"} for _ in payload]
+        singles.append(payload["params"][0])
+        return {"jsonrpc": "2.0", "id": payload["id"], "result": payload["params"][0]}
+
+    monkeypatch.setattr(client, "_post", post)
+    first = client.batch([("eth_getBlockByNumber", [hex(n), False]) for n in range(3)])
+    second = client.batch([("eth_getBlockByNumber", [hex(n), False]) for n in range(3, 5)])
+    assert first == ["0x0", "0x1", "0x2"] and second == ["0x3", "0x4"]
+    assert batches == [3, 3] and not client.batches_usable  # two unmatched answers, then never again
+    assert singles == ["0x0", "0x1", "0x2", "0x3", "0x4"]   # each call answered once, alone
+    assert "match none of the calls sent" in caplog.text and "[None, None, None]" in caplog.text
+    client.close()
+
+
+def test_logging_never_shows_request_urls():
+    import logging
+
+    from ch1runs.util import setup_logging
+
+    setup_logging()
+    assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING

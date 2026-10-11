@@ -3,6 +3,18 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.2.3, 11 Oct 2026
+
+- RPC client: on Infura, batches of reads at old blocks (the savings-rate checks back to August 2022) came
+  back with 50 answers for 50 calls but under ids that matched none of the calls, while batches for later
+  blocks matched. Ids returned as text are now matched; after two batch answers in a row that match
+  nothing, the command sends its calls one by one, so no call is paid for twice. The warning names the ids
+  the endpoint returned.
+- Logs no longer show request URLs: the HTTP library printed each one at INFO level, API key included.
+  If you ran 0.2.2 or earlier with a key in `ETH_RPC_URL`, regenerate the key.
+- The batch probe in `smoke` also checks that answers carry the ids sent.
+- 55 offline tests.
+
 ## 0.2.2, 11 Oct 2026
 
 - RPC client: a call that the endpoint leaves out of a batch answer twice is now asked for on its own,

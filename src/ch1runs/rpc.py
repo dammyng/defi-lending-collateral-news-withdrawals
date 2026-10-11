@@ -103,6 +103,21 @@ def classify(error: dict[str, Any], method: str) -> RpcError:
     return RpcError(message, code=code, data=data, method=method)
 
 
+def _request_id(value: Any) -> Any:
+    """A response id as the integer we sent, when an endpoint returns it as a string ("7" or "0x7") or a float."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, float) and value.is_integer():
+        return int(value)
+    if isinstance(value, str):
+        text = value.strip()
+        try:
+            return int(text, 16) if text.lower().startswith("0x") else int(text)
+        except ValueError:
+            return value
+    return value
+
+
 class RateLimiter:
     """Spaces requests so that, on average, at most `per_second` calls go out.
 
@@ -148,6 +163,9 @@ class RpcClient:
         self._ids = itertools.count(1)
         self.requests_sent = 0
         self.calls_made = 0
+        # False once the endpoint's batch answers cannot be matched to our requests: calls then go one by one
+        self.batches_usable = True
+        self._unmatched_batches = 0
 
     @classmethod
     def from_settings(cls, settings: Any) -> RpcClient:
@@ -234,8 +252,13 @@ class RpcClient:
     # batch (a per-request limit, a proxy that splits batches) while answering them singly.
     MISSING_BEFORE_SINGLE = 2
 
+    # After this many batch answers in a row that match none of our requests, calls go one by one.
+    UNMATCHED_BATCHES_BEFORE_SINGLE = 2
+
     def batch(self, requests: Sequence[tuple[str, list[Any]]], *, allow_null: bool = False) -> list[Any]:
         """Send many calls as JSON-RPC batches; results come back in request order."""
+        if not self.batches_usable:
+            return [self.call(method, params, allow_null=allow_null) for method, params in requests]
         results: list[Any] = [None] * len(requests)
         pending = list(range(len(requests)))
         last_error: RpcError | None = None
@@ -243,6 +266,10 @@ class RpcClient:
         for attempt in range(self.max_retries + 1):
             retry: list[int] = []
             for group in chunked(pending, self.max_batch):
+                if not self.batches_usable:
+                    for i in group:
+                        results[i] = self.call(*requests[i], allow_null=allow_null)
+                    continue
                 # ids start at 1: an id of 0 is valid JSON-RPC, but some proxies treat it as absent
                 payload = [{"jsonrpc": "2.0", "id": i + 1, "method": requests[i][0], "params": requests[i][1]}
                            for i in group]
@@ -259,11 +286,11 @@ class RpcClient:
                         results[i] = self.call(*requests[i], allow_null=allow_null)
                     continue
                 items = [item for item in response if isinstance(item, dict)]
-                by_id = {item.get("id"): item for item in items}
+                by_id = {_request_id(item.get("id")): item for item in items}
                 sent = {i + 1 for i in group}
                 # errors the endpoint attached to no request of ours (a batch-level limit, usually)
                 stray = [str(item.get("error"))[:200] for item in items
-                         if item.get("id") not in sent and item.get("error")]
+                         if _request_id(item.get("id")) not in sent and item.get("error")]
                 dropped = []
                 for i in group:
                     item = by_id.get(i + 1)
@@ -282,16 +309,29 @@ class RpcClient:
                         last_error = TransientRpcError(f"{requests[i][0]}: {self._NULL_HINT}")
                     else:
                         results[i] = item.get("result")
-                if dropped:
-                    note = f"; it also answered: {stray[0]}" if stray else ""
-                    log.warning("the endpoint left %d of %d calls out of a batch answer (%d items returned)%s",
-                                len(dropped), len(group), len(items), note)
-                    last_error = TransientRpcError(f"the endpoint left calls out of a batch answer{note}")
-                    for i in dropped:
-                        if missing[i] >= self.MISSING_BEFORE_SINGLE:
+                if not dropped:
+                    self._unmatched_batches = 0
+                    continue
+                note = f"; it also answered: {stray[0]}" if stray else ""
+                if len(dropped) == len(group) and items:
+                    self._unmatched_batches += 1
+                    if self._unmatched_batches >= self.UNMATCHED_BATCHES_BEFORE_SINGLE:
+                        self.batches_usable = False
+                        log.warning(
+                            "the endpoint's batch answers match none of the calls sent (it answered ids %s; "
+                            "fields %s)%s. Sending calls one by one from now on: slower, but no call is sent twice.",
+                            [item.get("id") for item in items[:3]], sorted(items[0]), note)
+                        for i in dropped:
                             results[i] = self.call(*requests[i], allow_null=allow_null)
-                        else:
-                            retry.append(i)
+                        continue
+                log.warning("the endpoint left %d of %d calls out of a batch answer (%d items returned)%s",
+                            len(dropped), len(group), len(items), note)
+                last_error = TransientRpcError(f"the endpoint left calls out of a batch answer{note}")
+                for i in dropped:
+                    if missing[i] >= self.MISSING_BEFORE_SINGLE:
+                        results[i] = self.call(*requests[i], allow_null=allow_null)
+                    else:
+                        retry.append(i)
             if not retry:
                 return results
             log.debug("retrying %d of %d calls (%s)", len(retry), len(requests), last_error)
@@ -322,7 +362,8 @@ class RpcClient:
                    {"jsonrpc": "2.0", "id": 2, "method": "eth_blockNumber", "params": []}]
         response = self._post(payload)
         return (isinstance(response, list) and len(response) == 2
-                and all(isinstance(r, dict) and "result" in r for r in response))
+                and all(isinstance(r, dict) and "result" in r for r in response)
+                and {_request_id(r.get("id")) for r in response} == {1, 2})
 
     def block_timestamps(self, numbers: Sequence[int]) -> dict[int, int]:
         reqs = [("eth_getBlockByNumber", [to_hex(n), False]) for n in numbers]

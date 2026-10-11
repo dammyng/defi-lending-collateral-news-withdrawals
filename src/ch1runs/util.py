@@ -26,6 +26,9 @@ def setup_logging(verbose: int = 0) -> None:
         format="%(asctime)s %(levelname)-7s %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
+    # The HTTP library logs every request with its full URL, which can contain an API key: keep it quiet.
+    for name in ("httpx", "httpcore"):
+        logging.getLogger(name).setLevel(logging.WARNING)
 
 
 # --------------------------------------------------------------------------- time
