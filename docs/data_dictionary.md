@@ -1,6 +1,6 @@
 # Data dictionary (chunks 1 to 4)
 
-Every table built by version 0.2.3, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.2.4, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -379,7 +379,7 @@ One row per market and boundary T · key (`market`, `snapshot_utc`).
 | `supply_per_second_interest_rate_base`, `…_slope_low`, `…_slope_high`, and the same for `borrow_` | string | per second, 10^18 = 100% | The two rate curves |
 | `base_price_feed`, `base_price` | string, string | price units × 10^8 | Price of the base asset (10^8 where the base asset is the unit of account) |
 | `num_assets` | int32 | | Collateral assets listed |
-| `failed_reads` | string | | `tb` totalsBasic, `ts`/`tbw` total supply/borrow, `u` utilisation, `res` reserves, `bal` base held, `tr` target reserves, `feed` price feed, `n` number of assets, a rate-curve getter by column name, `sr`/`br` rates, `bp` base price. A read that did not complete is read again (up to three times) before it is left here |
+| `failed_reads` | string | | Reads without a value: `tb` totalsBasic, `ts`/`tbw` total supply/borrow, `u` utilisation, `res` reserves, `bal` base held, `tr` target reserves, `feed` price feed, `n` number of assets, a rate-curve getter by column name, `sr`/`br` rates, `bp` base price. A read that did not complete is read again (up to three times) before it is left here, and `qa comet` fails on it. `bp:reverted`: the chain itself gave no base price at B(T) (`getPrice` reverted), so `base_price` is null; the month's manifest (`reverted_reads`) says what the revert said. Null when every read has a value |
 
 ### `raw/R07_comet_collateral_hourly/month=YYYY-MM/part-0.parquet`
 
@@ -394,8 +394,8 @@ collateral supplied, or a read about it did not complete (named in `failed_reads
 | `listed` | bool | | The market lists the asset at B(T) (`getAssetInfoByAddress` answered; it reverts with `BadAsset` for an asset not listed); null if the read did not complete |
 | `offset`, `price_feed`, `scale`, `borrow_collateral_factor`, `liquidate_collateral_factor`, `liquidation_factor`, `supply_cap` | | as in the registry | Listing parameters at B(T) |
 | `total_supply_asset` | string | collateral units | Collateral supplied (`totalsCollateral`) |
-| `price` | string | price units × 10^8 | The market's price for the asset, in its unit of account |
-| `failed_reads` | string | | `ai` listing, `tc` totals, `ap` price |
+| `price` | string | price units × 10^8 | The market's price for the asset, in its unit of account; null when the read failed or the chain gave none (`ap:reverted`) |
+| `failed_reads` | string | | Reads without a value: `ai` listing, `tc` totals, `ap` price (did not complete, after three re-reads; `qa comet` fails on it). `ap:reverted`: `getPrice` reverted at B(T), because the price feed reverted or reported a price of zero or less: the market itself had no price for the asset that hour. One case in the window: wUSDM in the USDT market, August 2025 (docs/decisions.md, Known gaps). Null when every read has a value |
 
 Derived quantities: base supply and debt = `total_supply`, `total_borrow`; spare cash = `base_balance`;
 yearly rate = per-second rate × 31,536,000 ÷ 10^18.

@@ -4,6 +4,7 @@ import pytest
 
 from ch1runs.rpc import (
     ArchiveStateMissing,
+    ExecutionReverted,
     HistoryUnavailable,
     LogRangeTooLarge,
     RateLimiter,
@@ -41,6 +42,20 @@ def test_error_classes():
         exc = classify(error, "eth_getLogs")
         assert isinstance(exc, HistoryUnavailable) and isinstance(exc, ArchiveStateMissing)
         assert "full history" in str(exc)
+
+
+def test_reverts_are_told_apart_from_endpoint_faults():
+    """An eth_call that reverted is the chain's answer, whatever its reason says ("try again" included)."""
+    for error in ({"code": 3, "message": "execution reverted: try again later", "data": "0x08c379a0"},
+                  {"code": -32000, "message": "execution reverted"},
+                  {"code": -32000, "message": "Execution reverted", "data": "0x"},      # Besu
+                  {"code": -32015, "message": "VM execution error.", "data": "revert"}):  # Nethermind
+        exc = classify(error, "eth_call")
+        assert isinstance(exc, ExecutionReverted) and exc.data == error.get("data")
+    for error in ({"code": -32000, "message": "header not found"}, {"code": 429, "message": "Too Many Requests"},
+                  {"code": -32015, "message": "VM execution error.", "data": "OutOfGas"}):
+        assert not isinstance(classify(error, "eth_call"), ExecutionReverted)
+    assert not isinstance(classify({"code": 3, "message": "execution reverted"}, "eth_getLogs"), ExecutionReverted)
 
 
 def test_batch_probe(monkeypatch):

@@ -35,7 +35,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from ch1runs.abi import DecodeError, decode_log, decode_return, encode_call, parse_event
+from ch1runs.abi import DecodeError, decode_log, decode_return, encode_call, parse_event, selector
 from ch1runs.decode import _COMMON, _Rows
 from ch1runs.events_aave import PROXY
 from ch1runs.events_comet import ASSET_CONFIG_FIELDS, CONFIGURATION_FIELDS
@@ -43,7 +43,7 @@ from ch1runs.events_comet import REGISTRY as EVENTS
 from ch1runs.logs import LogFetcher, merge_tables, month_block_range
 from ch1runs.multicall import Call, run_multicall, run_multicalls
 from ch1runs.registry import _decode_symbol, find_deploy_block, token_metadata
-from ch1runs.rpc import RpcError
+from ch1runs.rpc import ExecutionReverted, RpcError
 from ch1runs.storage import sha256_text
 from ch1runs.timeindex import TABLE as R01
 from ch1runs.util import MERGE_BLOCK, iso, midnight_utc, month_start, next_month_start, snake, to_unix
@@ -481,6 +481,14 @@ _ROUND1 = {"ts": "totalSupply()", "tbw": "totalBorrow()", "u": "getUtilization()
 # Reads that every Comet answers from its first block; `qa comet` requires them once a market has opened.
 CORE_READS = frozenset({"tb", "ts", "tbw", "u", "res", "bal"})
 REREADS = 3
+# A price read that the chain itself refused is named in `failed_reads` with this suffix (`bp:reverted`,
+# `ap:reverted`): `getPrice` reverts when the price feed reverts or reports a price of zero or less, and a
+# feed can stop answering on-chain (a stale feed, a wound-down asset). That is the chain's answer for the
+# hour, not a gap in the extraction. Only the price reads are treated this way: they are the only reads that
+# reach outside the market's own storage.
+REVERTED = ":reverted"
+PRICE_READS = {"bp": "base_price", "ap": "price"}
+_ERRORS = {selector(s): s for s in ("BadPrice()", "BadAsset()")}
 
 R07_FIELDS: list[tuple[str, pa.DataType]] = [
     ("market", pa.string()), ("snapshot_utc", pa.timestamp("s", tz="UTC")), ("block_number", pa.int64()),
@@ -550,8 +558,9 @@ class CometStateReader:
         """R07 and R07C rows for [(boundary_unix, block), ...].
 
         A sub-call that fails with return data is the contract's answer (`getAssetInfoByAddress` reverts with
-        `BadAsset` for an asset not listed yet). One that fails or answers without data is a request that
-        did not complete: it is named in `failed_reads`, and the row is marked so the hour is read again.
+        `BadAsset` for an asset not listed yet; a price read that reverts is named `bp:reverted` or
+        `ap:reverted`). One that fails or answers without data is a request that did not complete: it is
+        named in `failed_reads`, and the row is marked so the hour is read again.
         """
         jobs1 = [(block, self._round1(block)) for _t, block in boundaries]
         results1 = run_multicalls(self.client, self.mc.address, jobs1, self.mc.max_calls_per_multicall)
@@ -605,12 +614,16 @@ class CometStateReader:
                         failed.append("tb")
                         retry = True
                 second: dict[str, int | None] = {}
+                revert = None
                 for key in ("sr", "br", "bp"):
                     second[key] = None
                     if (key, k, None) in got2:
                         ok, data = got2[(key, k, None)]
                         if ok and len(data) >= 32:
                             second[key] = _word_uint(data)
+                        elif key in PRICE_READS and _reverted(ok, data):
+                            failed.append(key + REVERTED)
+                            revert = describe_revert(data)
                         else:
                             failed.append(key)
                             retry |= _dropped(ok, data)
@@ -632,7 +645,7 @@ class CometStateReader:
                     "base_price": _s(second["bp"]),
                     "num_assets": _word_uint(p.get("n")),
                     "failed_reads": ",".join(sorted(set(failed))) or None,
-                    "_retry": retry,
+                    "_retry": retry, "_revert": revert,
                 })
                 symbols = {a["asset"]: a["symbol"] for a in self.assets[k]}
                 for asset, got in p["assets"].items():
@@ -642,10 +655,74 @@ class CometStateReader:
                         collateral.append(collateral_row)
         return rows, collateral
 
+    def settle_prices(self, rows: list[dict], collateral: list[dict]) -> None:
+        """Price reads that did not complete are sent once more, each on its own rather than through
+        Multicall3, where a revert without data looks like a request that did not complete.
+
+        A node that answers "execution reverted" settles the read as the chain's answer (`bp:reverted`,
+        `ap:reverted`); a value fills the row. Either way, a row with nothing else missing no longer needs
+        its hour read again. Any other error leaves the read as it was, for the re-reads and then `qa comet`.
+        Rows are changed in place.
+        """
+        comets = {m["market"]: m["comet"] for m in self.markets}
+        todo = [(r, "bp", r["comet"], r["base_price_feed"]) for r in rows]
+        todo += [(r, "ap", comets[r["market"]], r["price_feed"]) for r in collateral]
+        for row, key, comet, feed in todo:
+            tokens = row["failed_reads"].split(",") if row["failed_reads"] else []
+            if key not in tokens or feed is None:
+                continue
+            try:
+                out = self.client.eth_call(comet, "0x" + encode_call("getPrice(address)", feed).hex(),
+                                           row["block_number"])
+            except ExecutionReverted as exc:
+                tokens[tokens.index(key)] = key + REVERTED
+                row["_revert"] = describe_revert(exc.data)
+            except RpcError as exc:
+                log.warning("comet state: %s price read at block %d failed again on its own: %s",
+                            row["market"], row["block_number"], exc)
+                continue
+            else:
+                value = _word_uint(bytes.fromhex(out[2:])) if out and len(out) >= 66 else None
+                if value is None:
+                    continue
+                row[PRICE_READS[key]] = str(value)
+                tokens.remove(key)
+            row["failed_reads"] = ",".join(tokens) or None
+            if all(t.endswith(REVERTED) for t in tokens):
+                row["_retry"] = False
+
 
 def _dropped(success: bool, data: bytes) -> bool:
     """True for a sub-call that did not complete (no return data), as opposed to a contract's own revert."""
     return len(data) == 0 or (success and len(data) < 32)
+
+
+def _reverted(success: bool, data: bytes) -> bool:
+    """True for a sub-call that the contract reverted with data (a custom error or a reason)."""
+    return not success and len(data) > 0
+
+
+def describe_revert(data: bytes | str | None) -> str | None:
+    """Revert data in a few words: a known custom error, the reason of Error(string), a Panic code, or the
+    selector."""
+    if isinstance(data, str):
+        try:
+            data = bytes.fromhex(data[2:] if data.startswith("0x") else data)
+        except ValueError:
+            return data[:80] or None
+    if not isinstance(data, bytes) or not data:
+        return None
+    head = data[:4]
+    if head in _ERRORS:
+        return _ERRORS[head]
+    try:
+        if head == selector("Error(string)"):
+            return f'Error("{decode_return(["string"], data[4:])[0][:80]}")'
+        if head == selector("Panic(uint256)"):
+            return f"Panic(0x{decode_return(['uint256'], data[4:])[0]:x})"
+    except Exception:  # malformed revert data: fall back to the selector
+        pass
+    return "0x" + head.hex() + (f" (+{len(data) - 4} bytes)" if len(data) > 4 else "")
 
 
 def _asset_info(result: tuple[bool, bytes] | None) -> dict | str | None:
@@ -672,10 +749,13 @@ def _collateral_row(market: str, t: int, block: int, asset: str, symbol: str | N
     if info == "not listed" and total == 0:
         return None  # not listed (yet) and nothing supplied
     listed = isinstance(info, dict)
-    value = None
+    value = revert = None
     if listed and price is not None:
         if price[0] and len(price[1]) >= 32:
             value = _word_uint(price[1])
+        elif _reverted(*price):
+            failed.append("ap" + REVERTED)
+            revert = describe_revert(price[1])
         else:
             failed.append("ap")
     retry = info is None or total is None or (listed and price is not None and value is None
@@ -687,7 +767,7 @@ def _collateral_row(market: str, t: int, block: int, asset: str, symbol: str | N
         "offset": info["offset"] if listed else None, "price_feed": info["price_feed"] if listed else None,
         **{f: (_s(info[f]) if listed else None) for f in big},
         "total_supply_asset": _s(total), "price": _s(value),
-        "failed_reads": ",".join(failed) or None, "_retry": retry,
+        "failed_reads": ",".join(failed) or None, "_retry": retry, "_revert": revert,
     }
 
 
@@ -705,8 +785,11 @@ def _hour_market(row: dict) -> tuple[int, str]:
 
 
 def _read_with_rereads(reader: CometStateReader, pairs: list[tuple[int, int]]) -> tuple[list[dict], list[dict]]:
-    """Read `pairs`, then read again (up to REREADS times) any hour in which a read did not complete."""
+    """Read `pairs`; settle price reads without an answer one by one (CometStateReader.settle_prices), which
+    costs one call where re-reading the hour costs a bundle; then read again (up to REREADS times) any hour
+    in which a read still did not complete."""
     rows, collateral = reader.read(pairs)
+    reader.settle_prices(rows, collateral)
     for attempt in range(1, REREADS + 1):
         bad = _retry_hours(rows, collateral)
         if not bad:
@@ -714,10 +797,30 @@ def _read_with_rereads(reader: CometStateReader, pairs: list[tuple[int, int]]) -
         log.warning("comet state: re-reading %d hour(s) with incomplete reads (attempt %d of %d), first %s",
                     len(bad), attempt, REREADS, iso(min(bad)))
         fresh, fresh_c = reader.read([(t, b) for t, b in pairs if t in bad])
+        reader.settle_prices(fresh, fresh_c)
         # sorted() is stable, so market order within an hour and asset order within a market are kept
         rows = sorted([r for r in rows if int(r["snapshot_utc"]) not in bad] + fresh, key=_hour_market)
         collateral = sorted([r for r in collateral if int(r["snapshot_utc"]) not in bad] + fresh_c, key=_hour_market)
     return rows, collateral
+
+
+def reverted_reads(rows: list[dict], collateral: list[dict]) -> list[dict]:
+    """Price reads the chain refused, by market, asset and read: hours, first and last hour, and what the
+    revert said (for the manifest and the log)."""
+    out: dict[tuple, dict] = {}
+    for r, asset, symbol in [(r, r["base_token"], None) for r in rows] + [(r, r["asset"], r["symbol"])
+                                                                          for r in collateral]:
+        for token in (r["failed_reads"] or "").split(","):
+            if not token.endswith(REVERTED):
+                continue
+            t = int(r["snapshot_utc"])
+            item = out.setdefault((r["market"], asset, token), {
+                "market": r["market"], "asset": asset, "symbol": symbol, "read": token, "hours": 0,
+                "first": t, "last": t, "revert": None})
+            item["hours"] += 1
+            item["first"], item["last"] = min(item["first"], t), max(item["last"], t)
+            item["revert"] = item["revert"] or r.get("_revert")
+    return [{**v, "first": iso(v["first"]), "last": iso(v["last"])} for _k, v in sorted(out.items())]
 
 
 def build_comet_state_month(settings, client, store, registry: CometRegistry, hour_index, month: str,
@@ -750,7 +853,13 @@ def build_comet_state_month(settings, client, store, registry: CometRegistry, ho
         r, c = _read_with_rereads(reader, pairs[i : i + step])
         rows.extend(r)
         collateral.extend(c)
-    params = {**expect, "month": month, "markets": [m["market"] for m in deployed], "rpc_host": client.host}
+    reverted = reverted_reads(rows, collateral)
+    for item in reverted:
+        log.info("comet state %s: %s %s: getPrice reverted on-chain in %d hour(s), %s to %s (%s); recorded as %s",
+                 month, item["market"], item["symbol"] or "base asset", item["hours"], item["first"], item["last"],
+                 item["revert"] or "no revert data", item["read"])
+    params = {**expect, "month": month, "markets": [m["market"] for m in deployed], "rpc_host": client.host,
+              "reverted_reads": reverted}
     inputs = [store.file(*MARKETS_FILE), store.file(*ASSETS_FILE), store.partition(R01, month=month)]
     store.write(_table(rows, R07_SCHEMA), paths[R07], name="R07_comet_hourly_state", params=params, inputs=inputs)
     store.write(_table(collateral, R07C_SCHEMA), paths[R07_COLLATERAL], name="R07_comet_collateral_hourly",

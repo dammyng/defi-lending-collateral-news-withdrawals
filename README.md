@@ -4,17 +4,18 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.2.3 (11 October 2026).** Chunks 1 to 4 of 12 are written and pass 55 offline tests
+**Status, version 0.2.4 (11 October 2026).** Chunks 1 to 4 of 12 are written and pass 58 offline tests
 (a simulated chain, Aave and Compound v3 markets and Sky contracts; no network). Chunks 1 to 3 have been
-run against Ethereum from January 2023 to September 2026 and pass their checks; chunk 4 has not been run
-yet. Chunks 5 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+run against Ethereum from January 2023 to September 2026 and pass their checks; chunk 4 has been run from
+August 2022 and its checks are in progress (see [CHANGELOG.md](CHANGELOG.md)). Chunks 5 to 12 are planned
+in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
 | 1 | Foundations; hour index R01 | R1 | Run, checks pass |
 | 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
-| 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Written, tested offline |
+| 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks in progress |
 | 5 to 12 | Prices, transactions and labels, ledger, panels, checks, analysis | R10 to R19, D1 to D9 | Planned |
 
 ## Contents
@@ -36,7 +37,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 55 offline tests, a few seconds, no network
+make test         # 58 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # nine probes: is the endpoint good enough for chunks 1 to 4?
@@ -162,7 +163,7 @@ with its manifest, and months whose manifest matches the request are skipped.
 uncommitted changes, so commit each version before running it:
 
 ```bash
-git add -A && git commit -m "ch1runs 0.2.3"
+git add -A && git commit -m "ch1runs 0.2.4"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
@@ -290,7 +291,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.2.3`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.2.4`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a

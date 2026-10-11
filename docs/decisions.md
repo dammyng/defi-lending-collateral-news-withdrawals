@@ -84,9 +84,20 @@ earlier months.
 
 **Dropped reads and reverts are told apart.** A Multicall3 sub-call that fails with return data is the
 contract's answer (Compound's `getAssetInfoByAddress` reverts with `BadAsset` for collateral not yet
-listed); one that fails or answers without data is a request that did not complete. R07 names both in
-`failed_reads` but reads the hour again only for the second kind, so a deterministic revert never costs
-repeated reads.
+listed); one that fails or answers without data is a request that did not complete. R07 reads the hour
+again only for the second kind, so a deterministic revert never costs repeated reads.
+
+**A price the chain refuses is an answer, not a gap (0.2.4).** Comet's `getPrice` calls the asset's price
+feed and reverts when the feed reverts or reports a price of zero or less, so a feed that stops answering
+on-chain leaves the market itself without a price. Up to 0.2.3 such hours were recorded like reads that
+did not complete, and `qa comet` failed on them. Now a price that reverts with data is recorded at once
+as `ap:reverted` (collateral) or `bp:reverted` (base asset); one that fails without data (a revert
+without data looks, inside Multicall3, like a request that did not complete) is first sent once on its
+own: an "execution reverted" answer settles it the same way, a value fills the row, and only a read that
+fails on its own too has its hour read again. The check counts only reads that did not complete; reverted
+prices are listed in the report with the hours and the collateral supplied, and the month's manifest
+records what each revert said. Only price reads are treated this way: the other reads are the market's
+own storage, where a revert would signal a fault that the checks should catch.
 
 **Gap check for thin markets.** Chunk 2's rule (no 24 hours without a log once a market is busy) catches an
 endpoint that answered an empty list, but only where a quiet day is implausible. For Compound v3 it gates
@@ -110,6 +121,17 @@ to the config).
   standard curve functions, so `rate_interface` and the four `*_ray` columns are null. Spark DAI is a
   design placebo and its rate is not used by the primary test; if needed, it can be rebuilt from the
   savings rate and D3M data of chunk 4.
+* **wUSDM price in Compound v3 USDT, 7 to 22 August 2025** (323 hours in R07's collateral table). The
+  market could not price wUSDM at any hour from 23:00 UTC on 7 August to 09:00 UTC on 22 August, except
+  for the 24 hours from 19:00 on 14 August: a pattern that fits a feed refusing prices more than a day old
+  and updated once in that fortnight. Between 09:00 and 10:00 on 22 August governance replaced the feed
+  (with one that returns 1, that is 10^-8 dollars) and cut the borrow collateral factor and the supply cap
+  to zero (block 23,195,830, transaction
+  0xca4963222bc007daf920008f9f3ff3127c2fca21b4455ad021349bb97243c881), which retired wUSDM as
+  collateral. Only 4.5 × 10^-7 wUSDM
+  was supplied then (at most about 100,000 wUSDM, briefly, in December 2024), so nothing in the analysis
+  depends on these hours. 0.2.4 records them as `ap:reverted` once the chain is seen to refuse the read;
+  the manifest of `month=2025-08` says what the revert said.
 
 ## Open questions
 

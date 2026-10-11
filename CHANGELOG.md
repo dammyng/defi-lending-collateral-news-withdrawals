@@ -3,6 +3,24 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.2.4, 11 Oct 2026
+
+- Compound v3: a price the chain refuses is recorded as such rather than as a gap. The first `qa comet`
+  failed on 323 collateral rows, all wUSDM in the USDT market from 7 to 22 August 2025: the market's
+  `getPrice` failed at every hour (but 24) until governance replaced wUSDM's price feed and retired it as
+  collateral, with 4.5 × 10^-7 wUSDM supplied. A price that reverts is now named `ap:reverted` (collateral)
+  or `bp:reverted` (base asset) in `failed_reads`, with a null price. A price read that fails without data
+  is first sent once on its own, outside Multicall3, which tells a revert from a request that did not
+  complete for one call instead of three re-reads of the hour. Each month's manifest lists the reverted
+  reads (`reverted_reads`) with what the revert said.
+- `qa comet` fails only on reads that did not complete, names their months with the command that rebuilds
+  them, and lists reverted prices in a table. Two checks now say "completed" instead of "succeeded".
+- RPC client: an `eth_call` that reverted is recognised before anything else in the error is read, since a
+  revert reason is the contract's own text ("try again", for instance, would have looked like a rate limit).
+- To apply: `ch1runs comet-state --start-month 2025-08 --end-month 2025-08 --force` (the only month with
+  such rows), then `ch1runs qa comet` and `ch1runs qa sky`. No other file changes.
+- 58 offline tests.
+
 ## 0.2.3, 11 Oct 2026
 
 - RPC client: on Infura, batches of reads at old blocks (the savings-rate checks back to August 2022) came

@@ -2,15 +2,15 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.3); chunks 1 to 3
-have been run against Ethereum and pass their checks. The rest are planned and will be added in order.
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.4) and have
+been run against Ethereum; chunks 1 to 3 pass their checks, and chunk 4's are in progress. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
 | 1 | Foundations (configuration, RPC client, storage, manifests, CLI); hour index | R1 | W1 | Run, checks pass |
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
-| 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Written, tested offline |
+| 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks in progress |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Planned |
 | 6 | Token transfers, transaction metadata, wallet labels, governance and incident list; optional Morpho borrows | R12, R13, R15, R18, R19 | W3 to W6 | Planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |
@@ -184,7 +184,12 @@ utilisation from round 1, and the prices. Output: `R07_comet_hourly_state` (mark
 `R07_comet_collateral_hourly` (market × collateral × hour), one file per month for all markets. A read
 that fails with return data is the contract's answer (`getAssetInfoByAddress` reverts with `BadAsset` for
 collateral not listed yet); one that fails without data is a request that did not complete: it is named
-in `failed_reads`, and the hour is read again, up to three times.
+in `failed_reads`, and the hour is read again, up to three times. Prices are the one read that reaches
+outside the market (`getPrice` calls the asset's price feed, and reverts when the feed does or reports a
+price of zero or less). A price read that fails without data is first asked for once more on its own,
+outside Multicall3, and its hour is read again only if that fails too; a price the chain refuses, with
+or without data, is recorded as `ap:reverted` (collateral) or `bp:reverted` (base asset) with a null
+price, and the month's manifest lists such reads with what the revert said.
 
 **Savings rates** (`ch1runs sky-rates`). Logs of the Pot (DSR) and sUSDS (SSR) over the whole hour index,
 fetched with topic filters: the Pot's anonymous LogNote records of `file(bytes32,uint256)` with "dsr", and
@@ -207,10 +212,12 @@ and the run stops on a mismatch.
 logs and is decoded from the current raw file; no decoding errors; unknown topics below 0.1%; no
 continuously busy market (a log in at least 90% of its hours once busy) goes 24 hours without a log,
 thinner markets being reported only; every collateral asset named in the events is in the registry;
-every read succeeds once a market has opened; one row per market and hour; three identities that hold
+every read completes once a market has opened; one row per market and hour; three identities that hold
 exactly on-chain: utilisation equals borrows over supply from `totalsBasic`, reserves equal base held
 minus supply plus borrows, and both rates equal the curve read that hour at that utilisation; indexes
-never fall; every collateral read (listing, total, price) succeeds; collateral rows are only ever added.
+never fall; every collateral read (listing, total, price) completes; collateral rows are only ever added.
+Prices the chain refused are listed in the report, not failed; a read that did not complete fails its
+check, which names the months to rebuild.
 Sky: every rate change confirmed by the contract; every daily move of the DSR or SSR since August 2022
 has a logged change; savings rates read every hour; every hourly change has a logged change in that hour;
 vault reads succeed; the D3M hub's pool is the configured one; each vault type's debt sits in its
@@ -247,7 +254,7 @@ the six commands above in order, then both checks.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.2.3)
+## Module map (version 0.2.4)
 
 | Module | Role |
 | --- | --- |

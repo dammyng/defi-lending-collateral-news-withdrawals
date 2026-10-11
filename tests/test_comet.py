@@ -3,8 +3,11 @@
 import dataclasses
 import datetime as dt
 import json
+from collections import Counter
 
+import pyarrow as pa
 import pytest
+from eth_abi import encode
 
 from ch1runs import qa
 from ch1runs.abi import selector
@@ -13,19 +16,35 @@ from ch1runs.comet import (
     R06_CONFIG,
     R07,
     R07_COLLATERAL,
+    R07C_SCHEMA,
     CometRegistry,
     CometStateReader,
     build_comet_registry,
     build_comet_state_month,
     decode_comet_month,
+    describe_revert,
     extract_comet_month,
 )
 from ch1runs.qa import _collateral_not_read
 from ch1runs.timeindex import HourIndex, build_hour_blocks
 from ch1runs.util import to_unix
 
-from conftest import FakeChain, FakeClient, raw_log, utc, word
-from worlds import CB, CW, GOV, IMPL, IMPL2, LIQUIDATOR, OTHER_COMET, USER, ZERO, comet_rate, make_comet_world
+from conftest import FakeChain, FakeClient, Revert, raw_log, utc, word
+from worlds import (
+    CB,
+    CW,
+    F0,
+    F1,
+    GOV,
+    IMPL,
+    IMPL2,
+    LIQUIDATOR,
+    OTHER_COMET,
+    USER,
+    ZERO,
+    comet_rate,
+    make_comet_world,
+)
 
 
 def comet_only(settings, start, end):
@@ -158,6 +177,87 @@ def test_comet_state_rereads_hours_with_dropped_reads(settings, store):
     wbtc = [r for r in collateral if r["symbol"] == "WBTC"]
     assert len(weth) == 47 and len(wbtc) == sum(r["block_number"] >= w["add_block"] for r in rows) > 0
     assert min(r["block_number"] for r in wbtc) >= w["add_block"] and all(r["listed"] for r in collateral)
+
+
+def test_price_reverts_are_the_chains_answer(settings, store):
+    """A price the chain refuses is recorded as such (`ap:reverted`, `bp:reverted`), not as a gap: at once when
+    the revert carries data; when it does not, once the read sent on its own reverts too. A read that fails
+    on its own as well is left to the re-reads of its hour."""
+    s = comet_only(settings, dt.date(2023, 9, 29), dt.date(2023, 9, 30))
+    client, _w, hidx, _summary, reg = build(s, store)
+    comet, base = s.comets["comet_usdc"].comet, reg.market("comet_usdc")["base_token"]
+
+    def at(hour):
+        return hidx.block_before(to_unix(utc(2023, 9, 29, hour)))
+
+    loud, silent, flaky, stale = {at(6), at(7)}, at(10), at(13), at(15)
+    good = client.contracts[(comet.lower(), selector("getPrice(address)"))]
+    calls: Counter = Counter()
+
+    def price(args, block):
+        feed = "0x" + args[12:32].hex()
+        calls[(feed, block)] += 1
+        if feed == F1 and block in loud:
+            raise Revert(selector("BadPrice()"))
+        if feed == F1 and block == silent:
+            raise Revert(b"")  # a revert without data: inside Multicall3 it looks like a dropped request
+        if feed == F1 and block == flaky and calls[(feed, block)] <= 2:
+            raise RuntimeError("request dropped")  # in the bundle, and again on its own
+        if feed == F0 and block == stale:
+            raise Revert(selector("Error(string)") + encode(["string"], ["stale price"]))
+        return good(args, block)
+
+    client.register(comet, selector("getPrice(address)"), price)
+    assert build_comet_state_month(s, client, store, reg, hidx, "2023-09")["status"] == "built"
+    rows = {r["block_number"]: r for r in store.read_all(R07).to_pylist()}
+    weth = {r["block_number"]: r for r in store.read_all(R07_COLLATERAL).to_pylist() if r["asset"] == CW}
+    for b in loud | {silent}:
+        assert (weth[b]["failed_reads"], weth[b]["price"], weth[b]["listed"]) == ("ap:reverted", None, True)
+    assert weth[flaky]["failed_reads"] is None and weth[flaky]["price"] == str(2_500 * 10**8)
+    assert (rows[stale]["failed_reads"], rows[stale]["base_price"]) == ("bp:reverted", None)
+    assert rows[stale]["total_supply"] is not None  # the rest of the hour stands
+    # a revert with data costs one read; one without data a second, on its own, and no re-read of the hour;
+    # a read that fails on its own too is settled by re-reading its hour
+    assert all(calls[(F1, b)] == 1 for b in loud) and calls[(F0, stale)] == 1
+    assert calls[(F1, silent)] == 2 and calls[(F1, flaky)] == 3
+    assert calls[(F0, flaky)] == 2 and calls[(F0, silent)] == 1  # the hour re-read, and the one not re-read
+    params = store.manifest(store.partition(R07, month="2023-09"))["params"]
+    assert {(x["asset"], x["read"]): (x["hours"], x["revert"]) for x in params["reverted_reads"]} == {
+        (CW, "ap:reverted"): (3, "BadPrice()"), (base, "bp:reverted"): (1, 'Error("stale price")')}
+
+    # QA: reverts are reported, not failed
+    checks, tables = qa._qa_comet_state(store, R07, R07_COLLATERAL)
+    result = {c["check"]: c for c in checks}
+    market_check = result["every read completed once each market opened"]
+    collateral_check = result["every collateral read completed (listing, total, price)"]
+    assert market_check["pass"] and "base price reverted on-chain in 1" in market_check["detail"]
+    assert collateral_check["pass"] and "price reverted on-chain in 3 rows" in collateral_check["detail"]
+    table = tables["Price reads the chain refused (getPrice reverted: on-chain answers, not gaps)"]
+    assert [(t["asset"], t["read"], t["hours"], t["max_supplied"]) for t in table] == [
+        ("WETH", "ap:reverted", 3, "1,000"), (f"base asset {base}", "bp:reverted", 1, "")]
+
+    # A price read that did not complete (as files from 0.2.3 and earlier record a revert) fails, with the
+    # command that rebuilds its month.
+    path = store.partition(R07_COLLATERAL, month="2023-09")
+    old = store.read(path).to_pylist()
+    for r in old:
+        if r["failed_reads"] == "ap:reverted":
+            r["failed_reads"] = "ap"
+    store.write(pa.Table.from_pylist(old, schema=R07C_SCHEMA), path, name="R07_comet_collateral_hourly")
+    checks, _tables = qa._qa_comet_state(store, R07, R07_COLLATERAL)
+    collateral_check = next(c for c in checks if c["check"].startswith("every collateral read"))
+    assert not collateral_check["pass"] and collateral_check["detail"].startswith("3 rows in 2023-09")
+    assert "`ch1runs comet-state --start-month 2023-09 --end-month 2023-09 --force`" in collateral_check["detail"]
+
+
+def test_describe_revert():
+    assert describe_revert(selector("BadPrice()")) == "BadPrice()"
+    assert describe_revert("0x" + (selector("Error(string)") + encode(["string"], ["stale"])).hex()) == 'Error("stale")'
+    assert describe_revert(selector("Panic(uint256)") + encode(["uint256"], [0x11])) == "Panic(0x11)"
+    assert describe_revert(bytes.fromhex("deadbeef") + b"\0" * 32) == "0xdeadbeef (+32 bytes)"
+    assert describe_revert(selector("Error(string)") + b"\1") == "0x08c379a0 (+1 bytes)"  # malformed reason
+    assert describe_revert("0x") is None and describe_revert(None) is None and describe_revert({"x": 1}) is None
+    assert describe_revert("revert") == "revert"  # Nethermind's data field
 
 
 def test_missing_deployment_logs_before_the_merge_stop_the_run(settings, store):

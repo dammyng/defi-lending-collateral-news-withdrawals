@@ -52,6 +52,13 @@ class HistoryUnavailable(ArchiveStateMissing):
     """The endpoint has dropped old blocks or receipts (history expiry, EIP-4444), typically before the Merge."""
 
 
+class ExecutionReverted(RpcError):
+    """eth_call ran and the contract reverted: the chain's own answer, which no retry can change.
+
+    `data` holds the revert data as the endpoint gave it (usually hex), or None.
+    """
+
+
 _RANGE = re.compile(
     r"more than \d+ results|query returned more than|log response size|block range|"
     r"range (is )?too (large|wide|big)|too many (logs|results|blocks)|limit the query|"
@@ -76,11 +83,22 @@ def redact(url: str) -> str:
     return f"{parts.scheme}://{host}" + (f":{parts.port}" if parts.port else "")
 
 
+def _is_revert(code: Any, message: str, data: Any) -> bool:
+    """A revert as geth, Erigon, Besu (code 3 or "execution reverted") and Nethermind ("VM execution error",
+    data "revert") report it. Checked first: a revert reason is the contract's text and may contain anything,
+    "try again" included."""
+    if code == 3 or re.match(r"\s*(execution )?reverted", message, re.I):
+        return True
+    return bool(re.match(r"\s*vm execution error", message, re.I)) and "revert" in str(data).lower()
+
+
 def classify(error: dict[str, Any], method: str) -> RpcError:
     code = error.get("code")
     message = str(error.get("message", ""))
     data = error.get("data")
     text = f"{message} {data if data is not None else ''}"
+    if method == "eth_call" and _is_revert(code, message, data):
+        return ExecutionReverted(message, code=code, data=data, method=method)
     if method == "eth_getLogs" and _RANGE.search(text):
         hint = _SUGGESTED.search(text)
         suggested = (int(hint.group(1), 16), int(hint.group(2), 16)) if hint else None

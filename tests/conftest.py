@@ -16,7 +16,7 @@ from eth_abi import decode as abi_decode
 from eth_abi import encode as abi_encode
 
 from ch1runs.config import load_settings
-from ch1runs.rpc import ArchiveStateMissing, LogRangeTooLarge, RpcError
+from ch1runs.rpc import ArchiveStateMissing, ExecutionReverted, LogRangeTooLarge, RpcError, TransientRpcError
 from ch1runs.storage import Store
 from ch1runs.util import MERGE_BLOCK, MERGE_TIMESTAMP, UTC, to_hex
 
@@ -181,10 +181,18 @@ class FakeClient:
         return out
 
     def eth_call(self, to, data_hex, block):
-        ok, ret = self._dispatch(to, bytes.fromhex(data_hex[2:]), block)
-        if not ok:
-            raise RpcError("execution reverted")
-        return "0x" + ret.hex()
+        """A single eth_call, answered as a node would: a revert (with its data, possibly none) is an
+        "execution reverted" error; a request that does not complete is a transient error."""
+        data = bytes.fromhex(data_hex[2:])
+        fn = self.contracts.get((to.lower(), data[:4]))
+        if fn is None:  # no such function: the contract's fallback reverts without data
+            raise ExecutionReverted("execution reverted", code=3, data="0x")
+        try:
+            return "0x" + fn(data[4:], block).hex()
+        except Revert as exc:
+            raise ExecutionReverted("execution reverted", code=3, data="0x" + exc.data.hex()) from None
+        except Exception as exc:
+            raise TransientRpcError(f"request did not complete ({exc})") from None
 
     def get_code(self, address, block):
         start = self.code_from.get(address.lower())

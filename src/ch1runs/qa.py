@@ -402,7 +402,34 @@ def _comet_rate(u: int, kink: int, base: int, low: int, high: int) -> int:
     return base + low * kink // scale + high * (u - kink) // scale
 
 
+def _split_reads(failed_reads: str | None, reverted_suffix: str) -> tuple[set[str], set[str]]:
+    """(reads that did not complete, reads the chain reverted) from a `failed_reads` string."""
+    keys = set(failed_reads.split(",")) if failed_reads else set()
+    reverted = {k for k in keys if k.endswith(reverted_suffix)}
+    return keys - reverted, reverted
+
+
+def _rebuild_hint(months: set[str]) -> str:
+    if not months:
+        return ""
+    shown = sorted(months)[:3]
+    cmds = "; ".join(f"`ch1runs comet-state --start-month {m} --end-month {m} --force`" for m in shown)
+    more = f" (and {len(months) - 3} more months)" if len(months) > 3 else ""
+    return f" in {', '.join(sorted(months)[:12])}; rebuild with {cmds}{more}"
+
+
+def _note_revert(groups: dict[tuple, dict], key: tuple, t: Any, feed: str | None, supplied: float | None) -> None:
+    g = groups.setdefault(key, {"market": key[0], "asset": key[1], "read": key[2], "price_feed": feed, "hours": 0,
+                                "from": t, "to": t, "max_supplied": None})
+    g["hours"] += 1
+    g["from"], g["to"] = min(g["from"], t), max(g["to"], t)
+    if supplied is not None:
+        g["max_supplied"] = max(g["max_supplied"] or 0.0, supplied)
+
+
 def _qa_comet_state(store, r07: str, r07c: str) -> tuple[list[dict], dict[str, list[dict]]]:
+    from ch1runs.comet import CORE_READS, REVERTED
+
     files = store.files(r07)
     if not files:
         return [{"check": "R07 present", "pass": False, "detail": "run `ch1runs comet-state`"}], {}
@@ -412,9 +439,10 @@ def _qa_comet_state(store, r07: str, r07c: str) -> tuple[list[dict], dict[str, l
     for r in tab:
         if r["total_supply_base"] not in (None, "0") and r["market"] not in opened:
             opened[r["market"]] = r["snapshot_utc"]
-    core = {"tb", "ts", "tbw", "u", "res", "bal"}
     failed_keys: Counter = Counter()
     failed_rows = bad_u = bad_res = bad_rate = backwards = holes = dupes = 0
+    failed_months: set[str] = set()
+    reverts: dict[tuple, dict] = {}  # price reads the chain refused: (market, asset, read) -> summary
     by_market: dict[str, list[float]] = {}
     last: dict[str, dict] = {}
     for r in tab:
@@ -425,11 +453,15 @@ def _qa_comet_state(store, r07: str, r07c: str) -> tuple[list[dict], dict[str, l
             step = int((r["snapshot_utc"] - prev["snapshot_utc"]).total_seconds())
             dupes += step == 0
             holes += step > 3600
-        keys = set(r["failed_reads"].split(",")) if r["failed_reads"] else set()
-        if keys and m in opened and r["snapshot_utc"] >= opened[m]:
+        failed, reverted = _split_reads(r["failed_reads"], REVERTED)
+        if failed and m in opened and r["snapshot_utc"] >= opened[m]:
             failed_rows += 1
-            failed_keys.update(keys)
-        if keys & core:
+            failed_keys.update(failed)
+            failed_months.add(r["snapshot_utc"].strftime("%Y-%m"))
+        for token in reverted:
+            _note_revert(reverts, (m, f"base asset {r['base_token']}", token), r["snapshot_utc"], r["base_price_feed"],
+                         None)
+        if {k.split(":")[0] for k in failed | reverted} & CORE_READS:
             continue
         tsb, tbb = int(r["total_supply_base"]), int(r["total_borrow_base"])
         bsi, bbi = int(r["base_supply_index"]), int(r["base_borrow_index"])
@@ -447,20 +479,36 @@ def _qa_comet_state(store, r07: str, r07c: str) -> tuple[list[dict], dict[str, l
             backwards += 1
         if tsb > 0:
             by_market.setdefault(m, []).append(int(r["utilization"]) / 1e18)
+    market_reverts = sum(g["hours"] for g in reverts.values())
     coll = store.read_all(r07c)
     failed_collateral = shrinking = 0
+    failed_collateral_months: set[str] = set()
     if coll is not None:
-        c = coll.select(["market", "snapshot_utc", "failed_reads"]).to_pydict()
-        failed_collateral = sum(1 for f in c["failed_reads"] if f)
+        c = coll.select(["market", "snapshot_utc", "asset", "symbol", "price_feed", "scale", "total_supply_asset",
+                         "failed_reads"]).to_pydict()
+        for i, f in enumerate(c["failed_reads"]):
+            failed, reverted = _split_reads(f, REVERTED)
+            if failed:
+                failed_collateral += 1
+                failed_collateral_months.add(c["snapshot_utc"][i].strftime("%Y-%m"))
+            for token in reverted:
+                scale, total = c["scale"][i], c["total_supply_asset"][i]
+                supplied = int(total) / int(scale) if scale and total is not None else None
+                _note_revert(reverts, (c["market"][i], c["symbol"][i] or c["asset"][i], token), c["snapshot_utc"][i],
+                             c["price_feed"][i], supplied)
         per_hour = Counter(zip(c["market"], c["snapshot_utc"], strict=True))
         previous: dict[str, int] = {}
         for (m, _t), n in sorted(per_hour.items(), key=lambda kv: (kv[0][0], kv[0][1])):
             shrinking += n < previous.get(m, 0)
             previous[m] = n
+    collateral_reverts = sum(g["hours"] for g in reverts.values()) - market_reverts
     failed_detail = ", ".join(f"{k} {n}" for k, n in failed_keys.most_common(5))
     checks = [
-        {"check": "every read succeeded once each market opened", "pass": failed_rows == 0,
-         "detail": f"{failed_rows} market-hours of {len(tab)}" + (f" ({failed_detail})" if failed_detail else "")},
+        {"check": "every read completed once each market opened", "pass": failed_rows == 0,
+         "detail": f"{failed_rows} market-hours of {len(tab)}" + (f" ({failed_detail})" if failed_detail else "")
+                   + _rebuild_hint(failed_months)
+                   + (f"; base price reverted on-chain in {market_reverts} market-hours (listed below)"
+                      if market_reverts else "")},
         {"check": "one row per market and hour, no holes", "pass": dupes == 0 and holes == 0,
          "detail": f"{dupes} repeated hours, {holes} gaps"},
         {"check": "utilisation = borrows / supply from totalsBasic (exact)", "pass": bad_u == 0,
@@ -470,8 +518,10 @@ def _qa_comet_state(store, r07: str, r07c: str) -> tuple[list[dict], dict[str, l
         {"check": "supply and borrow rates match the rate curve read that hour", "pass": bad_rate == 0,
          "detail": f"{bad_rate} rates differ"},
         {"check": "supply and borrow indexes never fall", "pass": backwards == 0, "detail": f"{backwards} steps"},
-        {"check": "every collateral read succeeded (listing, total, price)", "pass": failed_collateral == 0,
-         "detail": f"{failed_collateral} rows"},
+        {"check": "every collateral read completed (listing, total, price)", "pass": failed_collateral == 0,
+         "detail": f"{failed_collateral} rows" + _rebuild_hint(failed_collateral_months)
+                   + (f"; price reverted on-chain in {collateral_reverts} rows (listed below)"
+                      if collateral_reverts else "")},
         {"check": "collateral rows are only ever added", "pass": shrinking == 0,
          "detail": f"{shrinking} hours with fewer collateral rows than the hour before"},
     ]
@@ -480,7 +530,13 @@ def _qa_comet_state(store, r07: str, r07c: str) -> tuple[list[dict], dict[str, l
         arr = np.asarray(us)
         stats.append({"market": m, "hours": len(arr), "median_u": round(float(np.median(arr)), 4),
                       "p90_u": round(float(np.quantile(arr, 0.9)), 4), "max_u": round(float(arr.max()), 4)})
-    return checks, {"Utilisation by market (feasibility only; no outcomes)": stats}
+    tables = {"Utilisation by market (feasibility only; no outcomes)": stats}
+    if reverts:
+        tables["Price reads the chain refused (getPrice reverted: on-chain answers, not gaps)"] = [
+            {**g, "from": iso(int(g["from"].timestamp())), "to": iso(int(g["to"].timestamp())),
+             "max_supplied": "" if g["max_supplied"] is None else f"{g['max_supplied']:,.6g}"}
+            for _k, g in sorted(reverts.items())]
+    return checks, tables
 
 
 def qa_sky(settings, store, hour_index) -> bool:
