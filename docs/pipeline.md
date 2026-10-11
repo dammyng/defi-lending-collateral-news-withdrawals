@@ -2,15 +2,15 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.4) and have
-been run against Ethereum; chunks 1 to 3 pass their checks, and chunk 4's are in progress. The rest are planned and will be added in order.
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.4), have been
+run against Ethereum and pass their checks. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
 | 1 | Foundations (configuration, RPC client, storage, manifests, CLI); hour index | R1 | W1 | Run, checks pass |
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
-| 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks in progress |
+| 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Planned |
 | 6 | Token transfers, transaction metadata, wallet labels, governance and incident list; optional Morpho borrows | R12, R13, R15, R18, R19 | W3 to W6 | Planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |

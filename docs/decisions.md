@@ -121,20 +121,25 @@ to the config).
   standard curve functions, so `rate_interface` and the four `*_ray` columns are null. Spark DAI is a
   design placebo and its rate is not used by the primary test; if needed, it can be rebuilt from the
   savings rate and D3M data of chunk 4.
-* **wUSDM price in Compound v3 USDT, 7 to 22 August 2025** (323 hours in R07's collateral table). The
-  market could not price wUSDM at any hour from 23:00 UTC on 7 August to 09:00 UTC on 22 August, except
-  for the 24 hours from 19:00 on 14 August: a pattern that fits a feed refusing prices more than a day old
-  and updated once in that fortnight. Between 09:00 and 10:00 on 22 August governance replaced the feed
-  (with one that returns 1, that is 10^-8 dollars) and cut the borrow collateral factor and the supply cap
-  to zero (block 23,195,830, transaction
-  0xca4963222bc007daf920008f9f3ff3127c2fca21b4455ad021349bb97243c881), which retired wUSDM as
-  collateral. Only 4.5 × 10^-7 wUSDM
-  was supplied then (at most about 100,000 wUSDM, briefly, in December 2024), so nothing in the analysis
-  depends on these hours. 0.2.4 records them as `ap:reverted` once the chain is seen to refuse the read;
-  the manifest of `month=2025-08` says what the revert said.
+* **wUSDM price in Compound v3 USDT, 7 to 22 August 2025** (323 hours in R07's collateral table). The market
+  could not price wUSDM at any hour from 23:00 UTC on 7 August to 09:00 UTC on 22 August, except for the 24
+  hours from 19:00 on 14 August: a pattern that fits a feed refusing prices more than a day old and updated
+  once in that fortnight. Between 09:00 and 10:00 on 22 August governance replaced the feed (with one that
+  returns 1, that is 10^-8 dollars) and cut the borrow collateral factor and the supply cap to zero (block
+  23,195,830, transaction 0xca4963222bc007daf920008f9f3ff3127c2fca21b4455ad021349bb97243c881), which retired
+  wUSDM as collateral. Only 4.5 × 10^-7 wUSDM was supplied then (at most about 100,000 wUSDM, briefly, in
+  December 2024), so nothing in the analysis depends on these hours. The feed reverted without revert data,
+  so inside Multicall3 the reads looked like requests that had not completed; sent on their own, each came
+  back "execution reverted". 0.2.4 records them as `ap:reverted` (listed in the manifest of `month=2025-08`
+  and in the chunk 4 report).
 
 ## Open questions
 
+* **Compound v3 utilisation above 100% (chunk 9).** Comet lends out its reserves, so borrows can exceed
+  supply: R07 has utilisation above 100% in 2 (USDT) to 94 (wstETH) hours per market, and the reserves
+  identity holds exactly in all of them. A buffer measured as one minus utilisation turns negative in
+  exactly those hours, which are among the tightest; spare cash over supply (`base_balance` ÷
+  `total_supply`) stays defined. To settle when D6 is built.
 * **Exact Compound v3 principals and borrow positions (chunks 7 and 8).** Supply, Withdraw and Transfer
   report present values; a wallet's principal (its scaled balance) needs the supply index at the event's
   block, which no event carries. R07 gives the index each hour, and between accruals it grows by rate ×
