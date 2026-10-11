@@ -2,8 +2,9 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 are written (version 0.2.4), have been
-run against Ethereum and pass their checks. The rest are planned and will be added in order.
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
+their checks; chunk 5 is written and tested offline (version 0.3.0) but not yet run. The rest are planned
+and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -11,7 +12,7 @@ run against Ethereum and pass their checks. The rest are planned and will be add
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
-| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Planned |
+| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Written (0.3.0), not yet run |
 | 6 | Token transfers, transaction metadata, wallet labels, governance and incident list; optional Morpho borrows | R12, R13, R15, R18, R19 | W3 to W6 | Planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
@@ -20,8 +21,9 @@ run against Ethereum and pass their checks. The rest are planned and will be add
 | 11 | Pilot with S1 blinded and power simulation; code registered; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
-Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 and 6 need only
-chunk 1; 7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
+Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
+and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
+needs only chunk 1; 7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
 Gates bind: no pilot before G1, no confirmatory run before G2. Chunk 11's analysis code is written and
@@ -227,11 +229,124 @@ debt, and the holders' balances.
 **Command.** `make chunk4` runs `ch1runs hours` and `ch1runs qa hours` (to extend the index if needed),
 the six commands above in order, then both checks.
 
-## Chunks 5 to 12 (planned)
+## Chunk 5: prices (R10 and R11)
 
-* **5. Prices.** Binance monthly 1-minute files with their published checksums, Coinbase 60-second
-  candles (R10); DEX swap prices, liquid-staking exchange rates, Pendle PT prices, BTC wrappers and
-  Chainlink answers (R11); the exchange-price and on-chain-price checks.
+**Modules.** `http.py` (downloads: rate limit, retries, a clear 404), `prices_cex.py` (R10),
+`prices_onchain.py` (price sources and R11), `prices_usd.py` (dollar prices by asset and hour, for the
+checks now and for D5 in chunk 9). Settings: `config/prices.yaml` (what is priced, and from where) and
+`config/episodes.yaml` (14 named stress episodes, left out of the agreement checks).
+
+**Window.** From 1 September 2023 (`start` in `config/prices.yaml`), a month before the hourly state, so
+that 24-hour windows exist from the first hour of R05; to the end of the extraction window.
+
+**Exchange prices** (`ch1runs cex-prices`). Binance: for each configured spot pair (23) and month, the
+1-minute kline file from data.binance.vision, checked against the SHA-256 published beside it (downloaded
+again once if it differs; the run stops if it differs twice). Binance's spot files give times in
+milliseconds to 2024 and in microseconds from 2025; both are stored as milliseconds. A minute written
+twice with the same values is kept once; written twice with different values, the file is refused. A
+month with no file (a pair not listed yet, or delisted) is stored empty with status `no file`, and asked
+for again while the month ended less than 15 days before. Coinbase: 60-second candles for four products,
+300 minutes a request (both ends of the window included); a minute without trades has no candle.
+Binance's USDT prices are turned into dollars with Coinbase's USDT-USD and its BTC prices with Binance's
+BTCUSDT (`dollar_conversion`). Output: `raw/R10_cex_prices/venue=…/symbol=…/month=…/`.
+
+**Price sources** (`ch1runs price-sources`). Finds everything R11 reads and writes four registry files:
+
+1. `price_assets.parquet`: every asset the lending registries name (Aave Core, Aave Prime and SparkLend
+   reserves; Compound v3 collateral and base assets), with its class and sources from the config. An
+   asset missing from the config is listed in the log and the checks; a Pendle PT is recognised by its
+   symbol.
+2. `price_pools.parquet`: candidate pools for each asset against each of its reference tokens (`refs`):
+   Uniswap v3 pools from the factory's `getPool` (fees 0.01%, 0.05%, 0.3% and 1%) and Curve pools from the
+   MetaRegistry (`find_pools_for_coins`, `get_coin_indices`). A pool that quotes several pairs of
+   configured tokens (USDC against USDT and USDT against USDC, say) is one candidate per pair. The
+   candidates are read at a sample of hours (every third month, and the last hour); one is kept if it
+   ever held at least 5% (`keep_share`) of the two-sided value of its asset's deepest candidate and gives
+   a price. The Curve function that answers is learnt once, at the last hour (`get_dy` with int128 or
+   uint256 indices, or `get_dy_underlying` for a metapool), and asked at the sample hours only for a pool
+   that answered neither there.
+3. `pendle_markets.parquet`: each PT's market (among the first addresses to receive the PT, the contract
+   whose `readTokens()` names it), its SY, the SY's asset and the expiry. A market whose asset or expiry
+   could not be read is noted, left out of R11 and listed in the summary (`pt_unread`).
+4. `chainlink_aggregators.parquet`: for each of the nine core feeds, the proxy's description (checked
+   against the config; the run stops on a mismatch), its decimals and every phase's aggregator.
+
+Each pool, rate getter and market is dated by its first block with code (binary search on `eth_getCode`,
+from the day before the first price hour), so an hour never reads a contract that did not exist yet. The
+file is rebuilt when the config, the registries or the end of the window change.
+
+**Hourly on-chain prices** (`ch1runs onchain-prices`). At every boundary from 1 September 2023, at block
+B(T), Multicall3 reads in bundles of 60 (Curve's `get_dy` costs far more gas than a storage read):
+
+* each kept pool: its price (Uniswap v3: `slot0`, the marginal price; Curve: `get_dy` for a small amount:
+  0.1 of a staking token, 0.001 of a BTC wrapper, 100 of a dollar token, 1 of anything else) and its
+  balances of the asset and of the reference token (native ether through Multicall3's `getEthBalance`);
+* each token's exchange-rate getter (`stEthPerToken`, `getRate`, `getExchangeRate`, `exchangeRate`,
+  `convertToAssets`), and, for the five assets that Aave prices through a ratio adapter, the adapter's
+  `getRatio()` (on the adapter Aave's oracle named the hour before; a small second round reads the new
+  one where the oracle names another);
+* each Pendle market's `_storage()`: the PT's price in the market's asset is
+  exp(−lnImpliedRate × time to expiry ÷ 365 days) after the market's last swap, 1 from expiry; a market
+  without a rate yet gives no price.
+
+Each hour, the DEX price of an asset (`chosen`) comes from the candidate that had the most two-sided
+value 24 hours earlier, among those with a price that hour; the current value breaks ties and covers
+pools less than a day old. The two-sided value is the asset side plus the reference side at the median
+price of the asset's candidates against that reference; a metapool's asset side counts twice. To rank the
+first day of a month, the last day of the month before is read again and then dropped.
+
+A read that comes back without data inside Multicall3 is sent again on its own: a value fills it, and an
+"execution reverted" answer is kept as the chain's answer. A read that reverted is taken to revert again
+for about a day (7,200 blocks) before it is sent alone once more, so a drained pool costs a call a day,
+not one an hour. An hour in which at least half the reads came back without data failed as a whole and is
+read again, up to three times. What still fails is named in `failed_reads`. Output: `raw/R11_onchain_prices/month=…/`, one row per source and hour; a month is
+rebuilt when the sources it reads change.
+
+**Chainlink answers** (`ch1runs chainlink-logs`). Every `AnswerUpdated` log of each feed's aggregators,
+by feed and month. Output: `raw/R11_chainlink_answers/feed=…/month=…/`.
+
+**Dollar prices** (`prices_usd.UsdPrices`). For each asset and boundary, in this order: its exchange price
+(Binance, else Coinbase, in dollars); its chosen pool's price × the reference token's dollar price; for a
+PT, its price × its market asset's dollar price; for a yield token, its exchange rate × its underlying's
+dollar price; for a pegged token, its peg's price. The exchange price at T is the close of the minute that
+ends at T, or of the latest minute in the hour before T.
+
+**Checks** (`ch1runs qa prices`):
+
+* the series that turn other exchange prices into dollars (`dollar_conversion`: Coinbase USDT-USD and
+  Binance BTCUSDT) have no gap of an hour or more and a price at every hour of the window (checked from
+  the second hour, whose minutes are the first downloaded);
+* ETH, WBTC, USDC and USDT, the tokens most pools quote in, have a dollar price at every hour (from an
+  exchange or, failing that, a DEX pool);
+* Binance and Coinbase within 0.5% in 99.9% of the hours outside named episodes, for each asset on both;
+* every asset with $25m or more supplied at some midnight (Aave, SparkLend and Compound v3 together) has
+  an entry in the config, and a market price in at least 99% of the hours the oracle prices it;
+* none of those is 10% or more from the oracle in more than 0.1% of the hours outside named episodes (a
+  wrong pool, an inverted price, wrong decimals); smaller assets beyond it are listed, and the report
+  shows the worst hours of every asset with any hour beyond 10%;
+* those that trade on exchanges or are stablecoins: median distance from the oracle under 1%;
+* R11 has every month, and no month has more than 5% of its rows with a failed read (the sources that
+  failed most are listed);
+* every Chainlink feed answers at least every 25 hours, in every month.
+
+The oracle is Aave Core's price where it lists the asset, else Aave Prime's, else SparkLend's (R05), else
+Compound v3's (R07, turned into dollars through the market's base asset and Aave's price for it).
+Distances are absolute differences of log prices. Each named episode is padded by 24 hours after its end.
+
+**Command.** `make chunk5` runs `cex-prices`, `price-sources`, `onchain-prices` and `chainlink-logs` in
+that order, then `qa prices`. `cex-prices` needs no endpoint; the other three need the hour index and the
+registries of chunks 2 and 4.
+
+**Extending the window** (the prospective run). `price-sources` then samples the longer window, and a pool
+may cross the 5% threshold that did not before; R11 months whose sources change would be read again. To
+keep the months already built as they are, run `onchain-prices` and `chainlink-logs` with `--start-month`
+set to the first new month: each month's manifest records the sources it was read with.
+
+**Not in this chunk.** Balancer, Uniswap v4, Fluid and other venues; the 5-minute reads of the shock hours
+that time depegs within the hour (chunk 9). See docs/decisions.md.
+
+## Chunks 6 to 12 (planned)
+
 * **6. Transactions and labels.** Token transfers out of withdrawers' wallets (R12) and transaction
   metadata (R13) from receipts or BigQuery; wallet labels with validity intervals (R15: contract or not,
   Safe, ERC-4337, EIP-7702 delegation, vaults, treasuries, exchanges, D3M, Liquidity Layer); governance
@@ -254,11 +369,11 @@ the six commands above in order, then both checks.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.2.4)
+## Module map (version 0.3.0)
 
 | Module | Role |
 | --- | --- |
-| `config.py` | Reads `config/study.yaml`, `config/markets.yaml` and `.env` into frozen settings |
+| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml` and `.env` into frozen settings |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
 | `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
@@ -274,5 +389,9 @@ the six commands above in order, then both checks.
 | `events_comet.py` | Event declarations for Compound v3 markets and their configurator |
 | `comet.py` | Compound v3 registry, raw logs, R06 and R07 |
 | `sky.py` | R08 (savings-rate changes) and R09 (savings rates, vaults and balances, hourly) |
-| `qa.py` | Checks and reports for chunks 1 to 4 |
+| `http.py` | Downloads of exchange data: rate limit, retries with backoff, 404 told apart |
+| `prices_cex.py` | R10: Binance monthly files (checked against their SHA-256) and Coinbase candles |
+| `prices_onchain.py` | Price sources (pools, rate getters, Pendle markets, Chainlink aggregators), R11 and the Chainlink answers |
+| `prices_usd.py` | Dollar prices by asset and hour from R10 and R11; the protocols' oracle prices from R05 and R07 |
+| `qa.py` | Checks and reports for chunks 1 to 5 |
 | `cli.py` | The `ch1runs` command |

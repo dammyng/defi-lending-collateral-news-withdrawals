@@ -10,7 +10,7 @@ TRIAL_DIR ?= $(HOME)/ch1-trial
 TRIAL = CH1RUNS_DATA_DIR=$(TRIAL_DIR)/data CH1RUNS_REPORTS_DIR=$(TRIAL_DIR)/reports $(BIN)/ch1runs
 TRIAL_MONTH = --start-month 2024-03 --end-month 2024-03
 
-.PHONY: help setup test lint smoke trial chunk1 chunk2 chunk3 chunk4 qa checksums
+.PHONY: help setup test lint smoke trial chunk1 chunk2 chunk3 chunk4 chunk5 qa checksums
 
 help: ## list targets
 	@grep -E '^[a-z0-9]+:.*## ' Makefile | sed -E 's/:.*## /\t/'
@@ -28,7 +28,7 @@ test: ## offline tests (no network)
 lint: ## style and error checks
 	$(BIN)/ruff check src tests
 
-smoke: ## check the RPC endpoint can run chunks 1-4
+smoke: ## check the RPC endpoint and the exchanges can run chunks 1-5
 	$(BIN)/ch1runs smoke
 
 trial: ## chunks 1-3 for 1-7 Mar 2024 (pilot window), written to ~/ch1-trial
@@ -64,6 +64,13 @@ chunk4: ## Compound v3 (R06, R07) and Sky (R08, R09), then their checks
 	$(BIN)/ch1runs sky-state
 	$(BIN)/ch1runs qa comet
 	$(BIN)/ch1runs qa sky
+
+chunk5: ## exchange prices R10, price sources, on-chain prices R11, Chainlink answers, then their checks
+	$(BIN)/ch1runs cex-prices
+	$(BIN)/ch1runs price-sources
+	$(BIN)/ch1runs onchain-prices
+	$(BIN)/ch1runs chainlink-logs
+	$(BIN)/ch1runs qa prices
 
 qa: ## all checks for the chunks run so far
 	$(BIN)/ch1runs qa all

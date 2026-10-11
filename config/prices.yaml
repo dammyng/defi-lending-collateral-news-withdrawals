@@ -1,0 +1,198 @@
+# Prices, chunk 5: exchange prices (R10) and on-chain prices (R11).
+#
+# S1 needs a market price for every collateral asset and every lent asset, every hour: the design
+# prefers market prices because Aave prices staking tokens from their exchange rates, and a market
+# discount may never reach its oracle. Oracle prices (R05, R07) are the check; what D5 does in an hour
+# without a market price is settled in chunk 9 (docs/decisions.md, Open questions).
+#
+# Every asset in the registries (Aave Core, Aave Prime, SparkLend and the Compound v3 markets) should
+# have an entry below; `qa prices` lists any that do not, and their share of the collateral value.
+#
+# Sources (opened 11 Oct 2026):
+#   Binance public data: https://github.com/binance/binance-public-data (monthly 1-minute klines, checksums)
+#   Coinbase candles:    https://docs.cdp.coinbase.com/exchange/reference/exchangerestapi_getproductcandles
+#   Uniswap v3 factory:  https://docs.uniswap.org/contracts/v3/reference/deployments
+#   Curve MetaRegistry:  https://docs.curve.finance (deployment addresses)
+#   Chainlink feeds:     https://data.chain.link (Ethereum mainnet); each proxy's description() is checked on-chain
+
+# First month of prices: one month before state_start, so 24-hour windows exist at the start of the pilot.
+# The last month is extraction.end in study.yaml.
+start: 2023-09-01
+
+exchanges:
+  binance:
+    base_url: "https://data.binance.vision"
+    # Spot pairs, as Binance names them, with their base and quote assets. A month with no file
+    # (pair not listed then) is recorded as empty and not asked for again.
+    symbols:
+      ETHUSDT: {base: ETH, quote: USDT}
+      BTCUSDT: {base: BTC, quote: USDT}
+      USDCUSDT: {base: USDC, quote: USDT}
+      WBTCBTC: {base: WBTC, quote: BTC}
+      USDEUSDT: {base: USDe, quote: USDT}
+      DAIUSDT: {base: DAI, quote: USDT}
+      LINKUSDT: {base: LINK, quote: USDT}
+      AAVEUSDT: {base: AAVE, quote: USDT}
+      UNIUSDT: {base: UNI, quote: USDT}
+      MKRUSDT: {base: MKR, quote: USDT}
+      SKYUSDT: {base: SKY, quote: USDT}
+      LDOUSDT: {base: LDO, quote: USDT}
+      CRVUSDT: {base: CRV, quote: USDT}
+      SNXUSDT: {base: SNX, quote: USDT}
+      BALUSDT: {base: BAL, quote: USDT}
+      ENSUSDT: {base: ENS, quote: USDT}
+      1INCHUSDT: {base: 1INCH, quote: USDT}
+      COMPUSDT: {base: COMP, quote: USDT}
+      RPLUSDT: {base: RPL, quote: USDT}
+      GNOUSDT: {base: GNO, quote: USDT}
+      FXSUSDT: {base: FXS, quote: USDT}
+      STGUSDT: {base: STG, quote: USDT}
+      KNCUSDT: {base: KNC, quote: USDT}
+  coinbase:
+    base_url: "https://api.exchange.coinbase.com"
+    # Coinbase asks that historical candles not be polled hard; 300 one-minute candles a request
+    # means about 150 requests a month for each product.
+    requests_per_second: 4
+    products:
+      ETH-USD: {base: ETH, quote: USD}
+      BTC-USD: {base: BTC, quote: USD}
+      USDT-USD: {base: USDT, quote: USD}     # converts Binance's USDT prices into dollars
+      CBETH-USD: {base: cbETH, quote: USD}
+
+# How a quote asset becomes dollars, every minute: USD itself; USDT through Coinbase USDT-USD;
+# BTC through Binance BTCUSDT.
+dollar_conversion:
+  USD: null
+  USDT: {venue: coinbase, symbol: USDT-USD}
+  BTC: {venue: binance, symbol: BTCUSDT}
+
+dex:
+  uniswap_v3_factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984"
+  uniswap_v3_fees: [100, 500, 3000, 10000]
+  curve_metaregistry: "0xF98B45FA17DE75FB1aD0e7aFD971b0ca00e379fC"
+  # A pool is kept if, at some sampled block, it held at least this share of the deepest pool's
+  # depth for its asset (measured in units of the asset). Depth = the pool's balance of the
+  # reference token, divided by the price.
+  keep_share: 0.05
+  sample_every_months: 3
+
+# Aave Core's oracle: for staking tokens without a simple rate getter, the exchange rate is the one
+# Aave's price adapter uses (`getRatio()` of getSourceOfAsset(asset)).
+aave_oracle: "0x54586bE62E3c3580375aE3723C145253060Ca0C2"
+
+# Tokens other prices are quoted against on-chain, with their decimals.
+references:
+  WETH: {address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", decimals: 18}
+  ETH: {address: "0xEeeeeEeeeEeEeeEeEeEeeEEEeeeeEeeeeeeeEEeE", decimals: 18}   # native ether in Curve pools
+  WBTC: {address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", decimals: 8}
+  cbBTC: {address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", decimals: 8}
+  LBTC: {address: "0x8236a87084f8B84306f72007F36F2618A5634494", decimals: 8}
+  USDC: {address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", decimals: 6}
+  USDT: {address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", decimals: 6}
+  DAI: {address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", decimals: 18}
+  USDe: {address: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3", decimals: 18}
+
+# Each asset: its class and where its price comes from.
+#   exchange:    R10 (`binance` pair and/or `coinbase` product); `refs` adds DEX pools as a second source
+#   staking:     ETH staking tokens: DEX pools against `refs`; `rate` is the exchange rate (fundamental value)
+#   btc_wrapper: DEX pools against `refs` (WBTC, cbBTC, LBTC); WBTC itself also against Binance WBTCBTC
+#   stable:      dollar stablecoins: DEX pools against `refs`, and an exchange pair where one exists
+#   yield:       a token that accrues to `underlying`: `rate` x the underlying's price (and DEX pools if any)
+#   pegged:      redeemable one for one for `peg`
+#   other:       DEX pools against `refs` (a euro stablecoin, tokenised gold)
+#   pt:          a Pendle principal token: its market is found on-chain, and its price is the PT's
+#                value in the market's asset, from the market's implied rate after the last swap
+# `rate` is either a call on the token itself ({call, decimals}) or `aave_adapter`.
+# `quote` is the amount of the asset priced in a Curve pool (get_dy); Uniswap v3 gives the marginal price.
+assets:
+  WETH: {address: "0xC02aaA39b223FE8D0A0e5C4F27eAD9083C756Cc2", class: exchange, binance: ETHUSDT, coinbase: ETH-USD}
+  WBTC: {address: "0x2260FAC5E5542a773Aa44fBCfeDf7C193bc2C599", class: btc_wrapper, binance: WBTCBTC, refs: [WETH]}
+  USDC: {address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48", class: stable, binance: USDCUSDT, refs: [USDT]}
+  USDT: {address: "0xdAC17F958D2ee523a2206206994597C13D831ec7", class: stable, coinbase: USDT-USD, refs: [USDC]}
+
+  # Staking tokens (ETH)
+  wstETH: {address: "0x7f39C581F595B53c5cb19bD0b3f8dA6c935E2Ca0", class: staking, refs: [WETH, ETH], rate: {call: "stEthPerToken()", decimals: 18}}
+  weETH: {address: "0xCd5fE23C85820F7B72D0926FC9b05b43E359b7ee", class: staking, refs: [WETH, ETH, wstETH], rate: {call: "getRate()", decimals: 18}}
+  rsETH: {address: "0xA1290d69c65A6Fe4DF752f95823fae25cB99e5A7", class: staking, refs: [WETH, ETH, wstETH], rate: aave_adapter}
+  ezETH: {address: "0xbf5495Efe5DB9ce00f80364C8B423567e58d2110", class: staking, refs: [WETH, ETH, wstETH], rate: aave_adapter}
+  osETH: {address: "0xf1C9acDc66974dFB6dEcB12aA385b9cD01190E38", class: staking, refs: [WETH, ETH, wstETH], rate: aave_adapter}
+  ETHx: {address: "0xA35b1B31Ce002FBF2058D22F30f95D405200A15b", class: staking, refs: [WETH, ETH, wstETH], rate: aave_adapter}
+  rETH: {address: "0xae78736Cd615f374D3085123A210448E74Fc6393", class: staking, refs: [WETH, ETH, wstETH], rate: {call: "getExchangeRate()", decimals: 18}}
+  cbETH: {address: "0xBe9895146f7AF43049ca1c1AE358B0541Ea49704", class: staking, refs: [WETH, ETH, wstETH], coinbase: CBETH-USD, rate: {call: "exchangeRate()", decimals: 18}}
+  tETH: {address: "0xD11c452fc99cF405034ee446803b6F6c1F6d5ED8", class: staking, refs: [WETH, ETH, wstETH], rate: aave_adapter}
+  pufETH: {address: "0xD9A442856C234a39a81a089C06451EBAa4306a72", class: staking, refs: [WETH, ETH, wstETH], rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  wOETH: {address: "0xDcEe70654261AF21C44c093C300eD3Bb97b78192", class: staking, refs: [WETH, ETH, wstETH], rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  rswETH: {address: "0xFAe103DC9cf190eD75350761e95403b7b8aFa6c0", class: staking, refs: [WETH, ETH, wstETH]}
+  mETH: {address: "0xd5F7838F5C461fefF7FE49ea5ebaF7728bB0ADfa", class: staking, refs: [WETH, ETH, wstETH]}
+
+  # BTC wrappers
+  cbBTC: {address: "0xcbB7C0000aB88B473b1f5aFd9ef808440eed33Bf", class: btc_wrapper, refs: [WBTC, WETH]}
+  tBTC: {address: "0x18084fbA666a33d37592fA2633fD49a74DD93a88", class: btc_wrapper, refs: [WBTC, cbBTC, WETH]}
+  LBTC: {address: "0x8236a87084f8B84306f72007F36F2618A5634494", class: btc_wrapper, refs: [WBTC, cbBTC]}
+  eBTC: {address: "0x657e8C867D8B37dCC18fA4Caead9C45EB088C642", class: btc_wrapper, refs: [WBTC, LBTC, cbBTC]}
+  FBTC: {address: "0xC96dE26018A54D51c097160568752c4E3BD6C364", class: btc_wrapper, refs: [WBTC, cbBTC]}
+  BTC.b: {address: "0xB0F70C0bD6FD87dbEb7C10dC692a2a6106817072", class: btc_wrapper, refs: [WBTC, cbBTC]}
+
+  # Dollar stablecoins
+  DAI: {address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", class: stable, binance: DAIUSDT, refs: [USDC, USDT]}
+  USDe: {address: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3", class: stable, binance: USDEUSDT, refs: [USDC, USDT]}
+  USDS: {address: "0xdC035D45d973E3EC169d2276DDab16f1e407384F", class: stable, refs: [USDC, USDT, DAI]}
+  GHO: {address: "0x40D16FC0246aD3160Ccc09B8D0D3A2cD28aE6C2f", class: stable, refs: [USDC, USDT, USDe]}
+  RLUSD: {address: "0x8292Bb45bf1Ee4d140127049757C2E0fF06317eD", class: stable, refs: [USDC, USDT]}
+  USDtb: {address: "0xC139190F447e929f090Edeb554D95AbB8b18aC1C", class: stable, refs: [USDC, USDT, USDe]}
+  USDG: {address: "0xe343167631d89B6Ffc58B88d6b7fB0228795491D", class: stable, refs: [USDC, USDT]}
+  PYUSD: {address: "0x6c3ea9036406852006290770BEdFcAbA0e23A0e8", class: stable, refs: [USDC, USDT]}
+  LUSD: {address: "0x5f98805A4E8be255a32880FDeC7F6728C6568bA0", class: stable, refs: [USDC, USDT]}
+  crvUSD: {address: "0xf939E0A03FB07F59A73314E73794Be0E57ac1b4E", class: stable, refs: [USDC, USDT]}
+  FRAX: {address: "0x853d955aCEf822Db058eb8505911ED77F175b99e", class: stable, refs: [USDC, USDT]}
+  mUSD: {address: "0xacA92E438df0B2401fF60dA7E4337B687a2435DA", class: stable, refs: [USDC, USDT]}
+  deUSD: {address: "0x15700B564Ca08D9439C58cA5053166E8317aa138", class: stable, refs: [USDC, USDT, USDe]}
+
+  # Other tokens priced on DEX pools: a euro stablecoin and tokenised gold
+  EURC: {address: "0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c", class: other, refs: [USDC, USDT]}
+  XAUt: {address: "0x68749665FF8D2d112Fa859AA293F07A622782F38", class: other, refs: [USDT, USDC]}
+
+  # Tokens that accrue to another
+  sUSDe: {address: "0x9D39A5DE30e57443BfF2A8307A4256c8797A3497", class: yield, underlying: USDe, rate: {call: "convertToAssets(uint256)", decimals: 18}, refs: [USDe, USDT, USDC]}
+  sDAI: {address: "0x83F20F44975D03b1b09e64809B757c47f942BEeA", class: yield, underlying: DAI, rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  sUSDS: {address: "0xa3931d71877C0E7a3148CB7Eb4463524FEc27fbD", class: yield, underlying: USDS, rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  syrupUSDT: {address: "0x356B8d89c1e1239Cbbb9dE4815c39A1474d5BA7D", class: yield, underlying: USDT, rate: {call: "convertToAssets(uint256)", decimals: 6}}
+  sdeUSD: {address: "0x5C5b196aBE0d54485975D1Ec29617D42D9198326", class: yield, underlying: deUSD, rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  sFRAX: {address: "0xA663B02CF0a4b149d2aD41910CB81e23e1c41c32", class: yield, underlying: FRAX, rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  wUSDM: {address: "0x57F5E098CaD7A3D1Eed53991D4d66C45C9AF7812", class: yield, underlying: USDC, rate: {call: "convertToAssets(uint256)", decimals: 18}}
+  eUSDe: {address: "0x90D2af7d622ca3141efA4d8f1F24d86E5974Cc8F", class: pegged, peg: USDe}
+
+  # Exchange-listed tokens (DEX pools against WETH as a second source)
+  LINK: {address: "0x514910771AF9Ca656af840dff83E8264EcF986CA", class: exchange, binance: LINKUSDT, refs: [WETH]}
+  AAVE: {address: "0x7Fc66500c84A76Ad7e9c93437bFc5Ac33E2DDaE9", class: exchange, binance: AAVEUSDT, refs: [WETH]}
+  UNI: {address: "0x1f9840a85d5aF5bf1D1762F925BDADdC4201F984", class: exchange, binance: UNIUSDT, refs: [WETH]}
+  MKR: {address: "0x9f8F72aA9304c8B593d555F12eF6589cC3A579A2", class: exchange, binance: MKRUSDT, refs: [WETH]}
+  SKY: {address: "0x56072C95FAA701256059aa122697B133aDEd9279", class: exchange, binance: SKYUSDT, refs: [USDS, WETH]}
+  LDO: {address: "0x5A98FcBEA516Cf06857215779Fd812CA3beF1B32", class: exchange, binance: LDOUSDT, refs: [WETH]}
+  CRV: {address: "0xD533a949740bb3306d119CC777fa900bA034cd52", class: exchange, binance: CRVUSDT, refs: [WETH]}
+  SNX: {address: "0xC011a73ee8576Fb46F5E1c5751cA3B9Fe0af2a6F", class: exchange, binance: SNXUSDT, refs: [WETH]}
+  BAL: {address: "0xba100000625a3754423978a60c9317c58a424e3D", class: exchange, binance: BALUSDT, refs: [WETH]}
+  ENS: {address: "0xC18360217D8F7Ab5e7c516566761Ea12Ce7F9D72", class: exchange, binance: ENSUSDT, refs: [WETH]}
+  1INCH: {address: "0x111111111117dC0aa78b770fA6A738034120C302", class: exchange, binance: 1INCHUSDT, refs: [WETH]}
+  COMP: {address: "0xc00e94Cb662C3520282E6f5717214004A7f26888", class: exchange, binance: COMPUSDT, refs: [WETH]}
+  RPL: {address: "0xD33526068D116cE69F19A9ee46F0bd304F21A51f", class: exchange, binance: RPLUSDT, refs: [WETH]}
+  GNO: {address: "0x6810e776880C02933D47DB1b9fc05908e5386b96", class: exchange, binance: GNOUSDT, refs: [WETH]}
+  FXS: {address: "0x3432B6A60D23Ca0dFCa7761B7ab56459D9C964D0", class: exchange, binance: FXSUSDT, refs: [WETH]}
+  STG: {address: "0xAf5191B0De278C7286d6C7CC6ab6BB8A73bA2Cd6", class: exchange, binance: STGUSDT, refs: [WETH]}
+  KNC: {address: "0xdeFA4e8a7bcBA345F687a2f1456F5Edd9CE97202", class: exchange, binance: KNCUSDT, refs: [WETH]}
+
+  # Pendle principal tokens: markets are found on-chain (`ch1runs price-sources`). Every token whose
+  # symbol starts with PT- is priced this way; none needs an entry here.
+
+# Chainlink feeds whose every answer (AnswerUpdated) R11 keeps: the feeds behind most of the
+# collateral. The hourly oracle prices the protocols used are already in R05 and R07.
+chainlink:
+  eth_usd: {proxy: "0x5f4eC3Df9cbd43714FE2740f5E3616155c5b8419", description: "ETH / USD"}
+  btc_usd: {proxy: "0xF4030086522a5bEEa4988F8cA5B36dbC97BeE88c", description: "BTC / USD"}
+  usdc_usd: {proxy: "0x8fFfFfd4AfB6115b954Bd326cbe7B4BA576818f6", description: "USDC / USD"}
+  usdt_usd: {proxy: "0x3E7d1eAB13ad0104d2750B8863b489D65364e32D", description: "USDT / USD"}
+  dai_usd: {proxy: "0xAed0c38402a5d19df6E4c03F4E2DceD6e29c1ee9", description: "DAI / USD"}
+  link_usd: {proxy: "0x2c1d072e956AFFC0D435Cb7AC38EF18d24d9127c", description: "LINK / USD"}
+  steth_usd: {proxy: "0xCfE54B5cD566aB89272946F602D76Ea879CAb4a8", description: "STETH / USD"}
+  steth_eth: {proxy: "0x86392dC19c0b719886221c78AB11eb8Cf5c52812", description: "STETH / ETH"}
+  wbtc_btc: {proxy: "0xfdFD9C85aD200c506Cf9e21F1FD8dd01932FBB23", description: "WBTC / BTC"}

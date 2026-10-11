@@ -20,6 +20,12 @@ Set `CH1RUNS_DATA_DIR` in `.env` to keep the data elsewhere (recommended: outsid
     raw/R08_sky_rate_changes/part-0.parquet                        Dai and USDS savings-rate changes
     raw/R09_sky_hourly/, raw/R09_d3m_hourly/,
     raw/R09_liquidity_layer_balances/  (month=<YYYY-MM>/...)       Sky's rates, vaults and holders' balances, hourly
+    registry/price_assets.parquet, registry/price_pools.parquet,
+    registry/pendle_markets.parquet,
+    registry/chainlink_aggregators.parquet                         what R11 reads (chunk 5)
+    raw/R10_cex_prices/venue=<v>/symbol=<s>/month=<YYYY-MM>/...    Binance and Coinbase minute prices
+    raw/R11_onchain_prices/month=<YYYY-MM>/...                     DEX prices, exchange rates and PT prices, hourly
+    raw/R11_chainlink_answers/feed=<f>/month=<YYYY-MM>/...         every answer of the core Chainlink feeds
 
 Every `*.parquet` has a `*.parquet.json` manifest (rows, SHA-256, code version, parameters, inputs).
 `ch1runs checksums` writes `CHECKSUMS.sha256` for a deposit. Column definitions: ../docs/data_dictionary.md.

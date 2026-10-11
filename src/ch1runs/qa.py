@@ -1,4 +1,4 @@
-"""Quality checks for chunks 1 to 4. They read the data and write reports; they never change data.
+"""Quality checks for chunks 1 to 5. They read the data and write reports; they never change data.
 
 Reports go to reports/qa/<check>.md (for people) and .json (for scripts). A
 check that fails sets its row's `pass` to false and the command exits with
@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections import Counter
+from collections import Counter, defaultdict
 from decimal import Decimal, getcontext
 from itertools import pairwise
 from typing import Any
@@ -24,7 +24,16 @@ from ch1runs.logs import TABLE as LOGS_TABLE
 from ch1runs.logs import month_block_range
 from ch1runs.state import TABLE as R05
 from ch1runs.timeindex import TABLE as R01
-from ch1runs.util import MERGE_TIMESTAMP, iso, iter_months, month_start, next_month_start, to_unix
+from ch1runs.util import (
+    MERGE_TIMESTAMP,
+    iso,
+    iter_months,
+    midnight_utc,
+    month_start,
+    next_month_start,
+    to_unix,
+    unix_seconds,
+)
 
 log = logging.getLogger("ch1runs.qa")
 getcontext().prec = 60
@@ -643,3 +652,286 @@ def _balance_summary(rows: list[dict]) -> list[dict]:
         out.append({"holder": label, "market": market, "reserve": symbol, "hours": len(rs),
                     "latest": rs[-1]["balance"], "max": max(int(r["balance"]) for r in rs)})
     return out
+
+
+# ---------------------------------------------------------------------------- chunk 5
+
+# Reference tokens most DEX prices are quoted in: each must have a dollar price at every hour (by any route).
+CORE_REFERENCES = ("WETH", "WBTC", "USDC", "USDT")
+EXCHANGE_TOLERANCE = 0.005   # Binance and Coinbase, outside named episodes (design, checks table) ...
+EXCHANGE_QUANTILE = 0.999    # ... in this share of hours: single prints on one venue are not data errors
+ORACLE_TOLERANCE = 0.01      # market and oracle prices, outside named episodes (design, checks table)
+GROSS_ERROR = 0.10           # a market price this far from the oracle outside episodes points to a data error ...
+GROSS_SHARE = 0.001          # ... when it happens in more than this share of an asset's hours
+MATERIAL_USD = 25e6          # assets that ever had this much supplied (all markets together) are gated
+COVERAGE_SHARE = 0.99
+FAILED_ROWS_SHARE = 0.05     # R11 rows with a failed read, in any month
+CHAINLINK_MAX_GAP_HOURS = 25  # the slowest core feeds answer at least every 24 hours
+WORST_HOURS = 5
+
+
+def _episode_mask(settings, times: np.ndarray) -> np.ndarray:
+    mask = np.zeros(len(times), dtype=bool)
+    for e in settings.episodes:
+        mask |= (times >= to_unix(e.start)) & (times < to_unix(e.end))
+    return mask
+
+
+def _gap_summary(store, venue: str, symbol: str, closes) -> dict[str, Any]:
+    from ch1runs.prices_cex import R10
+
+    g = closes.gaps(venue, symbol)
+    base = store.root / R10 / f"venue={venue}" / f"symbol={symbol}"
+    no_file = sorted(p.parent.name.split("=")[1] for p in base.glob("month=*/part-0.parquet")
+                     if store.manifest(p).get("params", {}).get("status") == "no file")
+    row: dict[str, Any] = {"venue": venue, "symbol": symbol, "minutes": g["minutes"], "first": "", "last": "",
+                           "max_gap_minutes": g["max_gap_minutes"], "gap_from": "", "months_without_file": 0}
+    if g["minutes"]:
+        row.update(first=iso(g["first"]), last=iso(g["last"]),
+                   gap_from=iso(g["gap_from"]) if g["gap_from"] is not None else "")
+        row["months_without_file"] = sum(1 for m in no_file if iso(g["first"])[:7] < m < iso(g["last"])[:7])
+    return row
+
+
+def _deviation_stats(market: np.ndarray, reference: np.ndarray, usable: np.ndarray, times: np.ndarray,
+                     tolerance: float) -> dict[str, Any]:
+    """Log distance between two price series over the usable hours where both exist."""
+    ok = usable & ~np.isnan(market) & ~np.isnan(reference) & (market > 0) & (reference > 0)
+    if not ok.any():
+        return {"hours": 0, "within": "", "median_dev": "", "q999_dev": "", "worst_dev": "", "worst_hour": "",
+                "beyond_10pct": "", "_worst": 0.0, "_median": 0.0, "_q": 0.0, "_gross": 0.0,
+                "_dev": np.array([]), "_t": np.array([], dtype=np.int64)}
+    dev = np.abs(np.log(market[ok] / reference[ok]))
+    k = int(np.argmax(dev))
+    q = float(np.quantile(dev, EXCHANGE_QUANTILE))
+    gross = float(np.mean(dev > GROSS_ERROR))
+    return {"hours": int(ok.sum()), "within": f"{float(np.mean(dev <= tolerance)):.2%}",
+            "median_dev": f"{float(np.median(dev)):.3%}", "q999_dev": f"{q:.2%}", "worst_dev": f"{float(dev[k]):.2%}",
+            "worst_hour": iso(int(times[ok][k])), "beyond_10pct": f"{gross:.2%}", "_worst": float(dev[k]),
+            "_median": float(np.median(dev)), "_q": q, "_gross": gross, "_dev": dev, "_t": times[ok]}
+
+
+def _supplied_max_usd(store, extra: dict[tuple[str, int], float] | None = None) -> dict[str, float]:
+    """Largest dollar value ever supplied of each asset, summed over the lending markets at each midnight:
+    Aave and SparkLend reserves from R05, plus `extra` (Compound v3 collateral, from `comet_oracle`)."""
+    import pyarrow as pa
+
+    by_day: dict[tuple[str, int], float] = defaultdict(float, extra or {})
+    cols = ["snapshot_utc", "reserve", "decimals", "scaled_a_token_supply", "normalized_income", "price",
+            "base_currency_unit"]
+    for path in store.files(R05):
+        tab = store.read(path, columns=cols)
+        t = unix_seconds(tab.column("snapshot_utc"))
+        keep = t % 86400 == 0
+        tab = tab.filter(pa.array(keep))
+        for r, day in zip(tab.to_pylist(), t[keep], strict=True):
+            if None in (r["scaled_a_token_supply"], r["normalized_income"], r["price"], r["base_currency_unit"],
+                        r["decimals"]) or not int(r["base_currency_unit"]):
+                continue
+            usd = (int(r["scaled_a_token_supply"]) * int(r["normalized_income"]) / 1e27 / 10 ** r["decimals"]
+                   * int(r["price"]) / int(r["base_currency_unit"]))
+            by_day[(r["reserve"].lower(), int(day))] += usd
+    out: dict[str, float] = defaultdict(float)
+    for (asset, _day), usd in by_day.items():
+        out[asset] = max(out[asset], usd)
+    return out
+
+
+def _r11_failures(store, table: str) -> tuple[list[dict], list[dict]]:
+    """Per month, the rows of R11 with a failed read; and the sources that failed most often."""
+    import pyarrow.compute as pc
+
+    months, sources = [], Counter()
+    first: dict[tuple, int] = {}
+    last: dict[tuple, int] = {}
+    for path in store.files(table):
+        params = store.manifest(path).get("params", {})
+        rows, failed = int(params.get("rows", 0)), int(params.get("failed_rows", 0))
+        months.append({"month": path.parent.name.split("=")[1], "rows": rows, "failed_rows": failed,
+                       "_share": failed / rows if rows else 0.0})
+        tab = store.read(path, columns=["snapshot_utc", "asset_key", "kind", "venue", "source", "failed_reads"])
+        tab = tab.filter(pc.is_valid(tab.column("failed_reads")))
+        if tab.num_rows == 0:
+            continue
+        t = unix_seconds(tab.column("snapshot_utc"))
+        for r, hour in zip(tab.select(["asset_key", "kind", "venue", "source", "failed_reads"]).to_pylist(), t,
+                           strict=True):
+            key = (r["asset_key"], r["kind"], r["venue"], r["source"], r["failed_reads"])
+            sources[key] += 1
+            first[key] = min(first.get(key, int(hour)), int(hour))
+            last[key] = max(last.get(key, int(hour)), int(hour))
+    worst = [{"asset": k[0], "kind": k[1], "venue": k[2], "source": k[3], "failed": k[4], "hours": n,
+              "first": iso(first[k]), "last": iso(last[k])} for k, n in sources.most_common(20)]
+    return months, worst
+
+
+def qa_prices(settings, store, hour_index) -> bool:
+    """Exchange prices (R10) and on-chain prices (R11): gaps, agreement between venues and with the oracles,
+    coverage of every asset, failed reads and the Chainlink answers."""
+    from ch1runs.prices_onchain import ASSETS_FILE, CHAINLINK_FILE, R11, R11_CHAINLINK
+    from ch1runs.prices_usd import UsdPrices, comet_oracle, oracle_usd
+
+    if settings.prices is None:
+        raise SystemExit("config/prices.yaml is missing")
+    if not store.file(*ASSETS_FILE).is_file():
+        raise SystemExit("price sources missing: run `ch1runs price-sources` first")
+    # from the first boundary whose hour lies inside the price window (its exchange price needs that hour)
+    first = max(to_unix(midnight_utc(settings.prices.start)) + 3600, hour_index.first_unix)
+    times = np.asarray(hour_index.boundaries(first, hour_index.last_unix + 1), dtype=np.int64)
+    episodes = _episode_mask(settings, times)
+    usable = ~episodes
+    usd = UsdPrices(settings, store, times)
+    checks: list[dict[str, Any]] = []
+    tables: dict[str, list[dict]] = {}
+
+    # -- R10: gaps, between stored minutes and at the window's hours (a series that starts late or stops early)
+    gap_rows = []
+    for p in settings.prices.pairs:
+        row = _gap_summary(store, p.venue, p.symbol, usd.closes)
+        missing = np.isnan(usd.closes.at_boundaries(p.venue, p.symbol))
+        row["hours_without_price"] = int(missing.sum())
+        row["first_hour_without"] = iso(int(times[missing][0])) if missing.any() else ""
+        gap_rows.append(row)
+    # the series that turn other exchange prices into dollars (`dollar_conversion` in config/prices.yaml)
+    conversion = {(c.venue, c.symbol) for c in settings.prices.dollar_conversion.values() if c is not None}
+    gated = [r for r in gap_rows if (r["venue"], r["symbol"]) in conversion]
+    bad_gaps = [r for r in gated if r["minutes"] == 0 or r["max_gap_minutes"] >= 60 or r["months_without_file"]
+                or r["hours_without_price"]]
+    detail = ""
+    if bad_gaps:
+        b = bad_gaps[0]
+        detail = (f" (first: {b['venue']} {b['symbol']}: {b['hours_without_price']} hours without a price"
+                  + (f", from {b['first_hour_without']}" if b["first_hour_without"] else "")
+                  + f"; longest gap {b['max_gap_minutes']} minutes"
+                  + (f" from {b['gap_from']}" if b["gap_from"] else "") + ")")
+    checks.append({"check": "the series that convert prices into dollars have no gap of an hour or more, and a price "
+                            "at every hour of the window",
+                   "pass": bool(gated) and not bad_gaps, "detail": f"{len(bad_gaps)} of {len(gated)} series" + detail})
+    core = []
+    for key in CORE_REFERENCES:
+        if key in settings.prices.assets:
+            missing = np.isnan(usd.usd(key)[0])
+            if missing.any():
+                core.append(f"{key} ({int(missing.sum())} hours, first {iso(int(times[missing][0]))})")
+    checks.append({"check": f"{', '.join(CORE_REFERENCES)} have a dollar price at every hour (from an exchange or, "
+                            "failing that, a DEX pool)", "pass": not core, "detail": "; ".join(core) or "every hour"})
+    tables["Exchange series (R10)"] = gap_rows
+
+    # -- R10: Binance against Coinbase
+    venue_rows, venue_bad = [], []
+    for base in sorted({p.base for p in settings.prices.pairs if p.venue == "coinbase"}):
+        b = next((p for p in settings.prices.pairs if p.venue == "binance" and p.base == base), None)
+        c = next((p for p in settings.prices.pairs if p.venue == "coinbase" and p.base == base), None)
+        if not (b and c):
+            continue
+        stats = _deviation_stats(usd.exchange("binance", b.symbol), usd.exchange("coinbase", c.symbol), usable,
+                                 times, EXCHANGE_TOLERANCE)
+        venue_rows.append({"asset": base, "binance": b.symbol, "coinbase": c.symbol,
+                           **{k: v for k, v in stats.items() if not k.startswith("_")}})
+        if stats["hours"] == 0 or stats["_q"] > EXCHANGE_TOLERANCE:
+            venue_bad.append(base)
+    checks.append({"check": f"Binance and Coinbase within {EXCHANGE_TOLERANCE:.1%} in {EXCHANGE_QUANTILE:.1%} of the "
+                            "hours outside named episodes",
+                   "pass": bool(venue_rows) and not venue_bad,
+                   "detail": f"{len(venue_rows)} assets on both venues"
+                             + (f"; failing: {', '.join(venue_bad)}" if venue_bad else "")})
+    tables["Binance against Coinbase, hours outside named episodes"] = venue_rows
+
+    # -- market against oracle, and coverage
+    oracle = oracle_usd(store, times)
+    comet_prices, comet_supplied = comet_oracle(store, times, oracle)
+    for asset, series in comet_prices.items():  # Aave and SparkLend first; Compound v3 where they lack the asset
+        have = oracle.setdefault(asset, np.full(len(times), np.nan))
+        empty = np.isnan(have)
+        have[empty] = series[empty]
+    supplied = _supplied_max_usd(store, comet_supplied)
+    universe = store.read(store.file(*ASSETS_FILE)).to_pylist()
+    rows, gross, gross_minor, biased, uncovered, unconfigured, worst_rows = [], [], [], [], [], [], []
+    for a in universe:
+        material = supplied.get(a["asset"], 0.0) >= MATERIAL_USD
+        if a["class"] is None:
+            if material:
+                unconfigured.append(a["key"])
+            continue
+        price, method = usd.usd(a["key"])
+        ref = oracle.get(a["asset"], np.full(len(times), np.nan))
+        listed = ~np.isnan(ref)
+        priced = ~np.isnan(price)
+        coverage = float(np.mean(priced[listed])) if listed.any() else (1.0 if priced.any() else 0.0)
+        stats = _deviation_stats(price, ref, usable, times, ORACLE_TOLERANCE)
+        methods = Counter(m for m in method[priced]) if priced.any() else Counter()
+        rows.append({"asset": a["key"], "class": a["class"], "material": "yes" if material else "",
+                     "max_supplied_usd_m": round(supplied.get(a["asset"], 0) / 1e6), "priced_share": f"{coverage:.1%}",
+                     "methods": ", ".join(f"{k} {v}" for k, v in methods.most_common()),
+                     **{k: v for k, v in stats.items() if not k.startswith("_")}})
+        if stats["_gross"] > GROSS_SHARE:
+            (gross if material else gross_minor).append(f"{a['key']} ({stats['_gross']:.2%} of hours)")
+        if stats["_gross"] > 0:
+            top = np.argsort(-stats["_dev"], kind="stable")[:WORST_HOURS]
+            for k in top:
+                t = int(stats["_t"][k])
+                j = int(np.searchsorted(times, t))
+                worst_rows.append({"asset": a["key"], "hour": iso(t), "market_usd": f"{price[j]:.6g}",
+                                   "oracle_usd": f"{ref[j]:.6g}", "log_distance": f"{float(stats['_dev'][k]):.2%}",
+                                   "method": method[j]})
+        if material and stats["hours"] and a["class"] in ("exchange", "stable") and stats["_median"] > ORACLE_TOLERANCE:
+            biased.append(a["key"])
+        if material and coverage < COVERAGE_SHARE:
+            uncovered.append(f"{a['key']} ({coverage:.1%})")
+    rows.sort(key=lambda r: -r["max_supplied_usd_m"])
+    checks += [
+        {"check": f"every asset with at least ${MATERIAL_USD / 1e6:.0f}m ever supplied has an entry in "
+                  "config/prices.yaml", "pass": not unconfigured,
+         "detail": ", ".join(unconfigured) or "all configured"},
+        {"check": f"those assets have a market price in at least {COVERAGE_SHARE:.0%} of the hours the oracle prices "
+                  "them", "pass": not uncovered, "detail": "; ".join(uncovered) or "all covered"},
+        {"check": f"no such asset's market price is {GROSS_ERROR:.0%} or more from the oracle in more than "
+                  f"{GROSS_SHARE:.1%} of the hours outside named episodes (a wrong pool, an inverted price or wrong "
+                  "decimals)", "pass": not gross,
+         "detail": ("; ".join(gross) or "none")
+                   + (f"; smaller assets beyond it (not gated): {'; '.join(gross_minor)}" if gross_minor else "")},
+        {"check": f"those that are exchange-priced or stablecoins: median distance from the oracle under "
+                  f"{ORACLE_TOLERANCE:.0%}", "pass": not biased, "detail": ", ".join(biased) or "all"},
+    ]
+    tables["Market price against the oracle, hours outside named episodes"] = rows
+    tables[f"Hours furthest from the oracle (up to {WORST_HOURS} an asset, assets with any hour beyond "
+           f"{GROSS_ERROR:.0%})"] = worst_rows
+
+    # -- R11 months and failed reads
+    months = iter_months(settings.prices.start, settings.extraction_end)
+    have = {p.parent.name.split("=")[1] for p in store.files(R11)}
+    missing = [m for m in months if m not in have and to_unix(month_start(m)) <= hour_index.last_unix]
+    month_rows, failing_sources = _r11_failures(store, R11)
+    heavy = [r for r in month_rows if r["_share"] > FAILED_ROWS_SHARE]
+    checks.append({"check": "R11 has every month", "pass": not missing,
+                   "detail": f"{len(missing)} missing" + (f" (first {missing[0]}; run `ch1runs onchain-prices`)"
+                                                          if missing else "")})
+    checks.append({"check": f"no R11 month has more than {FAILED_ROWS_SHARE:.0%} of its rows with a failed read",
+                   "pass": not heavy,
+                   "detail": ", ".join(f"{r['month']} ({r['_share']:.1%})" for r in heavy)
+                             or f"{sum(r['failed_rows'] for r in month_rows)} rows with a failed read in all"})
+    tables["Sources with the most failed reads (R11)"] = failing_sources
+
+    # -- Chainlink answers
+    feed_rows, feed_bad = [], []
+    aggs = store.read(store.file(*CHAINLINK_FILE)).to_pylist() if store.file(*CHAINLINK_FILE).is_file() else []
+    for f in settings.prices.chainlink:
+        tab = store.read_all(f"{R11_CHAINLINK}/feed={f.key}", columns=["updated_at"])
+        upd = (np.sort(tab.column("updated_at").to_numpy(zero_copy_only=False).astype("float64")) if tab
+               else np.array([]))
+        upd = upd[~np.isnan(upd)]
+        gap = float(np.max(np.diff(upd)) / 3600) if len(upd) > 1 else float("inf")
+        months_with = {iso(int(u))[:7] for u in upd}
+        lacking = [m for m in months if m not in months_with and to_unix(month_start(m)) <= hour_index.last_unix]
+        feed_rows.append({"feed": f.key, "aggregators": sum(1 for r in aggs if r["feed"] == f.key),
+                          "answers": len(upd), "max_gap_hours": round(gap, 1), "months_without_answers": len(lacking)})
+        if gap > CHAINLINK_MAX_GAP_HOURS or lacking:
+            feed_bad.append(f.key)
+    checks.append({"check": f"every Chainlink feed answers at least every {CHAINLINK_MAX_GAP_HOURS} hours, every month",
+                   "pass": not feed_bad, "detail": ", ".join(feed_bad) or f"{len(feed_rows)} feeds"})
+    tables["Chainlink feeds (R11)"] = feed_rows
+    tables["Named episodes (left out of the agreement checks)"] = [
+        {"episode": e.key, "from": iso(to_unix(e.start)), "to": iso(to_unix(e.end)), "label": e.label}
+        for e in settings.episodes]
+    return _write(settings, "chunk5_prices", "Chunk 5: exchange prices (R10) and on-chain prices (R11)", checks,
+                  tables)

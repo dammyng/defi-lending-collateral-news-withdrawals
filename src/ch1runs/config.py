@@ -103,6 +103,95 @@ class SkyConfig:
     holders: dict[str, str]  # label -> address whose aToken balances R09 reads
 
 
+PRICE_CLASSES = ("exchange", "staking", "btc_wrapper", "stable", "yield", "pegged", "other")
+
+
+@dataclass(frozen=True)
+class ExchangePair:
+    """A market on an exchange: Binance spot pair (ETHUSDT) or Coinbase product (ETH-USD)."""
+
+    venue: str
+    symbol: str
+    base: str
+    quote: str
+
+
+@dataclass(frozen=True)
+class RateSpec:
+    """How to read an exchange rate: a call on the token itself, or Aave's price adapter (`aave_adapter`)."""
+
+    mode: str  # "call" or "aave_adapter"
+    call: str | None = None
+    decimals: int = 18
+
+
+@dataclass(frozen=True)
+class PriceAsset:
+    key: str
+    address: str
+    cls: str
+    refs: tuple[str, ...] = ()
+    binance: str | None = None
+    coinbase: str | None = None
+    rate: RateSpec | None = None
+    underlying: str | None = None
+    peg: str | None = None
+
+
+@dataclass(frozen=True)
+class ChainlinkFeed:
+    key: str
+    proxy: str
+    description: str
+
+
+@dataclass(frozen=True)
+class Episode:
+    """A named stress episode: [start, end) in UTC, end already padded."""
+
+    key: str
+    start: dt.datetime
+    end: dt.datetime
+    label: str
+
+
+@dataclass(frozen=True)
+class PricesConfig:
+    start: dt.date
+    binance_url: str
+    coinbase_url: str
+    coinbase_rps: float
+    pairs: tuple[ExchangePair, ...]
+    dollar_conversion: dict[str, ExchangePair | None]  # quote asset -> the pair that turns it into dollars
+    uniswap_v3_factory: str
+    uniswap_v3_fees: tuple[int, ...]
+    curve_metaregistry: str | None
+    keep_share: float
+    sample_every_months: int
+    aave_oracle: str | None
+    references: dict[str, tuple[str, int]]  # key -> (address, decimals)
+    assets: dict[str, PriceAsset]
+    chainlink: tuple[ChainlinkFeed, ...]
+
+    def pair(self, venue: str, symbol: str) -> ExchangePair:
+        for p in self.pairs:
+            if p.venue == venue and p.symbol == symbol:
+                return p
+        raise KeyError(f"{venue} {symbol} is not in config/prices.yaml")
+
+    def address_of(self, key: str) -> str:
+        """Address of a reference token or a configured asset."""
+        if key in self.references:
+            return self.references[key][0]
+        if key in self.assets:
+            return self.assets[key].address
+        raise KeyError(f"{key!r} is neither a reference nor an asset in config/prices.yaml")
+
+    def asset_at(self, address: str) -> PriceAsset | None:
+        address = address.lower()
+        return next((a for a in self.assets.values() if a.address == address), None)
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path
@@ -122,6 +211,8 @@ class Settings:
     comet_history_start: dt.date | None = None
     comets: dict[str, CometConfig] = field(default_factory=dict)
     sky: SkyConfig | None = None
+    prices: PricesConfig | None = None
+    episodes: tuple[Episode, ...] = ()
 
     @property
     def index_start(self) -> dt.date:
@@ -160,6 +251,91 @@ def load_dotenv(path: Path) -> None:
 def _read_yaml(path: Path) -> dict[str, Any]:
     with path.open() as fh:
         return yaml.safe_load(fh) or {}
+
+
+def _load_prices(raw: dict[str, Any]) -> PricesConfig:
+    """config/prices.yaml, checked for internal consistency (every name it uses is defined)."""
+    ex = raw.get("exchanges") or {}
+    pairs: list[ExchangePair] = []
+    for venue in ("binance", "coinbase"):
+        listed = (ex.get(venue) or {}).get("symbols" if venue == "binance" else "products") or {}
+        pairs += [ExchangePair(venue, str(sym), str(v["base"]), str(v["quote"])) for sym, v in listed.items()]
+
+    def find_pair(venue: str, symbol: str) -> ExchangePair:
+        hit = [p for p in pairs if p.venue == venue and p.symbol == symbol]
+        if not hit:
+            raise SystemExit(f"config/prices.yaml: {venue} {symbol} is used but not listed under exchanges")
+        return hit[0]
+
+    conversion: dict[str, ExchangePair | None] = {}
+    for quote, spec in (raw.get("dollar_conversion") or {"USD": None}).items():
+        conversion[str(quote)] = None if spec is None else find_pair(spec["venue"], spec["symbol"])
+    for p in pairs:
+        if p.quote not in conversion:
+            raise SystemExit(f"config/prices.yaml: no dollar conversion for {p.venue} {p.symbol}'s quote {p.quote}")
+    refs = {str(k): (norm_address(v["address"]), int(v["decimals"])) for k, v in (raw.get("references") or {}).items()}
+    assets: dict[str, PriceAsset] = {}
+    for key, v in (raw.get("assets") or {}).items():
+        key = str(key)
+        cls = v.get("class")
+        if cls not in PRICE_CLASSES:
+            raise SystemExit(f"config/prices.yaml: {key} has class {cls!r}; use one of {', '.join(PRICE_CLASSES)}")
+        rate = v.get("rate")
+        if rate == "aave_adapter":
+            spec = RateSpec("aave_adapter")
+        elif isinstance(rate, dict):
+            spec = RateSpec("call", str(rate["call"]), int(rate.get("decimals", 18)))
+        elif rate is None:
+            spec = None
+        else:
+            raise SystemExit(f"config/prices.yaml: {key}'s rate must be `aave_adapter` or {{call, decimals}}")
+        for venue in ("binance", "coinbase"):
+            if v.get(venue):
+                find_pair(venue, str(v[venue]))
+        assets[key] = PriceAsset(key=key, address=norm_address(v["address"]), cls=cls,
+                                 refs=tuple(str(r) for r in v.get("refs") or ()),
+                                 binance=v.get("binance"), coinbase=v.get("coinbase"), rate=spec,
+                                 underlying=v.get("underlying"), peg=v.get("peg"))
+    for a in assets.values():
+        for name in (*a.refs, a.underlying, a.peg):
+            if name and name not in refs and name not in assets:
+                raise SystemExit(f"config/prices.yaml: {a.key} names {name!r}, neither a reference nor an asset")
+        if a.cls == "yield" and not (a.underlying and a.rate):
+            raise SystemExit(f"config/prices.yaml: {a.key} is a yield token and needs `underlying` and `rate`")
+        if a.cls == "pegged" and not a.peg:
+            raise SystemExit(f"config/prices.yaml: {a.key} is pegged and needs `peg`")
+    dex = raw.get("dex") or {}
+    return PricesConfig(
+        start=parse_date(raw["start"]),
+        binance_url=str((ex.get("binance") or {}).get("base_url", "https://data.binance.vision")).rstrip("/"),
+        coinbase_url=str((ex.get("coinbase") or {}).get("base_url", "https://api.exchange.coinbase.com")).rstrip("/"),
+        coinbase_rps=float((ex.get("coinbase") or {}).get("requests_per_second", 4)),
+        pairs=tuple(pairs),
+        dollar_conversion=conversion,
+        uniswap_v3_factory=norm_address(dex["uniswap_v3_factory"]),
+        uniswap_v3_fees=tuple(int(f) for f in dex.get("uniswap_v3_fees", (100, 500, 3000, 10000))),
+        curve_metaregistry=norm_address(dex["curve_metaregistry"]) if dex.get("curve_metaregistry") else None,
+        keep_share=float(dex.get("keep_share", 0.05)),
+        sample_every_months=int(dex.get("sample_every_months", 3)),
+        aave_oracle=norm_address(raw["aave_oracle"]) if raw.get("aave_oracle") else None,
+        references=refs,
+        assets=assets,
+        chainlink=tuple(ChainlinkFeed(str(k), norm_address(v["proxy"]), str(v["description"]))
+                        for k, v in (raw.get("chainlink") or {}).items()),
+    )
+
+
+def _load_episodes(raw: dict[str, Any]) -> tuple[Episode, ...]:
+    pad = dt.timedelta(hours=int(raw.get("pad_hours", 0)))
+    out = []
+    for key, v in (raw.get("episodes") or {}).items():
+        first, last = parse_date(v["start"]), parse_date(v["end"])
+        if last < first:
+            raise SystemExit(f"config/episodes.yaml: {key} ends before it starts")
+        start = dt.datetime(first.year, first.month, first.day, tzinfo=dt.UTC)
+        end = dt.datetime(last.year, last.month, last.day, tzinfo=dt.UTC) + dt.timedelta(days=1) + pad
+        out.append(Episode(str(key), start, end, str(v.get("label", ""))))
+    return tuple(sorted(out, key=lambda e: e.start))
 
 
 def load_settings(config_dir: str | Path | None = None, root: str | Path | None = None) -> Settings:
@@ -233,6 +409,9 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
             holders={label: norm_address(a) for label, a in (s.get("holders") or {}).items()},
         )
 
+    prices = _load_prices(_read_yaml(cfg_dir / "prices.yaml")) if (cfg_dir / "prices.yaml").is_file() else None
+    episodes = _load_episodes(_read_yaml(cfg_dir / "episodes.yaml")) if (cfg_dir / "episodes.yaml").is_file() else ()
+
     data_dir = Path(os.environ.get("CH1RUNS_DATA_DIR") or root_path / "data").expanduser().resolve()
     reports_dir = Path(os.environ.get("CH1RUNS_REPORTS_DIR") or root_path / "reports").expanduser().resolve()
     return Settings(
@@ -253,4 +432,6 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         comet_history_start=parse_date(ext["comet_history_start"]) if ext.get("comet_history_start") else None,
         comets=comets,
         sky=sky,
+        prices=prices,
+        episodes=episodes,
     )

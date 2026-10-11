@@ -1,0 +1,65 @@
+# Named stress episodes, from the "Stress episodes" table of Experimental design v2 (rev 83).
+#
+# Chunk 5's price checks hold "outside named episodes": hours from the start of an episode's first
+# day (00:00 UTC) to the end of its last day, plus `pad_hours`, are left out of the agreement checks
+# and listed separately. Later chunks (R18, D9) use the same list.
+
+pad_hours: 24
+
+episodes:
+  ezeth_depeg_2024_04:
+    start: 2024-04-24
+    end: 2024-04-24
+    label: "ezETH depeg from about 02:45"
+  crash_2024_08_05:
+    start: 2024-08-05
+    end: 2024-08-05
+    label: "Crash; $233m liquidated on Aave, no bad debt"
+  wbtc_custody_2024:
+    start: 2024-08-09
+    end: 2024-09-30
+    label: "WBTC custody change announced 9 Aug; Spark cut WBTC LTV to 0; Aave cut its LTV and borrow cap"
+  radiant_2024_10_16:
+    start: 2024-10-16
+    end: 2024-10-16
+    label: "Radiant Capital (an Aave fork) lost about $50m through a compromised multisig"
+  liquidations_2025_02_03:
+    start: 2025-02-03
+    end: 2025-02-03
+    label: "$210m liquidated on Aave, no new bad debt"
+  bybit_hack_2025_02_21:
+    start: 2025-02-21
+    end: 2025-02-21
+    label: "Bybit hack, $1.46bn"
+  tariff_crash_2025_04:
+    start: 2025-04-06
+    end: 2025-04-07
+    label: "Tariff crash; over $162m liquidated on Aave on 7 Apr"
+  eth_withdrawals_2025_07:
+    start: 2025-07-14
+    end: 2025-07-23
+    label: "About $1.7bn of ETH withdrawn from Aave in a week; staking loops unwound"
+  crash_2025_10_10:
+    start: 2025-10-10
+    end: 2025-10-11
+    label: "Crash from 20:50 on 10 Oct; USDe at $0.65 on Binance"
+  stream_elixir_2025_11:
+    start: 2025-11-03
+    end: 2025-11-06
+    label: "Stream Finance loss, Elixir winds down deUSD, Compound pauses three markets, Balancer v2 exploit"
+  liquidations_2026_01:
+    start: 2026-01-31
+    end: 2026-02-05
+    label: "Record $429m of Aave liquidations"
+  weth_utilisation_2026_02:
+    start: 2026-02-06
+    end: 2026-02-15
+    label: "WETH utilisation 95.4%, then 99.85%; slope2 cut from 8% to 6.5%"
+  wsteth_oracle_2026_03_10:
+    start: 2026-03-10
+    end: 2026-03-10
+    label: "wstETH oracle misconfiguration; $27m liquidated"
+  rseth_exploit_2026_04:
+    start: 2026-04-18
+    end: 2026-04-19
+    label: "rsETH exploit via Kelp DAO's bridge"

@@ -1,6 +1,6 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 4 led to
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5 led to
 the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
 change what the design says about data collection should be entered in its deviations log before the
 design is registered (gate G0); the first table is written in the log's own columns for that purpose.
@@ -19,6 +19,11 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 10 Oct 2026 | Data collection, part 1: R7 | R7 adds the base asset held by each market (its spare cash), the rate curve and the base price every hour, and a second table with each collateral's total, price and listing parameters | Spare cash is the design's moderator; the curve gives kink and slope2 for D6; collateral totals reconcile D2 and give exposure shares (D4) |
 | 10 Oct 2026 | Data collection, part 1: R8 | DSR changes come from the Pot's anonymous LogNote records, and every change in R8 is checked against the contract at its block | The Pot predates named events; LogNote is what it emits |
 | 10 Oct 2026 | Data collection, part 1: R9 | R9 also covers the D3M that supplies USDS to Aave Prime, the Liquidity Layer's aToken balances in any Aave-family market (not only SparkLend), and the savings rates every hour | The intermediated share (secondary heterogeneity) is needed in every pool; hourly rates check R8 |
+| 11 Oct 2026 | Data collection, part 1: R11 | DEX prices are read from pool state at B(T) every hour (Uniswap v3 `slot0`, the marginal price; Curve `get_dy` for a small amount), not computed from swap logs; PT prices likewise come from each Pendle market's implied rate after its last swap, read with `eth_call` | A price at every boundary, also in hours without a swap, at the same block as every other state variable, for a few bundles of reads an hour instead of every swap in every pool. Depegs within an hour are timed in chunk 9 from 5-minute reads of the shock hours |
+| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools with a price that hour, the one that held the most two-sided value (both balances, in units of the asset) 24 hours earlier. Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day |
+| 11 Oct 2026 | Data collection, part 1: R11 | Exchange rates are read for every rate-bearing asset in the markets (13 tokens through their own getter, 5 through Aave's ratio adapters), not only wstETH, weETH, rsETH and sUSDe; Chainlink answers are kept for nine core feeds (ETH, BTC, USDC, USDT, DAI, LINK and stETH in dollars; stETH in ether; WBTC in bitcoin) | Every staking and yield token that backs debt needs its fundamental value. The protocols' own oracle prices are already in R5 and R7 every hour; the feeds kept date the reference prices |
+| 11 Oct 2026 | Data collection, part 1: R10, R11 | Prices start on 1 September 2023, a month before the hourly state | D5's 24-hour windows need prices before the first hour of R5 |
+| 11 Oct 2026 | Checks: prices | "No gap over an hour" gates the two series that turn other exchange prices into dollars (Coinbase USDT-USD, Binance BTCUSDT), and ETH, WBTC, USDC and USDT must have a dollar price at every hour by any route; other pairs' gaps are reported. "Binance and Coinbase within 0.5%" must hold in 99.9% of the hours outside named episodes, each episode padded by 24 hours after its end. Added: every asset with $25m or more supplied is compared with the protocols' oracle | Coinbase publishes no candle for a minute without trades, so thin pairs have quiet hours; a single bad print or outage on one venue should show in the report without stopping the pipeline. The oracle comparison catches a wrong pool, an inverted price or wrong decimals |
 
 ## Further choices (no change to the design)
 
@@ -63,7 +68,7 @@ timestamps of blocks that contain withdrawals; both cost far less than a 5-minut
 **Rate limit counted in calls.** `RPC_MAX_RPS` counts every call inside a JSON-RPC batch, because hosted
 providers meter calls, not HTTP requests.
 
-**Blinding.** The checks in chunks 1 to 4 never relate withdrawals to shocks, and the trial run uses the
+**Blinding.** The checks in chunks 1 to 5 never relate withdrawals to shocks, and the trial run uses the
 pilot window. Nothing here looks at confirmatory outcomes.
 
 **History before the Merge (chunk 4).** Since 2025 some endpoints drop blocks and receipts from before the
@@ -85,7 +90,10 @@ earlier months.
 **Dropped reads and reverts are told apart.** A Multicall3 sub-call that fails with return data is the
 contract's answer (Compound's `getAssetInfoByAddress` reverts with `BadAsset` for collateral not yet
 listed); one that fails or answers without data is a request that did not complete. R07 reads the hour
-again only for the second kind, so a deterministic revert never costs repeated reads.
+again only for the second kind, so a deterministic revert never costs repeated reads. R11 goes one step
+further (chunk 5): a read that reverted without data, once settled on its own, is taken to revert again
+for about a day (7,200 blocks), so a drained pool or a retired feed costs one call a day rather than one
+an hour, at the price of missing up to a day of a pool that comes back.
 
 **A price the chain refuses is an answer, not a gap (0.2.4).** Comet's `getPrice` calls the asset's price
 feed and reverts when the feed reverts or reports a price of zero or less, so a feed that stops answering
@@ -113,6 +121,34 @@ months, and the manifest records the pairs read, so a month is rebuilt if R03 la
 token; `sky-state` stops if a configured D3M pool or allocator vault reports another ilk, and the checks
 fail if the D3M hub names a pool other than the configured one at any hour (a replaced pool, to be added
 to the config).
+
+**Prices: what a pool's size means (chunk 5).** A pool's two-sided value is its balance of the asset plus
+its balance of the reference token at the median price of the asset's pools against that reference (so a
+pool quoting far off cannot look deeper than it is). A Curve metapool holds the base pool's LP token rather
+than the reference, so its asset side counts twice. For Uniswap v3 the balances include liquidity outside
+the current range: the value measures a pool's size, which is all the ranking needs, not its depth at the
+current price.
+
+**Prices: Curve quotes include the fee.** `get_dy` returns what a trade would receive after the pool's fee,
+typically 0.01% to 0.04% in stablecoin and ether pools, so a Curve price sits below the mid price by about
+that much; Uniswap's `slot0` is the mid price. Both are far inside the checks' 1% tolerance. A metapool is
+read with `get_dy_underlying`, which prices the asset against a token of the base pool.
+
+**Prices: exchange rates are not market prices.** A staking token's market price is its DEX price; its
+exchange rate (on the token, or the ratio in Aave's price adapter) is its fundamental value, kept for the
+discount and never used in its place. Only a yield token with a configured underlying (sUSDe, sDAI and the
+like) falls back to rate × the underlying's price when it has no pool. Aave's adapter ratios are in the
+adapter's own base (ether-like for most; R11 leaves `ref_key` null for them).
+
+**Prices: venues searched.** Uniswap v3 and the pools in Curve's MetaRegistry. Balancer, Uniswap v4, Fluid
+and other venues are not searched, so an asset whose liquidity sits only there has no DEX price; `qa
+prices` fails if an asset with $25m supplied lacks a market price in more than 1% of the hours the oracle
+prices it (see Open questions for what D5 does in such hours).
+
+**Prices: a price at the boundary.** The exchange price at T is the close of the minute that ends at T, or
+of the latest minute in the hour before T, never a later one; on-chain prices are read at B(T), like all
+state. Named stress episodes (`config/episodes.yaml`, 14 from April 2024 to April 2026) only leave hours
+out of the agreement checks: no price is changed or dropped because of them.
 
 ## Known gaps in the data
 
@@ -153,5 +189,13 @@ to the config).
   OSF Storage allows 5 GB for a private project and 50 GB for a public one; depositing the R-tables
   without `source/` (which the code rebuilds) may fit, otherwise the data go to a data repository linked
   from OSF. To decide after the full run, when the sizes are known.
+* **Hours without a market price (chunk 9).** The design falls back to Aave's oracle for PTs. For another
+  asset with no exchange price, no DEX pool and no rate in some hour, D5 can either use the oracle (keeping
+  the asset in S1 without a market discount) or leave the hour's return missing. To settle when D5 is built,
+  once `qa prices` has shown how many such hours there are and for which assets.
+* **Exchange prices in the deposit (R10).** Binance's public data and Coinbase's market data are free to
+  download, but their terms of use may not allow redistribution. The code rebuilds R10 from the sources,
+  and the manifests record each Binance file's SHA-256; whether R10 itself is deposited is to check against
+  both exchanges' terms before gate G1.
 * **Licence for the data.** CC BY 4.0 is suggested for the deposited data and documentation; to confirm
   with the supervisors and the university's research data policy.

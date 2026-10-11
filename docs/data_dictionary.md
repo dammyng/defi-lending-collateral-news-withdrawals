@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 4)
+# Data dictionary (chunks 1 to 5)
 
-Every table built by version 0.2.4, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.3.0, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -18,7 +18,8 @@ at the end.
 | Compound v3 scales | Indexes: 10^15 = 1. Rates (per second), kinks and collateral factors: 10^18 = 100%. Prices: 8 decimals, in the market's unit of account: US dollars in the USDC, USDT and USDS markets, the base asset itself (priced at 1) in the WETH and wstETH markets. A per-second rate × 31,536,000 is the yearly rate Compound displays. |
 | Sky units | wad = 10^18 (DAI and USDS amounts), ray = 10^27 (rates and accumulators), rad = 10^45 (the Vat's ceilings; R09 reports them in wad). Savings rates are per second, in ray: 5% a year is about 1.000000001547 × 10^27. |
 | Market keys | `aave_core`, `aave_prime`, `sparklend`; `comet_usdc`, `comet_weth`, `comet_usdt`, `comet_wsteth`, `comet_usds` (from `config/markets.yaml`). |
-| Missing values | Null. In R05, R07 and R09 a read that failed is null and named in `failed_reads` (or `failed`). |
+| Prices (chunk 5) | Floats (`float64`): exchange prices have at most eight decimals and on-chain prices are ratios, and none is ever summed. R11 keeps the integer each price came from in `raw`, as a decimal string. |
+| Missing values | Null. In R05, R07, R09 and R11 a read that failed is null and named in `failed_reads` (or `failed`). |
 
 Column names follow the protocols' own names where they exist (for example `normalized_income`), so
 they keep Aave's American spelling.
@@ -472,6 +473,124 @@ One row per boundary, holder and aToken, from the holder's first aToken Transfer
 | `first_transfer_block` | int64 | | Block of the holder's first aToken Transfer in R03 |
 | `failed` | bool | | The read failed |
 
+## R10: exchange prices
+
+`raw/R10_cex_prices/venue=<binance|coinbase>/symbol=<pair>/month=YYYY-MM/part-0.parquet` · one row per
+minute with a bar · key (`venue`, `symbol`, `open_time`) · built by chunk 5. A month with no Binance file
+is an empty file whose manifest says `status: no file`.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `venue` | string | | `binance` or `coinbase` |
+| `symbol` | string | | Binance pair (`ETHUSDT`) or Coinbase product (`ETH-USD`), as in `config/prices.yaml` |
+| `open_time` | timestamp[ms, UTC] | | Start of the minute; the bar covers [`open_time`, `open_time` + 60 s) |
+| `open`, `high`, `low`, `close` | float64 | quote asset per base asset | Prices in the minute (USDT, BTC or US dollars per unit, by pair) |
+| `volume` | float64 | base asset | Traded in the minute (Binance writes minutes without trades with zero volume; Coinbase writes no row) |
+| `quote_volume` | float64 | quote asset | Binance only; null for Coinbase |
+| `trades` | int64 | | Number of trades; Binance only |
+
+Manifest `params`: Binance `url`, `zip_sha256` (equal to the published checksum), `timestamp_unit` (`ms`
+or `us`, as in the file), `rows`, `minutes_missing`, `repeated_dropped`, `status`, `checked_utc`;
+Coinbase `requests`, `rows`, `minutes_missing` (minutes without trades), `checked_utc`.
+
+## Price sources (registry)
+
+Written by `ch1runs price-sources`; R11 reads only these. Manifest `params`: `start_block`, `end_block`,
+the SHA-256 of `config/prices.yaml` and of the lending registries, and the sample hours used to keep pools.
+
+### `registry/price_assets.parquet`
+
+One row per asset named by a lending registry · key `asset`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `asset`, `key`, `symbol`, `decimals` | string, string, string, int32 | Token address; its key in `config/prices.yaml` (else its registry symbol); its on-chain symbol and decimals |
+| `class` | string | `exchange`, `staking`, `btc_wrapper`, `stable`, `yield`, `pegged`, `other`, `pt` (a Pendle principal token), or null (not in the config: no market price) |
+| `markets` | string | Comma-separated markets that list it (`aave_core`, `comet_usdc`, ...) |
+| `refs`, `binance`, `coinbase`, `underlying`, `peg` | string | From the config: reference tokens for DEX pools, exchange pair and product, the asset a yield token accrues to, the asset a pegged token is redeemable for |
+| `rate_mode`, `rate_call`, `rate_decimals` | string, string, int32 | `call` (a getter on the token, named in `rate_call`, whose answer has `rate_decimals` decimals) or `aave_adapter` (the ratio in Aave's price adapter) |
+| `deploy_block` | int64 | For a rate getter: its first block with code, or the first block of the day before the first price hour if it existed then |
+
+### `registry/price_pools.parquet`
+
+One row per candidate: a pool quoting an asset against one reference token · key (`pool`, `asset`,
+`ref_key`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `pool`, `venue` | string | Pool address; `uniswap_v3` or `curve` |
+| `asset`, `asset_key`, `ref`, `ref_key` | string | The asset priced and the reference token (address and config key; native ether is `0xeeee…eeee`, key `ETH`) |
+| `fee` | int32 | Uniswap v3 fee tier in hundredths of a basis point (100 = 0.01%); null for Curve |
+| `i`, `j`, `underlying` | int32, int32, bool | Curve coin indices of the asset and the reference, and whether they are underlying coins of a metapool |
+| `dy_call` | string | The Curve function that answered: `get_dy(int128,int128,uint256)`, `get_dy(uint256,uint256,uint256)` or `get_dy_underlying(int128,int128,uint256)` |
+| `asset_decimals`, `ref_decimals` | int32 | Token decimals |
+| `quote_amount` | string | Amount of the asset (smallest units) priced with `get_dy` |
+| `deploy_block` | int64 | Its first block with code, or the first block of the day before the first price hour if it existed then |
+| `max_share` | float64 | Largest share of its asset's deepest candidate's two-sided value at the sample hours |
+| `kept` | bool | Read every hour: `max_share` at least `keep_share` (5%) and a price found |
+
+### `registry/pendle_markets.parquet`
+
+One row per principal token in the registries · key `pt`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `pt`, `pt_key` | string | The PT and its symbol |
+| `market`, `sy` | string | Its Pendle market (null if none was found) and standardised-yield token |
+| `asset`, `asset_key`, `asset_decimals` | string, string, int32 | The SY's asset, in which the market prices the PT (`assetInfo()`), and its key in the config (null if not configured: then the PT has no dollar price) |
+| `expiry` | int64 | Unix seconds |
+| `pt_deploy_block`, `deploy_block` | int64 | First block with code of the PT and of the market |
+| `note` | string | Why a market is missing, or why a market found is not read (its SY's asset or expiry could not be read) |
+
+### `registry/chainlink_aggregators.parquet`
+
+One row per feed and phase · key (`feed`, `phase`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `feed`, `proxy`, `description`, `decimals` | string, string, string, int32 | Config key, proxy address, its `description()` (checked against the config) and `decimals()` |
+| `phase`, `aggregator` | int32, string | Phase number and its aggregator (`phaseAggregators`) |
+
+## R11: on-chain prices
+
+### `raw/R11_onchain_prices/month=YYYY-MM/part-0.parquet`
+
+One row per source and boundary, from 1 September 2023 · key (`snapshot_utc`, `kind`, `source`, `asset`,
+`ref_key`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `snapshot_utc`, `block_number` | timestamp[s, UTC], int64 | | Boundary T and B(T) |
+| `asset`, `asset_key` | string | | The asset priced (a PT for `pt` rows) |
+| `kind` | string | | `pool` (a DEX price), `rate` (an exchange rate) or `pt` (a Pendle PT price) |
+| `venue` | string | | `uniswap_v3`, `curve`; `token` (the token's own getter), `aave_adapter`; `pendle` |
+| `source` | string | | Pool, token, adapter or market address |
+| `ref`, `ref_key` | string | | Pools: the reference token. PT rows: the market's asset. Rates: null, and `ref_key` the underlying (`ETH` for staking tokens' own getters; null for adapters, whose ratio is in the adapter's base) |
+| `fee` | int32 | | Uniswap v3 fee tier (100 = 0.01%) |
+| `value` | float64 | | Pools: reference tokens per asset (Uniswap: marginal price; Curve: `get_dy` for `quote_amount`, after the pool's fee). Rates: underlying per token. PTs: market asset per PT. Null when the read failed or, for a PT, the market had no rate yet |
+| `raw` | string | integer | What `value` came from: `sqrtPriceX96`, the `get_dy` output, the rate or ratio, or `lastLnImpliedRate` (10^18 = 1) |
+| `depth_asset`, `depth_ref` | float64 | whole tokens | Pools: the pool's balance of the asset and of the reference token at B(T) (null for a metapool's reference side) |
+| `value_asset` | float64 | units of the asset | Pools: two-sided value, `depth_asset` + `depth_ref` ÷ the median `value` of the asset's pools against that reference that hour; a metapool: 2 × `depth_asset` |
+| `chosen` | bool | | Pools: the asset's DEX price this hour, the pool with the largest `value_asset` 24 hours earlier among those with a price |
+| `failed_reads` | string | | `price`, `asset_bal`, `ref_bal`, `rate`, `ratio` (an adapter's ratio), `pendle`: reads without a value after the retries, including reads the chain reverted (a drained pool's `get_dy`); null when all succeeded |
+
+Manifest `params`: `first_boundary`, `last_boundary`, `n_boundaries`, `sources_sha256` (the sources read),
+`rows`, `failed_rows`, `context_hours` (hours of the day before, read to rank pools and then dropped).
+
+### `raw/R11_chainlink_answers/feed=<key>/month=YYYY-MM/part-0.parquet`
+
+One row per `AnswerUpdated` log of the feed's aggregators · key (`block_number`, `log_index`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `feed`, `aggregator` | string | | Config key and the aggregator that emitted the log |
+| `block_number`, `hour_utc` | int64, timestamp[s, UTC] | | Block and the hour that contains it |
+| `transaction_hash`, `log_index` | string, int32 | | Log identity |
+| `round_id` | string | | Aggregator round |
+| `answer` | string | integer | The answer as emitted (signed) |
+| `answer_value` | float64 | quote per base | `answer` ÷ 10^`decimals` (dollars for the USD feeds) |
+| `updated_at` | int64 | unix seconds | The round's timestamp |
+
 ## Manifests
 
 Every `x.parquet` has `x.parquet.json`:
@@ -483,7 +602,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09), its scheme and host |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11), its scheme and host; R10 records the URL it downloaded |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
@@ -493,6 +612,7 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 ## QA reports
 
 `reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
-`chunk4_comet.md|json`, `chunk4_sky.md|json`: checks with pass or fail and summary tables.
+`chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`: checks with pass or fail and
+summary tables.
 `reports/qa/decode/<market>/<month>.json` and `reports/qa/decode_comet/<market>/<month>.json`: unknown
 topics and decoding errors by contract and topic.

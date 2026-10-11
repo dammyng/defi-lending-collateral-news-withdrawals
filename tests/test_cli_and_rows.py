@@ -47,9 +47,12 @@ def test_cli_info_offline(settings, capsys):
     assert set(out["compound_v3"]) == {"comet_usdc", "comet_weth", "comet_usdt", "comet_wsteth", "comet_usds"}
     assert out["history_start"] == "2023-01-01" and out["index_start"] == "2022-08-01"
     assert out["sky_vaults"] == ["DIRECT-SPARK-DAI", "DIRECT-SPK-AAVE-LIDO-USDS", "ALLOCATOR-SPARK-A"]
+    assert out["prices"]["start"] == "2023-09-01" and out["prices"]["assets"] == 63
+    assert out["prices"]["episodes"] == 14
 
 
 def test_parser_lists_every_command():
     choices = build_parser()._subparsers._group_actions[0].choices
     assert set(choices) == {"info", "smoke", "hours", "registry", "logs", "decode", "state", "comet-registry",
-                            "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "qa", "checksums"}
+                            "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "cex-prices",
+                            "price-sources", "onchain-prices", "chainlink-logs", "qa", "checksums"}

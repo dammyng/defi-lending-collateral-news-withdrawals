@@ -55,6 +55,16 @@ def from_unix(seconds: int) -> dt.datetime:
     return dt.datetime.fromtimestamp(int(seconds), tz=UTC)
 
 
+def unix_seconds(column):
+    """Unix seconds (a NumPy int64 array) of an Arrow timestamp column, whatever its unit: Parquet stores
+    second timestamps as milliseconds, so a column written as timestamp[s] reads back as timestamp[ms]."""
+    import numpy as np
+    import pyarrow as pa
+
+    factor = {"s": 1, "ms": 1000, "us": 1_000_000, "ns": 1_000_000_000}[column.type.unit]
+    return np.asarray(column.cast(pa.int64()).to_numpy(zero_copy_only=False), dtype=np.int64) // factor
+
+
 def iso(seconds: int) -> str:
     return from_unix(seconds).strftime("%Y-%m-%dT%H:%M:%SZ")
 

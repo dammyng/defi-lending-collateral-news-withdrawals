@@ -80,12 +80,16 @@ def cmd_info(settings: Settings, args) -> int:
         "markets": {k: m.label for k, m in settings.markets.items()},
         "compound_v3": {k: m.label for k, m in settings.comets.items()},
         "sky_vaults": [i.ilk for i in settings.sky.ilks] if settings.sky else [],
+        "prices": {"start": str(settings.prices.start), "assets": len(settings.prices.assets),
+                   "exchange_pairs": len(settings.prices.pairs), "chainlink_feeds": len(settings.prices.chainlink),
+                   "episodes": len(settings.episodes)} if settings.prices else None,
         "files": {t: len(store.files(t)) for t in (
             "raw/R01_hour_blocks", "source/logs", "raw/R02_lending_pool_logs", "raw/R03_lending_token_logs",
             "raw/R04_lending_config_logs", "raw/R05_lending_hourly_state", "source/comet_logs",
             "raw/R06_comet_logs", "raw/R06_comet_config_logs", "raw/R07_comet_hourly_state",
             "raw/R07_comet_collateral_hourly", "raw/R08_sky_rate_changes", "raw/R09_sky_hourly",
-            "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances")},
+            "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances", "raw/R10_cex_prices",
+            "raw/R11_onchain_prices", "raw/R11_chainlink_answers")},
     }
     if settings.rpc.url and not args.offline:
         with _client(settings) as client:
@@ -96,7 +100,7 @@ def cmd_info(settings: Settings, args) -> int:
 
 
 def cmd_smoke(settings: Settings, args) -> int:
-    """Nine quick probes that tell you whether the endpoint can run chunks 1 to 4."""
+    """Quick probes that tell you whether the endpoint (and, for chunk 5, the exchanges) can run chunks 1 to 5."""
     from ch1runs.abi import decode_log, encode_call
     from ch1runs.events_aave import REGISTRY
     from ch1runs.logs import normalise_log
@@ -168,12 +172,76 @@ def cmd_smoke(settings: Settings, args) -> int:
                              f"header {'found' if header else 'missing'}, {len(raw)} USDC transfers in 10 blocks"))
         except RpcError as exc:
             results.append(("blocks and logs before the Merge (block 15,400,000)", False, str(exc)[:120]))
+        if settings.prices:
+            results += _price_probes(settings, client)
         elapsed = time.monotonic() - t0
     for name, passed, detail in results:
         ok &= bool(passed)
         print(f"{'PASS' if passed else 'FAIL'}  {name}: {detail}")
     print(f"{'Ready' if ok else 'Not ready'} ({elapsed:.1f} s, endpoint {client.host})")
     return 0 if ok else 1
+
+
+def _price_probes(settings: Settings, client) -> list[tuple[str, bool, str]]:
+    """Chunk 5: the two exchanges answer from this computer, and the on-chain price sources exist."""
+    from eth_abi import decode as abi_decode
+
+    from ch1runs.abi import encode_call
+    from ch1runs.http import HttpClient, NotFound
+    from ch1runs.prices_cex import BINANCE_PATH
+    from ch1runs.registry import _decode_symbol
+    from ch1runs.util import month_start, to_unix
+
+    p, out = settings.prices, []
+
+    def failed(label: str, exc: Exception) -> None:
+        out.append((label, False, f"{type(exc).__name__}: {str(exc)[:120]}"))
+
+    with HttpClient(per_second=2, max_retries=2) as http:
+        label = "Binance public data (data.binance.vision)"
+        try:
+            text = http.get(p.binance_url + BINANCE_PATH.format(symbol="ETHUSDT", month="2024-01") + ".CHECKSUM").text
+            ok = len(text.split()[0]) == 64
+            try:  # ETHUSDT was listed in August 2017: a missing month must answer 404, which the code relies on
+                http.get(p.binance_url + BINANCE_PATH.format(symbol="ETHUSDT", month="2017-01") + ".CHECKSUM")
+                missing, ok = "a month with no file answered as if it had one", False
+            except NotFound:
+                missing = "a month with no file answers 404"
+            out.append((label, ok, f"checksum of ETHUSDT January 2024; {missing}"))
+        except Exception as exc:
+            failed(label, exc)
+        label = "Coinbase candles"
+        try:  # both ends of the window are included: R10's 300-minute pages rely on it
+            first = to_unix(month_start("2024-01"))
+            rows = http.get(f"{p.coinbase_url}/products/ETH-USD/candles", params={
+                "granularity": 60, "start": "2024-01-01T00:00:00Z", "end": "2024-01-01T00:59:00Z"}).json()
+            times = sorted(int(r[0]) for r in rows) if isinstance(rows, list) else []
+            out.append((label, times == list(range(first, first + 3600, 60)),
+                        f"{len(times)} of the 60 ETH-USD minutes from 00:00 to 00:59 on 1 January 2024"))
+        except Exception as exc:
+            failed(label, exc)
+    try:
+        head, _ts = client.head(settings.finality)
+        weth, wsteth = p.address_of("WETH"), p.assets["wstETH"].address if "wstETH" in p.assets else None
+        if wsteth:
+            raw = client.eth_call(p.uniswap_v3_factory, "0x" + encode_call("getPool(address,address,uint24)", wsteth,
+                                                                           weth, 100).hex(), head)
+            pool = "0x" + raw[-40:]
+            out.append(("Uniswap v3 factory", int(pool, 16) != 0, f"wstETH/WETH 0.01% pool {pool}"))
+        if p.curve_metaregistry and "USDC" in p.assets and "USDT" in p.assets:
+            data = encode_call("find_pools_for_coins(address,address)", p.assets["USDC"].address,
+                               p.assets["USDT"].address)
+            raw = client.eth_call(p.curve_metaregistry, "0x" + data.hex(), head)
+            (pools,) = abi_decode(["address[]"], bytes.fromhex(raw[2:]))
+            out.append(("Curve MetaRegistry", len(pools) > 0, f"{len(pools)} USDC/USDT pools"))
+        for feed in p.chainlink[:1]:
+            raw = client.eth_call(feed.proxy, "0x" + encode_call("description()").hex(), head)
+            desc = _decode_symbol(bytes.fromhex(raw[2:])) or ""
+            same = desc.replace(" ", "").lower() == feed.description.replace(" ", "").lower()
+            out.append((f"Chainlink {feed.key}", same, f"describes itself as {desc!r}"))
+    except Exception as exc:
+        failed("on-chain price sources", exc)
+    return out
 
 
 def cmd_hours(settings: Settings, args) -> int:
@@ -360,6 +428,67 @@ def cmd_sky_state(settings: Settings, args) -> int:
     return 0
 
 
+def _price_months(settings: Settings, args) -> list[str]:
+    if settings.prices is None:
+        raise SystemExit("config/prices.yaml is missing")
+    return _months(settings.prices.start, settings.extraction_end, args.start_month, args.end_month)
+
+
+def cmd_cex_prices(settings: Settings, args) -> int:
+    from ch1runs.prices_cex import build_cex_prices
+
+    out = build_cex_prices(settings, _store(settings), _price_months(settings, args), venues=args.venue,
+                           symbols=args.symbol, force=args.force)
+    built = [o for o in out if o["status"] == "built"]
+    absent = sorted({f"{o['venue']} {o['symbol']}" for o in out if o["status"] == "no file"})
+    _print({"months_built": len(built), "months_skipped": sum(o["status"] == "skipped (complete)" for o in out),
+            "months_without_a_file": sum(o["status"] == "no file" for o in out), "pairs_with_missing_months": absent})
+    return 0
+
+
+def cmd_price_sources(settings: Settings, args) -> int:
+    from ch1runs.prices_onchain import build_price_sources
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    with _client(settings) as client:
+        _print(build_price_sources(settings, client, store, HourIndex.from_store(store), force=args.force))
+    return 0
+
+
+def cmd_onchain_prices(settings: Settings, args) -> int:
+    from ch1runs.prices_onchain import OnchainPriceReader, build_onchain_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.prices.start if settings.prices else None, "prices start")
+    out = []
+    with _client(settings) as client:
+        reader = OnchainPriceReader(settings, client, store)
+        for month in _price_months(settings, args):
+            out.append(build_onchain_month(settings, client, store, hour_index, month, force=args.force,
+                                           reader=reader))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
+def cmd_chainlink_logs(settings: Settings, args) -> int:
+    from ch1runs.prices_onchain import build_chainlink_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    feeds = [f.key for f in settings.prices.chainlink] if settings.prices else []
+    out = []
+    with _client(settings) as client:
+        for feed in feeds:
+            for month in _price_months(settings, args):
+                out.append(build_chainlink_month(settings, client, store, hour_index, feed, month, force=args.force))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
 def cmd_qa(settings: Settings, args) -> int:
     from ch1runs import qa
     from ch1runs.registry import Registry
@@ -387,6 +516,13 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 4 (Sky) not run yet: its checks are skipped")
         else:
             ok &= qa.qa_sky(settings, store, HourIndex.from_store(store))
+    if args.which in ("prices", "all"):
+        from ch1runs.prices_onchain import ASSETS_FILE as PRICE_ASSETS
+
+        if args.which == "all" and not store.file(*PRICE_ASSETS).is_file():
+            print("chunk 5 (prices) not run yet: its checks are skipped")
+        else:
+            ok &= qa.qa_prices(settings, store, HourIndex.from_store(store))
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -410,7 +546,7 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--offline", action="store_true", help="do not contact the RPC endpoint")
     s.set_defaults(func=cmd_info)
 
-    s = sub.add_parser("smoke", help="check that the endpoint can run chunks 1 to 4")
+    s = sub.add_parser("smoke", help="check that the endpoint and the exchanges can run chunks 1 to 5")
     s.set_defaults(func=cmd_smoke)
 
     s = sub.add_parser("hours", help="chunk 1: build the hour index R01")
@@ -461,8 +597,28 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true", help="fetch and rebuild even if complete")
     s.set_defaults(func=cmd_sky_rates)
 
+    s = sub.add_parser("cex-prices", help="chunk 5: Binance and Coinbase minute prices R10")
+    s.add_argument("--venue", action="append", choices=["binance", "coinbase"], help="limit to a venue (repeatable)")
+    s.add_argument("--symbol", action="append", help="limit to a pair or product, e.g. ETHUSDT (repeatable)")
+    s.add_argument("--start-month", help="first month, YYYY-MM")
+    s.add_argument("--end-month", help="last month, YYYY-MM")
+    s.add_argument("--force", action="store_true", help="download months that are already stored")
+    s.set_defaults(func=cmd_cex_prices)
+
+    s = sub.add_parser("price-sources", help="chunk 5: find DEX pools, rate getters, Pendle markets, Chainlink feeds")
+    s.add_argument("--force", action="store_true", help="search again even if nothing changed")
+    s.set_defaults(func=cmd_price_sources)
+
+    for name, func, helptext in (("onchain-prices", cmd_onchain_prices, "chunk 5: hourly on-chain prices R11"),
+                                 ("chainlink-logs", cmd_chainlink_logs, "chunk 5: every Chainlink answer R11")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--start-month", help="first month, YYYY-MM")
+        s.add_argument("--end-month", help="last month, YYYY-MM")
+        s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+        s.set_defaults(func=func)
+
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
-    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "all"])
+    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

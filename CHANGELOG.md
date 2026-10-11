@@ -3,6 +3,38 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.3.0, 11 Oct 2026
+
+Chunk 5: prices. Written and tested offline; not yet run against the chain or the exchanges.
+
+- R10 (`ch1runs cex-prices`): Binance's monthly 1-minute files for 23 spot pairs, each checked against
+  its published SHA-256 (times in milliseconds to 2024 and microseconds from 2025, stored as
+  milliseconds; identical repeated minutes kept once, conflicting ones refused; a month without a file
+  recorded as such and asked for again for 15 days), and Coinbase's 60-second candles for four products.
+- Price sources (`ch1runs price-sources`): every asset the lending registries name, with its sources from
+  the new `config/prices.yaml` (63 assets); Uniswap v3 and Curve pools found on-chain against each
+  asset's reference tokens, one candidate per pool, asset and reference, kept if they ever held 5% of the
+  deepest candidate's two-sided value; Pendle markets found from each PT's first recipients; every
+  aggregator of nine core Chainlink feeds, each proxy's description checked. Sources are dated by their
+  first block with code.
+- R11 (`ch1runs onchain-prices`): every hour at B(T), pool prices (Uniswap v3 `slot0`, Curve `get_dy`)
+  with both balances, exchange rates (13 getters on tokens, 5 of Aave's ratio adapters) and Pendle PT
+  prices from each market's implied rate. Each asset's DEX price that hour is the pool with the most
+  two-sided value 24 hours earlier, among those with a price. A read returned without data is sent again
+  on its own; one that reverted is taken to revert again for about a day before it is sent alone again;
+  an hour that failed as a whole is read again up to three times. Aave's adapters are read on the source
+  the oracle named the hour before, so a second round runs only where it changed.
+- `ch1runs chainlink-logs`: every `AnswerUpdated` of those feeds (R11_chainlink_answers).
+- `qa prices`: gaps in the dollar-conversion series, and a dollar price for ETH, WBTC, USDC and USDT at
+  every hour; Binance against Coinbase; every asset with $25m supplied configured, priced and close to
+  the protocols' oracle (Aave, SparkLend, then Compound v3); failed reads in R11; Chainlink answers. Named
+  stress episodes (`config/episodes.yaml`) are left out of the agreement checks.
+- `ch1runs smoke` adds five probes: Binance files (and a 404 for a month without one), Coinbase candles
+  (all 60 minutes of an hour), the Uniswap v3 factory, the Curve MetaRegistry and a Chainlink feed.
+- `make chunk5`. Deviations from the design are in docs/decisions.md (pool state instead of swap logs,
+  the pool choice, the feeds kept, prices from September 2023, the price checks' thresholds).
+- 77 offline tests.
+
 ## 0.2.4, 11 Oct 2026
 
 - Compound v3: a price the chain refuses is recorded as such rather than as a gap. The first `qa comet`
