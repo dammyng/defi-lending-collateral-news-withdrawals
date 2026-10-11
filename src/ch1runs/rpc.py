@@ -230,15 +230,21 @@ class RpcClient:
             return result
         raise TransientRpcError(f"{method}: retries exhausted")
 
+    # An item left out of a batch answer twice is asked for on its own: some endpoints drop items from a
+    # batch (a per-request limit, a proxy that splits batches) while answering them singly.
+    MISSING_BEFORE_SINGLE = 2
+
     def batch(self, requests: Sequence[tuple[str, list[Any]]], *, allow_null: bool = False) -> list[Any]:
         """Send many calls as JSON-RPC batches; results come back in request order."""
         results: list[Any] = [None] * len(requests)
         pending = list(range(len(requests)))
         last_error: RpcError | None = None
+        missing: dict[int, int] = {}
         for attempt in range(self.max_retries + 1):
             retry: list[int] = []
             for group in chunked(pending, self.max_batch):
-                payload = [{"jsonrpc": "2.0", "id": i, "method": requests[i][0], "params": requests[i][1]}
+                # ids start at 1: an id of 0 is valid JSON-RPC, but some proxies treat it as absent
+                payload = [{"jsonrpc": "2.0", "id": i + 1, "method": requests[i][0], "params": requests[i][1]}
                            for i in group]
                 response = self._post(payload)
                 self.calls_made += len(group)
@@ -252,12 +258,18 @@ class RpcClient:
                     for i in group:
                         results[i] = self.call(*requests[i], allow_null=allow_null)
                     continue
-                by_id = {item.get("id"): item for item in response if isinstance(item, dict)}
+                items = [item for item in response if isinstance(item, dict)]
+                by_id = {item.get("id"): item for item in items}
+                sent = {i + 1 for i in group}
+                # errors the endpoint attached to no request of ours (a batch-level limit, usually)
+                stray = [str(item.get("error"))[:200] for item in items
+                         if item.get("id") not in sent and item.get("error")]
+                dropped = []
                 for i in group:
-                    item = by_id.get(i)
+                    item = by_id.get(i + 1)
                     if item is None:
-                        retry.append(i)
-                        last_error = TransientRpcError("missing item in batch response")
+                        missing[i] = missing.get(i, 0) + 1
+                        dropped.append(i)
                     elif item.get("error"):
                         exc = classify(item["error"], requests[i][0])
                         if self._retryable(exc, attempt):
@@ -270,6 +282,16 @@ class RpcClient:
                         last_error = TransientRpcError(f"{requests[i][0]}: {self._NULL_HINT}")
                     else:
                         results[i] = item.get("result")
+                if dropped:
+                    note = f"; it also answered: {stray[0]}" if stray else ""
+                    log.warning("the endpoint left %d of %d calls out of a batch answer (%d items returned)%s",
+                                len(dropped), len(group), len(items), note)
+                    last_error = TransientRpcError(f"the endpoint left calls out of a batch answer{note}")
+                    for i in dropped:
+                        if missing[i] >= self.MISSING_BEFORE_SINGLE:
+                            results[i] = self.call(*requests[i], allow_null=allow_null)
+                        else:
+                            retry.append(i)
             if not retry:
                 return results
             log.debug("retrying %d of %d calls (%s)", len(retry), len(requests), last_error)

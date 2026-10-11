@@ -3,6 +3,16 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.2.2, 11 Oct 2026
+
+- RPC client: a call that the endpoint leaves out of a batch answer twice is now asked for on its own,
+  and the warning names what the endpoint returned instead. In the first chunk 4 run, `sky-rates` stopped
+  with "missing item in batch response" while reading the block times of the savings-rate changes: the
+  same batch was sent nine times and the same item was missing each time. Request ids now start at 1,
+  since some proxies treat an id of 0 as absent. No data change; rerun `make chunk4`, which skips
+  everything already built.
+- 52 offline tests.
+
 ## 0.2.1, 10 Oct 2026
 
 - Chunk 1 check: after the Merge an hour now fails only with fewer than half its 300 slots filled, and

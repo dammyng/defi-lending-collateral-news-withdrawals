@@ -108,3 +108,29 @@ def test_missing_state_gets_a_few_retries(monkeypatch):
 def test_redact_keeps_only_scheme_and_host():
     assert redact("https://eth-mainnet.g.alchemy.com/v2/not-a-real-key") == "https://eth-mainnet.g.alchemy.com"
     assert redact("http://localhost:8545/?key=abc") == "http://localhost:8545"
+
+
+def test_items_left_out_of_a_batch_are_asked_for_one_by_one(monkeypatch, caplog):
+    """An endpoint that keeps dropping one item from batch answers (but answers it alone) does not stop the run."""
+    from ch1runs.rpc import RpcClient
+
+    client = RpcClient("http://fake.invalid", max_retries=8)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    batches, singles = [], []
+
+    def post(payload):
+        if isinstance(payload, list):
+            batches.append([p["id"] for p in payload])
+            answered = [{"jsonrpc": "2.0", "id": p["id"], "result": hex(p["id"] * 100)} for p in payload
+                        if p["params"] != ["0x2", False]]
+            return [*answered, {"jsonrpc": "2.0", "id": None, "error": {"code": -32005, "message": "limit"}}]
+        singles.append(payload["params"])
+        return {"jsonrpc": "2.0", "id": payload["id"], "result": "0xfeed"}
+
+    monkeypatch.setattr(client, "_post", post)
+    out = client.batch([("eth_getBlockByNumber", [hex(n), False]) for n in (1, 2, 3)])
+    assert out == ["0x64", "0xfeed", "0x12c"]
+    assert batches[0] == [1, 2, 3]            # ids start at 1
+    assert len(batches) == 2 and singles == [["0x2", False]]  # one more batch try, then on its own
+    assert "left 1 of 3 calls out" in caplog.text and "limit" in caplog.text
+    client.close()
