@@ -3,6 +3,35 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.3.1, 12 Oct 2026
+
+The first full `qa prices` failed on three checks; two were real faults, found and fixed here.
+
+- Pool choice: 0.3.0 valued a pool's reference side at the median price of the asset's pools against that
+  reference; where a pool was the only one against its reference, that was its own price, so a pool that
+  had died at the bottom of Uniswap's price range looked deeper than any other and set the price (weETH at
+  8 × 10^-36 dollars after 21 April 2026, tETH at 7 × 10^41, FXS, and BTC.b from two empty Curve pools).
+  The choice now happens in `prices_usd`, not in R11: a pool may set a price only if it holds both of its
+  tokens (each side at least 0.01% of its value at its own price) and at least $10,000; among those, the
+  one that held the most in dollars 24 hours earlier sets it. Pools drained by sellers still qualify, so
+  rsETH's fire-sale price after April 2026 is kept. Checked on six months of the real R11: weETH's worst
+  hour against Aave's oracle went from 8,861% (log) to 0.97%, tETH's to 3.3%, BTC.b's to 0.6%.
+- R11 holds only reads now: `onchain-prices` rewrites the months written by 0.3.0 without their `value_asset`
+  and `chosen` columns, with no new reads, and no longer reads a day before each month. Discovery values
+  pools the same way; `price-sources --dry-run` reports whether that would change the pools kept, and how
+  many R11 months would be read again, without writing anything.
+- Exchange outages: Coinbase published nothing for about five hours on 25 October 2025 and six and a half on
+  8 May 2026. A conversion rate (USDT or BTC into dollars) is now carried over a gap of up to 12 hours, and
+  the gap check passes an hour in which no product of a venue has a price, for up to 24 hours (listed in
+  the report); a longer silence fails, as data never downloaded.
+- `qa prices`: the gate on gross errors compares each material asset's market price with its other market
+  quotes (10%) and with the oracle by a factor of two; distances from the oracle of 10% or more are
+  reported, not gated, since oracles lag depegs (rsETH) and some go stale (GNO, MKR). The report gains a
+  table of the pools that set each asset's price, and of venue outages.
+- Found, not yet fixed: ezETH's and osETH's liquidity, and by the summer of 2026 rsETH's, left the venues
+  searched (docs/decisions.md, Open questions).
+- 81 offline tests.
+
 ## 0.3.0, 11 Oct 2026
 
 Chunk 5: prices. Written and tested offline; not yet run against the chain or the exchanges.

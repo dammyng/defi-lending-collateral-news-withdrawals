@@ -32,14 +32,14 @@ from ch1runs.prices_onchain import (
     build_onchain_month,
     build_price_sources,
     candidate_id,
-    choose_pools,
     deploy_blocks,
     pool_values,
     pt_price,
     settle_dropped,
+    two_sided_value,
     uniswap_price,
 )
-from ch1runs.prices_usd import UsdPrices
+from ch1runs.prices_usd import UsdPrices, carry_forward
 from ch1runs.state import TABLE as R05
 from ch1runs.timeindex import HourIndex, build_hour_blocks
 from ch1runs.util import to_unix
@@ -60,8 +60,9 @@ FACTORY = "0x1f98431c8ad98523631ae4a59f267346ea31f984"
 METAREG = "0xf98b45fa17de75fb1ad0e7afd971b0ca00e379fc"
 AAVE_ORACLE = "0x54586be62e3c3580375ae3723c145253060ca0c2"
 ETH_USD = "0x5f4ec3df9cbd43714fe2740f5e3616155c5b8419"
-UNI_WST, UNI_WST_DUST, CURVE_WST, UNI_CB, UNI_STABLE, CURVE_META = ("0x" + x * 20 for x in
-                                                                    ("a1", "a2", "a3", "a4", "a5", "a6"))
+UNI_WST, UNI_WST_DUST, CURVE_WST, UNI_CB, UNI_STABLE, CURVE_META, UNI_FLIP = ("0x" + x * 20 for x in
+                                                                              ("a1", "a2", "a3", "a4", "a5", "a6", "a7"))
+MIN_SQRT_RATIO = 4295128739  # Uniswap v3's lowest price
 ADAPTER, SY, YT, MARKET, ROUTER, LP = ("0x" + x * 20 for x in ("b1", "b2", "b3", "b4", "b5", "b6"))
 AGG1, AGG2 = "0x" + "c1" * 20, "0x" + "c2" * 20
 EXPIRY = to_unix(utc(2024, 9, 25))
@@ -82,11 +83,13 @@ def _arg(args: bytes, i: int) -> str:
     return "0x" + args[32 * i + 12 : 32 * (i + 1)].hex()
 
 
-def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1)):
+def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1), flip: bool = False):
     """Two days in January 2024: wstETH on a Uniswap v3 pool (and a dust one) and a Curve pool against native
     ether; cbBTC against WBTC; one USDC/USDT pool that quotes each against the other; a LUSD metapool that
     quotes LUSD against the base pool's USDC and USDT; rsETH's rate from Aave's adapter; a Pendle market for
-    one PT; and the ETH / USD feed."""
+    one PT; and the ETH / USD feed. With `flip`, a third wstETH/WETH pool, the deepest when the sources are
+    sampled, that sits at Uniswap's lowest price with one side empty from 09:00 to 19:00 on 1 January and
+    holds about $4,000 from 19:00 to midnight."""
     prices = dataclasses.replace(settings.prices, start=price_start,
                                  chainlink=tuple(f for f in settings.prices.chainlink if f.key == "eth_usd"))
     s = dataclasses.replace(settings, markets={}, comets={}, history_start=dt.date(2024, 1, 1),
@@ -95,7 +98,7 @@ def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1)):
     client = FakeClient(FakeChain(utc(2023, 12, 31), days=4))
     chain, reg = client.chain, client.register
     born = chain.first + 10
-    for a in (UNI_WST, UNI_WST_DUST, CURVE_WST, UNI_CB, UNI_STABLE, CURVE_META, WSTETH, PT, MARKET, SY):
+    for a in (UNI_WST, UNI_WST_DUST, CURVE_WST, UNI_CB, UNI_STABLE, CURVE_META, UNI_FLIP, WSTETH, PT, MARKET, SY):
         client.code_from[a] = born
     # registries: the lending markets that name these assets
     listed = [WSTETH, RSETH, CBBTC, PT, WETH, USDC, USDT, LUSD]
@@ -107,16 +110,30 @@ def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1)):
     def ret(types, values):
         return lambda a, b: encode(types, values)
 
+    def flip_state(block: int) -> str:
+        hour = (chain.timestamp(block) - to_unix(utc(2024, 1, 1))) // 3600
+        return "dead" if 9 <= hour < 19 else "small" if 19 <= hour < 24 else "deep"
+
+    flip_balances = {"deep": {WSTETH: 100_000, WETH: 100_000}, "dead": {WSTETH: 100_000, WETH: 0.0001},
+                     "small": {WSTETH: 1, WETH: 1}}
+
+    def balance(token: str, holder: str, block: int) -> int:
+        amount = flip_balances[flip_state(block)].get(token, 0) if flip and holder == UNI_FLIP else \
+            BALANCES.get((token, holder), 0)
+        return int(amount * 10**DECIMALS[token])
+
     for token, sym in ((WSTETH, "wstETH"), (RSETH, "rsETH"), (CBBTC, "cbBTC"), (WETH, "WETH"), (WBTC, "WBTC"),
                        (PT, "PT-sUSDE-25SEP2025"), (USDC, "USDC"), (USDT, "USDT"), (LUSD, "LUSD")):
         reg(token, selector("symbol()"), ret(["string"], [sym]))
         reg(token, selector("decimals()"), ret(["uint8"], [DECIMALS[token]]))
         reg(token, selector("balanceOf(address)"),
-            lambda a, b, token=token: encode(["uint256"], [BALANCES.get((token, _arg(a, 0)), 0) * 10**DECIMALS[token]]))
+            lambda a, b, token=token: encode(["uint256"], [balance(token, _arg(a, 0), b)]))
     reg(s.rpc.multicall.address, selector("getEthBalance(address)"),
         lambda a, b: encode(["uint256"], [BALANCES.get(("ETH", _arg(a, 0)), 0) * 10**18]))
     pools = {(WSTETH, WETH, 100): UNI_WST, (WSTETH, WETH, 500): UNI_WST_DUST, (CBBTC, WBTC, 500): UNI_CB,
              (USDC, USDT, 100): UNI_STABLE}
+    if flip:
+        pools[(WSTETH, WETH, 3000)] = UNI_FLIP
 
     def get_pool(args, block):  # the factory answers for either order of the two tokens
         a, b, fee = _arg(args, 0), _arg(args, 1), int.from_bytes(args[64:96], "big")
@@ -128,6 +145,8 @@ def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1)):
     reg(UNI_WST_DUST, selector("slot0()"), ret(slot0, [sqrt_x96(1.30), 0, 0, 1, 1, 0, True]))
     reg(UNI_CB, selector("slot0()"), ret(slot0, [sqrt_x96(1 / 0.999), 0, 0, 1, 1, 0, True]))  # WBTC is token0
     reg(UNI_STABLE, selector("slot0()"), ret(slot0, [sqrt_x96(0.9998), 0, 0, 1, 1, 0, True]))  # USDC is token0
+    reg(UNI_FLIP, selector("slot0()"), lambda a, b: encode(slot0, [
+        MIN_SQRT_RATIO + 1 if flip_state(b) == "dead" else sqrt_x96(1.168), 0, 0, 1, 1, 0, True]))
 
     curve = {(WSTETH, NATIVE): (CURVE_WST, (0, 1, False)), (LUSD, USDC): (CURVE_META, (0, 2, True)),
              (LUSD, USDT): (CURVE_META, (0, 3, True))}
@@ -222,28 +241,23 @@ def test_onchain_prices_and_chainlink_answers(settings, store):
     n = len(hidx.boundaries(hidx.first_unix, hidx.last_unix + 1))
     assert not any(r["failed_reads"] for r in rows)
     pool_rows = [r for r in rows if r["kind"] == "pool" and r["asset_key"] == "wstETH"]
-    assert len(pool_rows) == 2 * n
-    chosen = [r for r in pool_rows if r["chosen"]]
-    assert len(chosen) == n and {r["source"] for r in chosen} == {CURVE_WST}
-    curve_row = chosen[0]
+    assert len(pool_rows) == 2 * n and "chosen" not in rows[0] and "value_asset" not in rows[0]  # reads only
+    curve_row = next(r for r in pool_rows if r["source"] == CURVE_WST)
     assert curve_row["value"] == pytest.approx(1.169)
-    assert curve_row["value_asset"] == pytest.approx(30_000 + 50_000 / 1.169)  # both sides, in wstETH
+    assert (curve_row["depth_asset"], curve_row["depth_ref"]) == pytest.approx((30_000, 50_000))
     uni = next(r for r in pool_rows if r["source"] == UNI_WST)
     assert uni["value"] == pytest.approx(1.17) and (uni["depth_asset"], uni["depth_ref"]) == (15_000, 20_000)
-    assert uni["value_asset"] == pytest.approx(15_000 + 20_000 / 1.17)
     cb = next(r for r in rows if r["asset_key"] == "cbBTC")
-    assert cb["value"] == pytest.approx(0.999) and cb["chosen"] and cb["ref_key"] == "WBTC"
+    assert cb["value"] == pytest.approx(0.999) and cb["ref_key"] == "WBTC"
     # the shared pool prices each token against the other
     usdc = next(r for r in rows if r["asset_key"] == "USDC")
     usdt = next(r for r in rows if r["asset_key"] == "USDT")
     assert usdc["value"] == pytest.approx(0.9998) and usdt["value"] == pytest.approx(1 / 0.9998)
-    assert usdc["chosen"] and usdt["chosen"] and usdc["source"] == usdt["source"] == UNI_STABLE
-    assert usdt["value_asset"] == pytest.approx(35_000_000 + 40_000_000 * 0.9998)
-    # the metapool: no reference balance (it holds the base pool's LP token); its asset side counts twice
+    assert usdc["source"] == usdt["source"] == UNI_STABLE and usdt["depth_asset"] == 35_000_000
+    # the metapool: no reference balance (it holds the base pool's LP token)
     lusd = [r for r in rows if r["asset_key"] == "LUSD" and int(r["snapshot_utc"].timestamp()) == hidx.first_unix]
-    assert {r["ref_key"] for r in lusd} == {"USDC", "USDT"} and sum(r["chosen"] for r in lusd) == 1
-    assert all(r["value"] == pytest.approx(0.997) and r["depth_ref"] is None and r["value_asset"] == 10_000_000
-               for r in lusd)
+    assert {r["ref_key"] for r in lusd} == {"USDC", "USDT"}
+    assert all(r["value"] == pytest.approx(0.997) and r["depth_ref"] is None for r in lusd)
     rates = {r["asset_key"]: r for r in rows if r["kind"] == "rate"}
     assert rates["wstETH"]["value"] == pytest.approx(1.15) and rates["wstETH"]["venue"] == "token"
     assert rates["rsETH"]["value"] == pytest.approx(1.04) and rates["rsETH"]["source"] == ADAPTER
@@ -260,60 +274,52 @@ def test_onchain_prices_and_chainlink_answers(settings, store):
     assert answers[0]["round_id"] == "1001" and answers[0]["hour_utc"].hour == 0
 
 
-def test_pool_choice_looks_a_day_back_from_a_context_day(settings, store):
-    """LPs leave the chosen Curve pool at 06:00 on 2 January. Ranking on the day before keeps it the price
-    source for the rest of that day; the day before the first price hour is read for this and then dropped."""
-    s, client, hidx = make_world(settings, store, price_start=dt.date(2024, 1, 2))
-    build_price_sources(s, client, store, hidx)
-    times = hidx.boundaries(hidx.first_unix, hidx.last_unix + 1)
-    drain = hidx.block_before(to_unix(utc(2024, 1, 2, 6)))
-    eth_balance = client.contracts[(s.rpc.multicall.address.lower(), selector("getEthBalance(address)"))]
-    wst_balance = client.contracts[(WSTETH, selector("balanceOf(address)"))]
+def test_a_pool_sets_the_price_only_while_it_holds_both_tokens_and_ranks_on_the_day_before(settings, store):
+    """The deepest wstETH pool sits at Uniswap's lowest price with its WETH gone from 09:00 to 19:00 on 1 January,
+    then holds $4,000 until midnight: the Curve pool sets the price then, and on 2 January too while the day
+    before is what ranks the pools."""
+    s, _client, hidx = priced_world(settings, store, flip=True)
+    times = np.array(hidx.boundaries(hidx.first_unix, hidx.last_unix + 1), dtype=np.int64)
+    usd = UsdPrices(s, store, times)
+    price, method = usd.usd("wstETH")
+    cands, chosen, _quote = usd.dex_detail("wstETH")
+    source = [cands[i]["source"] if i >= 0 else None for i in chosen]
+    eth = 2001.0 * 0.9995
 
-    def drained(real):
-        def fn(args, block):
-            return encode(["uint256"], [10**18]) if _arg(args, 0) == CURVE_WST and block >= drain else real(args, block)
-        return fn
+    def at(day, hour):
+        return int(np.searchsorted(times, to_unix(utc(2024, 1, day, hour))))
 
-    client.register(s.rpc.multicall.address, selector("getEthBalance(address)"), drained(eth_balance))
-    client.register(WSTETH, selector("balanceOf(address)"), drained(wst_balance))
-    out = build_onchain_month(s, client, store, hidx, "2024-01")
-    assert out["status"] == "built"
-    path = store.partition(R11, month="2024-01")
-    assert store.manifest(path)["params"]["context_hours"] == 24
-    rows = [r for r in store.read(path).to_pylist() if r["asset_key"] == "wstETH" and r["kind"] == "pool"]
-    hours = sorted({int(r["snapshot_utc"].timestamp()) for r in rows})
-    assert hours[0] == to_unix(utc(2024, 1, 2)) and len(hours) == len([t for t in times if t >= hours[0]])
-    after = [r for r in rows if r["chosen"] and int(r["snapshot_utc"].timestamp()) >= to_unix(utc(2024, 1, 2, 6))]
-    assert after and {r["source"] for r in after} == {CURVE_WST}
-    assert all(r["value_asset"] < 2 for r in after)  # nearly empty now, but deepest a day earlier
-    # Ranked on the hour itself, the Uniswap pool would have taken over.
-    flat = [dict(r, chosen=False, snapshot_utc=int(r["snapshot_utc"].timestamp())) for r in rows]
-    choose_pools(flat, lag=0)
-    assert {r["source"] for r in flat if r["chosen"] and r["snapshot_utc"] >= to_unix(utc(2024, 1, 2, 6))} == {UNI_WST}
+    assert all(m == "dex" for m in method) and np.all(np.abs(np.log(price / (1.17 * eth))) < 0.01)  # never garbage
+    assert source[at(1, 5)] == UNI_FLIP and price[at(1, 5)] == pytest.approx(1.168 * eth)
+    assert source[at(1, 12)] == CURVE_WST and price[at(1, 12)] == pytest.approx(1.169 * eth)   # flip pool dead
+    assert source[at(1, 22)] == CURVE_WST                                                     # flip pool too small
+    assert source[at(2, 5)] == UNI_FLIP                                  # deepest again, and a day earlier too
+    assert source[at(2, 12)] == CURVE_WST  # deep again now, but it could not set the price a day earlier
 
 
-def test_choose_pools_and_pool_values():
-    def row(source, t, price, value, ref="WETH"):
-        return {"kind": "pool", "source": source, "asset": WSTETH, "ref_key": ref, "snapshot_utc": t, "value": price,
-                "value_asset": value, "chosen": False}
+def test_two_sided_value_keeps_drained_pools_and_drops_dead_ones():
+    assert two_sided_value(1.17, 15_000, 20_000, False) == pytest.approx((15_000 * 1.17 + 20_000) / 1.17)
+    assert two_sided_value(2.9e-39, 2.1, 0.0022, False) is None  # at Uniswap's lowest price: asset side worthless
+    assert two_sided_value(3.4e38, 0.03, 11.4, False) is None    # at its highest: the reference side is nothing
+    assert two_sided_value(0.02, 0.0, 0.0, False) is None         # empty
+    assert two_sided_value(None, 10.0, 10.0, False) is None       # no price
+    # rsETH's last pool after April 2026: 952 rsETH and 0.44 wstETH, still trading at 0.70
+    assert two_sided_value(0.699, 952.5, 0.44, False) == pytest.approx((952.5 * 0.699 + 0.44) / 0.699)
+    assert two_sided_value(0.997, 5_000_000, None, True) == 10_000_000  # a metapool's asset side counts twice
+    pool = {"pool": "p1", "asset": WSTETH, "ref_key": "WETH", "underlying": False}
+    dead = {"pool": "p2", "asset": WSTETH, "ref_key": "wstETH", "underlying": False}
+    values = pool_values([(pool, {"price": 1.0, "depth_asset": 10.0, "depth_ref": 20.0}),
+                          (dead, {"price": 2.9e-39, "depth_asset": 2.1, "depth_ref": 0.0022})])
+    assert values == {"p1|" + WSTETH + "|WETH": 30.0}  # the dead pool counts for nothing (it used to count 10^36)
 
-    rows = [row("A", 0, 1.0, 100.0), row("B", 0, 1.0, 50.0),
-            row("A", 86400, 1.0, 10.0), row("B", 86400, 1.0, 60.0),        # A was deeper a day earlier
-            row("A", 2 * 86400, None, 5.0), row("B", 2 * 86400, 1.0, 1.0)]  # A has no price: B, whatever its depth
-    choose_pools(rows)
-    assert [r["source"] for r in rows if r["chosen"]] == ["A", "A", "B"]
-    # Two-sided value at the median price of the asset's pools against each reference; a metapool counts twice.
-    a = {"pool": "p1", "asset": WSTETH, "ref_key": "WETH", "underlying": False}
-    b = {"pool": "p2", "asset": WSTETH, "ref_key": "WETH", "underlying": False}
-    c = {"pool": "p3", "asset": WSTETH, "ref_key": "WETH", "underlying": False}
-    m = {"pool": "p4", "asset": LUSD, "ref_key": "USDC", "underlying": True}
-    values = pool_values([(a, {"price": 1.0, "depth_asset": 10.0, "depth_ref": 20.0}),
-                          (b, {"price": 2.0, "depth_asset": 10.0, "depth_ref": 20.0}),
-                          (c, {"price": 50.0, "depth_asset": 1.0, "depth_ref": 1000.0}),  # quotes far too high
-                          (m, {"price": 0.99, "depth_asset": 7.0, "depth_ref": None})])
-    assert values == {"p1|" + WSTETH + "|WETH": 20.0, "p2|" + WSTETH + "|WETH": 20.0,
-                      "p3|" + WSTETH + "|WETH": 501.0, "p4|" + LUSD + "|USDC": 14.0}
+
+def test_carry_forward_fills_short_gaps_only():
+    times = np.arange(0, 30 * 3600, 3600, dtype=np.int64)
+    x = np.arange(30, dtype=float)
+    x[3:6] = np.nan    # 3 hours
+    x[10:25] = np.nan  # 15 hours
+    out = carry_forward(times, x, 12 * 3600)
+    assert list(out[3:6]) == [2.0, 2.0, 2.0] and list(out[10:22]) == [9.0] * 12 and np.isnan(out[22:25]).all()
 
 
 def test_deploy_blocks_and_settled_reads(settings):
@@ -336,8 +342,8 @@ def test_uniswap_price_orientation():
     assert uniswap_price(sqrt_x96(raw), True, 6, 18) == pytest.approx(1 / 3000)
 
 
-def write_minutes(store, venue, symbol, start, stop, price):
-    times = list(range(start, stop, 60))
+def write_minutes(store, venue, symbol, start, stop, price, hole=None):
+    times = [t for t in range(start, stop, 60) if not (hole and hole[0] <= t < hole[1])]
     store.write(r10_table({"venue": [venue] * len(times), "symbol": [symbol] * len(times),
                            "open_time": [t * 1000 for t in times], "open": [price(t) for t in times],
                            "high": [price(t) for t in times], "low": [price(t) for t in times],
@@ -365,8 +371,8 @@ def write_oracle(store, hidx, prices):
     store.write(tab, store.partition(R05, market="aave_core", month="2024-01"), name="R05")
 
 
-def priced_world(settings, store):
-    s, client, hidx = make_world(settings, store)
+def priced_world(settings, store, flip=False):
+    s, client, hidx = make_world(settings, store, flip=flip)
     build_price_sources(s, client, store, hidx)
     build_onchain_month(s, client, store, hidx, "2024-01")
     build_chainlink_month(s, client, store, hidx, "eth_usd", "2024-01")
@@ -406,7 +412,8 @@ def test_price_checks_pass_then_catch_an_inverted_pool(settings, store):
     report = json.loads((s.reports_dir / "qa" / "chunk5_prices.json").read_text())
     names = {c["check"]: c for c in report["checks"]}
     assert names["every Chainlink feed answers at least every 25 hours, every month"]["pass"]
-    rows = {r["asset"]: r for r in report["tables"]["Market price against the oracle, hours outside named episodes"]}
+    rows = {r["asset"]: r for r in report["tables"][
+        "Market price against the oracle and against the other markets, hours outside named episodes"]}
     assert rows["wstETH"]["methods"].startswith("dex") and rows["PT-sUSDE-25SEP2025"]["methods"].startswith("pt")
     # Inverting the Curve pool's quote (WETH per wstETH read as wstETH per WETH) is a gross error.
     client.register(CURVE_WST, selector("get_dy(int128,int128,uint256)"),
@@ -415,7 +422,7 @@ def test_price_checks_pass_then_catch_an_inverted_pool(settings, store):
     assert not qa.qa_prices(s, store, hidx)
     report = json.loads((s.reports_dir / "qa" / "chunk5_prices.json").read_text())
     failing = [c["check"] for c in report["checks"] if not c["pass"]]
-    assert any("10% or more from the oracle" in c for c in failing)
+    assert any("from the median of its market quotes" in c for c in failing)  # Curve against Uniswap
 
 
 def test_an_hour_whose_reads_failed_as_a_whole_is_read_again(settings, store):
@@ -445,7 +452,7 @@ def test_an_hour_whose_reads_failed_as_a_whole_is_read_again(settings, store):
             if int(r["snapshot_utc"].timestamp()) == target]
     assert dropped == [block] and rows
     # read again in full; only cbBTC's pool, which now fails on its own, has no price
-    assert {r["asset_key"] for r in rows if r["chosen"]} == {"wstETH", "USDC", "USDT", "LUSD"}
+    assert {r["asset_key"] for r in rows if r["kind"] == "pool" and r["value"]} == {"wstETH", "USDC", "USDT", "LUSD"}
     assert [r["failed_reads"] for r in rows if r["asset_key"] == "cbBTC"] == ["price"]
 
 
@@ -537,3 +544,65 @@ def test_a_key_renamed_in_the_config_needs_no_rebuild_of_r11(settings, store):
     times = np.array(hidx.boundaries(hidx.first_unix, hidx.last_unix + 1), dtype=np.int64)
     price, method = UsdPrices(s2, store, times).usd("wstETH2")
     assert method[0] == "dex" and price[0] == pytest.approx(1.169 * 2001.0 * 0.9995)
+
+
+def test_an_outage_of_the_whole_venue_is_carried_over_but_a_gap_in_one_series_fails(settings, store):
+    s, _client, hidx = priced_world(settings, store)
+    start, stop = hidx.first_unix - 3600, hidx.last_unix + 60
+    hole = (to_unix(utc(2024, 1, 1, 16)), to_unix(utc(2024, 1, 1, 21)))  # 5 hours without a candle
+    for symbol, p in (("ETH-USD", 2000.0), ("BTC-USD", 42_000.0), ("USDT-USD", 0.9995)):
+        write_minutes(store, "coinbase", symbol, start, stop, lambda t, p=p: p, hole=hole)
+    assert qa.qa_prices(s, store, hidx)  # the whole of Coinbase was silent: an outage, carried over
+    report = json.loads((s.reports_dir / "qa" / "chunk5_prices.json").read_text())
+    outages = report["tables"][next(k for k in report["tables"] if k.startswith("Venue outages"))]
+    assert outages == [{"venue": "coinbase", "from": "2024-01-01T17:00:00Z", "to": "2024-01-01T21:00:00Z",
+                        "hours": 5}]
+    long_hole = (to_unix(utc(2024, 1, 1, 6)), to_unix(utc(2024, 1, 2, 12)))  # 30 hours: data never downloaded
+    for symbol, p in (("ETH-USD", 2000.0), ("BTC-USD", 42_000.0), ("USDT-USD", 0.9995)):
+        write_minutes(store, "coinbase", symbol, start, stop, lambda t, p=p: p, hole=long_hole)
+    assert not qa.qa_prices(s, store, hidx)
+    for symbol, p in (("BTC-USD", 42_000.0), ("USDT-USD", 0.9995)):
+        write_minutes(store, "coinbase", symbol, start, stop, lambda t, p=p: p, hole=hole)
+    write_minutes(store, "coinbase", "ETH-USD", start, stop, lambda t: 2000.0)  # ETH-USD traded all along
+    assert not qa.qa_prices(s, store, hidx)
+    report = json.loads((s.reports_dir / "qa" / "chunk5_prices.json").read_text())
+    gap = next(c for c in report["checks"] if c["check"].startswith("the series that convert prices"))
+    assert not gap["pass"] and "USDT-USD: 5 hours without a price while the venue traded" in gap["detail"]
+
+
+def test_months_written_by_030_lose_their_ranking_columns_without_new_reads(settings, store):
+    s, client, hidx = make_world(settings, store)
+    build_price_sources(s, client, store, hidx)
+    assert build_onchain_month(s, client, store, hidx, "2024-01")["status"] == "built"
+    path = store.partition(R11, month="2024-01")
+    manifest = store.manifest(path)
+    old = store.read(path)
+    old = old.append_column("value_asset", pa.array([None] * old.num_rows, pa.float64()))
+    old = old.append_column("chosen", pa.array([False] * old.num_rows))
+    store.write(old, path, name="R11_onchain_prices", params={**manifest["params"], "context_hours": 0},
+                inputs=[store.root / i["path"] for i in manifest["inputs"]])
+    sent = []
+    client.eth_call_many = lambda calls: sent.append(calls)
+    out = build_onchain_month(s, client, store, hidx, "2024-01")
+    assert out["status"].startswith("rewritten") and not sent
+    new = store.manifest(path)
+    assert "chosen" not in new["columns"] and "value_asset" not in new["columns"]
+    assert new["params"]["ranking_removed"] == "0.3.1" and "context_hours" not in new["params"]
+    assert {k: new["params"][k] for k in ("first_boundary", "last_boundary", "n_boundaries", "sources_sha256")} == {
+        k: manifest["params"][k] for k in ("first_boundary", "last_boundary", "n_boundaries", "sources_sha256")}
+    assert build_onchain_month(s, client, store, hidx, "2024-01")["status"] == "skipped (complete)" and not sent
+
+
+def test_a_dry_run_of_the_search_reports_what_would_change_and_writes_nothing(settings, store, monkeypatch):
+    s, client, hidx = make_world(settings, store)
+    build_price_sources(s, client, store, hidx)
+    pools_path = store.file(*POOLS_FILE)
+    before = pools_path.read_bytes()
+    same = build_price_sources(s, client, store, hidx, dry_run=True)
+    assert same["dry_run"] and not (same["would_add"] or same["would_drop"] or same["would_change"])
+    assert same["r11_months_read_again"] == 0
+    monkeypatch.setitem(BALANCES, (WETH, UNI_WST), 0.0001)  # the Uniswap pool loses its WETH: one-sided
+    out = build_price_sources(s, client, store, hidx, dry_run=True)
+    assert len(out["would_drop"]) == 1 and UNI_WST in out["would_drop"][0] and not out["would_add"]
+    assert out["r11_months_read_again"] == 1 and out["from_month"] == "2024-01"
+    assert pools_path.read_bytes() == before

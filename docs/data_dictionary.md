@@ -1,6 +1,6 @@
 # Data dictionary (chunks 1 to 5)
 
-Every table built by version 0.3.0, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.3.1, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -526,7 +526,7 @@ One row per candidate: a pool quoting an asset against one reference token · ke
 | `asset_decimals`, `ref_decimals` | int32 | Token decimals |
 | `quote_amount` | string | Amount of the asset (smallest units) priced with `get_dy` |
 | `deploy_block` | int64 | Its first block with code, or the first block of the day before the first price hour if it existed then |
-| `max_share` | float64 | Largest share of its asset's deepest candidate's two-sided value at the sample hours |
+| `max_share` | float64 | Largest share of its asset's deepest candidate's two-sided value at the sample hours (balance of the asset plus balance of the reference at the pool's own price; zero while the pool does not hold both tokens) |
 | `kept` | bool | Read every hour: `max_share` at least `keep_share` (5%) and a price found |
 
 ### `registry/pendle_markets.parquet`
@@ -569,13 +569,13 @@ One row per source and boundary, from 1 September 2023 · key (`snapshot_utc`, `
 | `fee` | int32 | | Uniswap v3 fee tier (100 = 0.01%) |
 | `value` | float64 | | Pools: reference tokens per asset (Uniswap: marginal price; Curve: `get_dy` for `quote_amount`, after the pool's fee). Rates: underlying per token. PTs: market asset per PT. Null when the read failed or, for a PT, the market had no rate yet |
 | `raw` | string | integer | What `value` came from: `sqrtPriceX96`, the `get_dy` output, the rate or ratio, or `lastLnImpliedRate` (10^18 = 1) |
-| `depth_asset`, `depth_ref` | float64 | whole tokens | Pools: the pool's balance of the asset and of the reference token at B(T) (null for a metapool's reference side) |
-| `value_asset` | float64 | units of the asset | Pools: two-sided value, `depth_asset` + `depth_ref` ÷ the median `value` of the asset's pools against that reference that hour; a metapool: 2 × `depth_asset` |
-| `chosen` | bool | | Pools: the asset's DEX price this hour, the pool with the largest `value_asset` 24 hours earlier among those with a price |
+| `depth_asset`, `depth_ref` | float64 | whole tokens | Pools: the pool's balance of the asset and of the reference token at B(T) (null for a metapool's reference side). Which pool sets an asset's price is decided from these and `value` in `prices_usd` (docs/pipeline.md, chunk 5) |
 | `failed_reads` | string | | `price`, `asset_bal`, `ref_bal`, `rate`, `ratio` (an adapter's ratio), `pendle`: reads without a value after the retries, including reads the chain reverted (a drained pool's `get_dy`); null when all succeeded |
 
 Manifest `params`: `first_boundary`, `last_boundary`, `n_boundaries`, `sources_sha256` (the sources read),
-`rows`, `failed_rows`, `context_hours` (hours of the day before, read to rank pools and then dropped).
+`rows`, `failed_rows`. Months written by 0.3.0 also had `value_asset` and `chosen` columns (a read-time
+ranking of pools, wrong where a pool had died) and `context_hours`; 0.3.1 rewrites them without these,
+with no new reads, and records `ranking_removed: 0.3.1`.
 
 ### `raw/R11_chainlink_answers/feed=<key>/month=YYYY-MM/part-0.parquet`
 

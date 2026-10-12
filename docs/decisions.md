@@ -20,10 +20,10 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 10 Oct 2026 | Data collection, part 1: R8 | DSR changes come from the Pot's anonymous LogNote records, and every change in R8 is checked against the contract at its block | The Pot predates named events; LogNote is what it emits |
 | 10 Oct 2026 | Data collection, part 1: R9 | R9 also covers the D3M that supplies USDS to Aave Prime, the Liquidity Layer's aToken balances in any Aave-family market (not only SparkLend), and the savings rates every hour | The intermediated share (secondary heterogeneity) is needed in every pool; hourly rates check R8 |
 | 11 Oct 2026 | Data collection, part 1: R11 | DEX prices are read from pool state at B(T) every hour (Uniswap v3 `slot0`, the marginal price; Curve `get_dy` for a small amount), not computed from swap logs; PT prices likewise come from each Pendle market's implied rate after its last swap, read with `eth_call` | A price at every boundary, also in hours without a swap, at the same block as every other state variable, for a few bundles of reads an hour instead of every swap in every pool. Depegs within an hour are timed in chunk 9 from 5-minute reads of the shock hours |
-| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools with a price that hour, the one that held the most two-sided value (both balances, in units of the asset) 24 hours earlier. Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day |
+| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools that hold both of their tokens (each side at least 0.01% of the pool's value at its own price) and at least $10,000, the one that held the most, in dollars, 24 hours earlier (amended 12 Oct 2026, 0.3.1). Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day. A pool emptied on one side, or left at the edge of its price range, quotes a price no trade could get, and a dust pool's price goes stale |
 | 11 Oct 2026 | Data collection, part 1: R11 | Exchange rates are read for every rate-bearing asset in the markets (13 tokens through their own getter, 5 through Aave's ratio adapters), not only wstETH, weETH, rsETH and sUSDe; Chainlink answers are kept for nine core feeds (ETH, BTC, USDC, USDT, DAI, LINK and stETH in dollars; stETH in ether; WBTC in bitcoin) | Every staking and yield token that backs debt needs its fundamental value. The protocols' own oracle prices are already in R5 and R7 every hour; the feeds kept date the reference prices |
 | 11 Oct 2026 | Data collection, part 1: R10, R11 | Prices start on 1 September 2023, a month before the hourly state | D5's 24-hour windows need prices before the first hour of R5 |
-| 11 Oct 2026 | Checks: prices | "No gap over an hour" gates the two series that turn other exchange prices into dollars (Coinbase USDT-USD, Binance BTCUSDT), and ETH, WBTC, USDC and USDT must have a dollar price at every hour by any route; other pairs' gaps are reported. "Binance and Coinbase within 0.5%" must hold in 99.9% of the hours outside named episodes, each episode padded by 24 hours after its end. Added: every asset with $25m or more supplied is compared with the protocols' oracle | Coinbase publishes no candle for a minute without trades, so thin pairs have quiet hours; a single bad print or outage on one venue should show in the report without stopping the pipeline. The oracle comparison catches a wrong pool, an inverted price or wrong decimals |
+| 11 Oct 2026 | Checks: prices | "No gap over an hour" gates the two series that turn other exchange prices into dollars (Coinbase USDT-USD, Binance BTCUSDT), except during an outage of the whole venue of at most 24 hours, over which the conversion rate is carried (12 hours at most); ETH, WBTC, USDC and USDT must have a dollar price at every hour by any route; other pairs' gaps are reported. "Binance and Coinbase within 0.5%" must hold in 99.9% of the hours outside named episodes, each episode padded by 24 hours after its end. Added: every asset with $25m or more supplied must agree with its other market quotes (10%) and stay within a factor of two of the protocols' oracle; nearer distances from the oracle are reported, not gated (amended 12 Oct 2026) | Coinbase publishes no candle for a minute without trades, and had two outages in the window; a single bad print on one venue should show in the report without stopping the pipeline. Oracles lag depegs and some go stale, so the gate on data errors compares markets with each other, and the oracle only for gross errors |
 
 ## Further choices (no change to the design)
 
@@ -123,11 +123,26 @@ fail if the D3M hub names a pool other than the configured one at any hour (a re
 to the config).
 
 **Prices: what a pool's size means (chunk 5).** A pool's two-sided value is its balance of the asset plus
-its balance of the reference token at the median price of the asset's pools against that reference (so a
-pool quoting far off cannot look deeper than it is). A Curve metapool holds the base pool's LP token rather
-than the reference, so its asset side counts twice. For Uniswap v3 the balances include liquidity outside
-the current range: the value measures a pool's size, which is all the ranking needs, not its depth at the
-current price.
+its balance of the reference token at the pool's own price, and counts only while the pool holds both
+tokens (each side at least 0.01% of the whole); it is ranked in dollars, at the reference token's dollar
+price. A Curve metapool holds the base pool's LP token rather than the reference, so its asset side counts
+twice. For Uniswap v3 the balances include liquidity outside the current range: the value measures a
+pool's size, which is all the ranking needs, not its depth at the current price.
+
+**Prices: the pool choice was wrong in 0.3.0 (found 12 Oct 2026).** 0.3.0 valued a pool's reference side at
+the median price of the asset's pools against that reference. Where a pool was the only one against its
+reference, the median was its own price, so a pool that had died at the bottom of Uniswap's price range
+(10^-39 of the true price) looked like the deepest pool there was: weETH's pool against wstETH held 2 weETH
+and 0.002 wstETH and counted as 7 × 10^35 weETH. The first full `qa prices` found weETH priced at 8 × 10^-36
+dollars after 21 April 2026, tETH at 7 × 10^41, FXS at 7 × 10^-36 and BTC.b from two empty Curve pools. In
+0.3.1 the choice moved from R11 to `prices_usd`, with the two tests above (both tokens held, $10,000 at
+least); the reads in R11 were right and are kept. The same valuation also shaped which pools discovery
+kept, so `price-sources --dry-run` reports whether the corrected rule would keep other pools.
+
+**Prices: exchange outages.** Coinbase published no candle for any product from about 16:00 to 21:00 UTC on
+25 October 2025 and from 01:16 to 07:50 UTC on 8 May 2026; neither gap lines up with the 300-minute pages
+the candles are requested in, so they are the venue's, not the download's. Prices that need USDT-USD
+carry its last value over such a gap (12 hours at most).
 
 **Prices: Curve quotes include the fee.** `get_dy` returns what a trade would receive after the pool's fee,
 typically 0.01% to 0.04% in stablecoin and ether pools, so a Curve price sits below the mid price by about
@@ -189,6 +204,12 @@ out of the agreement checks: no price is changed or dropped because of them.
   OSF Storage allows 5 GB for a private project and 50 GB for a public one; depositing the R-tables
   without `source/` (which the code rebuilds) may fit, otherwise the data go to a data repository linked
   from OSF. To decide after the full run, when the sizes are known.
+* **Staking tokens whose liquidity left the venues searched (chunk 5).** By 2026 the Uniswap v3 and Curve
+  pools found for ezETH and osETH hold a few thousand dollars at most, and rsETH's last deep pool (against
+  wstETH) emptied in the summer; their liquidity sits on venues not searched (Balancer, probably Uniswap
+  v4). Under the $10,000 floor they then have no DEX price. Whether to add those venues, as a separate raw
+  table so R11 need not be read again, is to decide once the full `qa prices` shows how many hours of
+  material assets are affected.
 * **Hours without a market price (chunk 9).** The design falls back to Aave's oracle for PTs. For another
   asset with no exchange price, no DEX pool and no rate in some hour, D5 can either use the oracle (keeping
   the asset in S1 without a market discount) or leave the hour's return missing. To settle when D5 is built,

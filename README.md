@@ -4,11 +4,11 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.3.0 (11 October 2026).** Chunks 1 to 5 of 12 are written and pass 77 offline tests
+**Status, version 0.3.1 (12 October 2026).** Chunks 1 to 5 of 12 are written and pass 81 offline tests
 (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX pools and exchange files; no
 network). Chunks 1 to 4 have been run against Ethereum up to September 2026 (from January 2023; chunk 4
-from August 2022) and pass their checks; chunk 5 (prices) is ready to run. Chunks 6 to 12 are planned in
-[docs/pipeline.md](docs/pipeline.md).
+from August 2022) and pass their checks; chunk 5 (prices) has been run and its checks are being settled.
+Chunks 6 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -16,7 +16,7 @@ from August 2022) and pass their checks; chunk 5 (prices) is ready to run. Chunk
 | 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
 | 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass |
-| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (DEX pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Written, not yet run |
+| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (DEX pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run; checks being settled |
 | 6 to 12 | Transactions and labels, ledger, panels, checks, analysis | R12 to R19, D1 to D9 | Planned |
 
 ## Contents
@@ -38,7 +38,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 77 offline tests, a few seconds, no network
+make test         # 81 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fourteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -179,7 +179,7 @@ with its manifest, and months whose manifest matches the request are skipped.
 uncommitted changes, so commit each version before running it:
 
 ```bash
-git add -A && git commit -m "ch1runs 0.3.0"
+git add -A && git commit -m "ch1runs 0.3.1"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
@@ -290,7 +290,7 @@ fails; `qa all` skips the checks of chunks 4 and 5 until they have data.
 | 3 | core reads succeed; utilisation within [0, 1.05]; normalised income at least the stored index; every active reserve priced |
 | 4, Compound v3 | as chunk 2 for the logs (the gap rule gating only continuously busy markets); every collateral in the events read hourly; every read succeeds; one row per market and hour; utilisation, reserves and both rates equal what the contract's own formulas give (exactly); indexes never fall; collateral rows only ever added |
 | 4, Sky | every rate change confirmed by the contract; every daily move since August 2022 and every hourly move since October 2023 matched by a logged change; vault and balance reads succeed; the D3M hub uses the configured pools; each vault type's debt sits in its configured vault |
-| 5 | no gap of an hour in the series that turn prices into dollars, and a dollar price for ETH, WBTC, USDC and USDT at every hour; Binance and Coinbase within 0.5% in 99.9% of hours outside named episodes; every asset with $25m supplied configured, priced in 99% of hours, and not 10% from the oracle in more than 0.1% of hours; exchange-traded assets and stablecoins within 1% of the oracle at the median; every R11 month present with at most 5% failed reads; every Chainlink feed answering at least every 25 hours |
+| 5 | a price at every hour in the series that turn prices into dollars (venue outages of up to a day excepted), and a dollar price for ETH, WBTC, USDC and USDT at every hour; Binance and Coinbase within 0.5% in 99.9% of hours outside named episodes; every asset with $25m supplied configured, priced in 99% of hours, within 10% of its other market quotes and within a factor of two of the oracle in all but 0.1% of hours; exchange-traded assets and stablecoins within 1% of the oracle at the median; every R11 month present with at most 5% failed reads; every Chainlink feed answering at least every 25 hours |
 
 These checks gate the next chunk. The reconciliation checks in the design (supply, indexes, spare cash,
 coverage against BigQuery, published figures) need later chunks and are listed in
@@ -323,7 +323,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.3.0`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.3.1`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a

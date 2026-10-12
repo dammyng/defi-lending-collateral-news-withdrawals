@@ -10,8 +10,11 @@ confirmatory outcome stays blind until registration (gate G2).
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import logging
+import math
+import warnings
 from collections import Counter, defaultdict
 from decimal import Decimal, getcontext
 from itertools import pairwise
@@ -661,13 +664,16 @@ CORE_REFERENCES = ("WETH", "WBTC", "USDC", "USDT")
 EXCHANGE_TOLERANCE = 0.005   # Binance and Coinbase, outside named episodes (design, checks table) ...
 EXCHANGE_QUANTILE = 0.999    # ... in this share of hours: single prints on one venue are not data errors
 ORACLE_TOLERANCE = 0.01      # market and oracle prices, outside named episodes (design, checks table)
-GROSS_ERROR = 0.10           # a market price this far from the oracle outside episodes points to a data error ...
-GROSS_SHARE = 0.001          # ... when it happens in more than this share of an asset's hours
+GROSS_ERROR = 0.10           # reported: hours a market price is this far from the oracle (stale feeds, depegs)
+MARKET_TOLERANCE = 0.10      # gated: the market price against the median of the asset's other market quotes ...
+ORACLE_FACTOR = math.log(2)  # ... and against the oracle, by a factor of two (wrong units, a dead pool) ...
+GROSS_SHARE = 0.001          # ... in at most this share of the hours outside named episodes
 MATERIAL_USD = 25e6          # assets that ever had this much supplied (all markets together) are gated
 COVERAGE_SHARE = 0.99
 FAILED_ROWS_SHARE = 0.05     # R11 rows with a failed read, in any month
 CHAINLINK_MAX_GAP_HOURS = 25  # the slowest core feeds answer at least every 24 hours
 WORST_HOURS = 5
+MAX_OUTAGE_HOURS = 24        # a venue silent for longer than this is more likely data never downloaded
 
 
 def _episode_mask(settings, times: np.ndarray) -> np.ndarray:
@@ -699,16 +705,75 @@ def _deviation_stats(market: np.ndarray, reference: np.ndarray, usable: np.ndarr
     ok = usable & ~np.isnan(market) & ~np.isnan(reference) & (market > 0) & (reference > 0)
     if not ok.any():
         return {"hours": 0, "within": "", "median_dev": "", "q999_dev": "", "worst_dev": "", "worst_hour": "",
-                "beyond_10pct": "", "_worst": 0.0, "_median": 0.0, "_q": 0.0, "_gross": 0.0,
-                "_dev": np.array([]), "_t": np.array([], dtype=np.int64)}
+                "beyond_10pct": "", "beyond_2x": "", "_worst": 0.0, "_median": 0.0, "_q": 0.0, "_gross": 0.0,
+                "_factor2": 0.0, "_dev": np.array([]), "_t": np.array([], dtype=np.int64)}
     dev = np.abs(np.log(market[ok] / reference[ok]))
     k = int(np.argmax(dev))
     q = float(np.quantile(dev, EXCHANGE_QUANTILE))
     gross = float(np.mean(dev > GROSS_ERROR))
+    factor2 = float(np.mean(dev >= ORACLE_FACTOR))
     return {"hours": int(ok.sum()), "within": f"{float(np.mean(dev <= tolerance)):.2%}",
             "median_dev": f"{float(np.median(dev)):.3%}", "q999_dev": f"{q:.2%}", "worst_dev": f"{float(dev[k]):.2%}",
-            "worst_hour": iso(int(times[ok][k])), "beyond_10pct": f"{gross:.2%}", "_worst": float(dev[k]),
-            "_median": float(np.median(dev)), "_q": q, "_gross": gross, "_dev": dev, "_t": times[ok]}
+            "worst_hour": iso(int(times[ok][k])), "beyond_10pct": f"{gross:.2%}", "beyond_2x": f"{factor2:.2%}",
+            "_worst": float(dev[k]), "_median": float(np.median(dev)), "_q": q, "_gross": gross, "_factor2": factor2,
+            "_dev": dev, "_t": times[ok]}
+
+
+def to_unix_iso(text: str) -> int:
+    return to_unix(dt.datetime.fromisoformat(text.replace("Z", "+00:00")))
+
+
+def _spans(times: np.ndarray, flags: dict[str, np.ndarray]) -> list[dict[str, Any]]:
+    """Runs of consecutive flagged hours, by key."""
+    out = []
+    for key in sorted(flags):
+        hours = np.flatnonzero(flags[key])
+        if not len(hours):
+            continue
+        breaks = np.flatnonzero(np.diff(hours) > 1)
+        for lo, hi in zip(np.r_[0, breaks + 1], np.r_[breaks, len(hours) - 1], strict=True):
+            out.append({"venue": key, "from": iso(int(times[hours[lo]])), "to": iso(int(times[hours[hi]])),
+                        "hours": int(hi - lo + 1)})
+    return out
+
+
+def _market_split(usd, key: str, price: np.ndarray, method: np.ndarray, usable: np.ndarray) -> dict[str, Any]:
+    """How often the market price is MARKET_TOLERANCE or more from the median of the asset's market quotes, in the
+    usable hours with at least two quotes."""
+    quotes = usd.market_quotes(key)
+    if len(quotes) < 2:
+        return {"hours": 0, "share": 0.0, "share_text": ""}
+    n = np.sum(~np.isnan(quotes), axis=0)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        centre = np.nanmedian(quotes, axis=0)
+    hours = usable & (n >= 2) & np.isin(method, ["exchange", "dex"]) & (price > 0) & (centre > 0)
+    if not hours.any():
+        return {"hours": 0, "share": 0.0, "share_text": ""}
+    share = float(np.mean(np.abs(np.log(price[hours] / centre[hours])) >= MARKET_TOLERANCE))
+    return {"hours": int(hours.sum()), "share": share, "share_text": f"{share:.2%}"}
+
+
+def _dex_rows(usd, key: str, times: np.ndarray) -> list[dict[str, Any]]:
+    """The pools that set an asset's DEX price, with their share of the hours it has one."""
+    cands, chosen, _quote = usd.dex_detail(key)
+    if not cands:
+        return []
+    priced = chosen >= 0
+    seen = np.zeros(len(times), dtype=bool)
+    for c in cands:
+        seen |= ~np.isnan(c["price"])
+    out = []
+    counts = Counter(chosen[priced].tolist())
+    switches = int(np.sum(np.diff(chosen[priced]) != 0)) if priced.sum() > 1 else 0
+    for i, n in counts.most_common(3):
+        c = cands[i]
+        out.append({"asset": key, "pool": f"{c['venue']} {c['source']}", "against": c["ref"],
+                    "share_of_priced_hours": f"{n / priced.sum():.1%}"})
+    out.append({"asset": key, "pool": "(any pool)", "against": "",
+                "share_of_priced_hours": f"priced in {priced.sum() / max(1, seen.sum()):.1%} of the hours a pool was "
+                                         f"read; {switches} changes of pool"})
+    return out
 
 
 def _supplied_max_usd(store, extra: dict[tuple[str, int], float] | None = None) -> dict[str, float]:
@@ -784,37 +849,53 @@ def qa_prices(settings, store, hour_index) -> bool:
     checks: list[dict[str, Any]] = []
     tables: dict[str, list[dict]] = {}
 
-    # -- R10: gaps, between stored minutes and at the window's hours (a series that starts late or stops early)
+    # -- R10: hours without a price; an hour in which every product of a venue has none is the venue's outage
+    missing_by = {(p.venue, p.symbol): np.isnan(usd.closes.at_boundaries(p.venue, p.symbol))
+                  for p in settings.prices.pairs}
+    outage = {v: np.logical_and.reduce([m for (venue, _s), m in missing_by.items() if venue == v])
+              for v in {p.venue for p in settings.prices.pairs}}
+    outages = _spans(times, outage)
+    for o in outages:  # a silence of more than a day is not an outage
+        if o["hours"] > MAX_OUTAGE_HOURS:
+            outage[o["venue"]][(times >= to_unix_iso(o["from"])) & (times <= to_unix_iso(o["to"]))] = False
+    outages = [o for o in outages if o["hours"] <= MAX_OUTAGE_HOURS]
     gap_rows = []
     for p in settings.prices.pairs:
         row = _gap_summary(store, p.venue, p.symbol, usd.closes)
-        missing = np.isnan(usd.closes.at_boundaries(p.venue, p.symbol))
+        missing = missing_by[(p.venue, p.symbol)]
+        own = missing & ~outage[p.venue]
         row["hours_without_price"] = int(missing.sum())
-        row["first_hour_without"] = iso(int(times[missing][0])) if missing.any() else ""
+        row["of_which_venue_outage"] = int((missing & outage[p.venue]).sum())
+        row["first_hour_without"] = iso(int(times[own][0])) if own.any() else ""
+        row["_own"] = int(own.sum())
         gap_rows.append(row)
     # the series that turn other exchange prices into dollars (`dollar_conversion` in config/prices.yaml)
     conversion = {(c.venue, c.symbol) for c in settings.prices.dollar_conversion.values() if c is not None}
     gated = [r for r in gap_rows if (r["venue"], r["symbol"]) in conversion]
-    bad_gaps = [r for r in gated if r["minutes"] == 0 or r["max_gap_minutes"] >= 60 or r["months_without_file"]
-                or r["hours_without_price"]]
+    bad_gaps = [r for r in gated if r["minutes"] == 0 or r["months_without_file"] or r["_own"]]
     detail = ""
     if bad_gaps:
         b = bad_gaps[0]
-        detail = (f" (first: {b['venue']} {b['symbol']}: {b['hours_without_price']} hours without a price"
-                  + (f", from {b['first_hour_without']}" if b["first_hour_without"] else "")
-                  + f"; longest gap {b['max_gap_minutes']} minutes"
-                  + (f" from {b['gap_from']}" if b["gap_from"] else "") + ")")
-    checks.append({"check": "the series that convert prices into dollars have no gap of an hour or more, and a price "
-                            "at every hour of the window",
-                   "pass": bool(gated) and not bad_gaps, "detail": f"{len(bad_gaps)} of {len(gated)} series" + detail})
+        detail = (f" (first: {b['venue']} {b['symbol']}: {b['_own']} hours without a price while the venue traded"
+                  + (f", from {b['first_hour_without']}" if b["first_hour_without"] else "") + ")")
+    checks.append({"check": "the series that convert prices into dollars have a price at every hour of the window, "
+                            f"except while their whole venue published none (for {MAX_OUTAGE_HOURS} hours at most)",
+                   "pass": bool(gated) and not bad_gaps,
+                   "detail": f"{len(bad_gaps)} of {len(gated)} series" + detail
+                             + (f"; {len(outages)} venue outages, listed below" if outages else "")})
+    for r in gap_rows:
+        r.pop("_own")
+    tables["Venue outages: hours in which no product of the venue has a price (prices carried up to 12 hours)"] = \
+        outages
     core = []
     for key in CORE_REFERENCES:
         if key in settings.prices.assets:
             missing = np.isnan(usd.usd(key)[0])
             if missing.any():
                 core.append(f"{key} ({int(missing.sum())} hours, first {iso(int(times[missing][0]))})")
-    checks.append({"check": f"{', '.join(CORE_REFERENCES)} have a dollar price at every hour (from an exchange or, "
-                            "failing that, a DEX pool)", "pass": not core, "detail": "; ".join(core) or "every hour"})
+    checks.append({"check": f"{', '.join(CORE_REFERENCES)} have a dollar price at every hour (from an exchange, a "
+                            "conversion rate carried over an outage of up to 12 hours, or a DEX pool)",
+                   "pass": not core, "detail": "; ".join(core) or "every hour"})
     tables["Exchange series (R10)"] = gap_rows
 
     # -- R10: Binance against Coinbase
@@ -847,6 +928,7 @@ def qa_prices(settings, store, hour_index) -> bool:
     supplied = _supplied_max_usd(store, comet_supplied)
     universe = store.read(store.file(*ASSETS_FILE)).to_pylist()
     rows, gross, gross_minor, biased, uncovered, unconfigured, worst_rows = [], [], [], [], [], [], []
+    split, split_minor, dex_rows = [], [], []
     for a in universe:
         material = supplied.get(a["asset"], 0.0) >= MATERIAL_USD
         if a["class"] is None:
@@ -860,12 +942,17 @@ def qa_prices(settings, store, hour_index) -> bool:
         coverage = float(np.mean(priced[listed])) if listed.any() else (1.0 if priced.any() else 0.0)
         stats = _deviation_stats(price, ref, usable, times, ORACLE_TOLERANCE)
         methods = Counter(m for m in method[priced]) if priced.any() else Counter()
+        markets = _market_split(usd, a["key"], price, method, usable)
         rows.append({"asset": a["key"], "class": a["class"], "material": "yes" if material else "",
                      "max_supplied_usd_m": round(supplied.get(a["asset"], 0) / 1e6), "priced_share": f"{coverage:.1%}",
                      "methods": ", ".join(f"{k} {v}" for k, v in methods.most_common()),
-                     **{k: v for k, v in stats.items() if not k.startswith("_")}})
-        if stats["_gross"] > GROSS_SHARE:
-            (gross if material else gross_minor).append(f"{a['key']} ({stats['_gross']:.2%} of hours)")
+                     **{k: v for k, v in stats.items() if not k.startswith("_")},
+                     "hours_with_2_quotes": markets["hours"], "apart_from_other_markets": markets["share_text"]})
+        dex_rows += _dex_rows(usd, a["key"], times)
+        if stats["_factor2"] > GROSS_SHARE:
+            (gross if material else gross_minor).append(f"{a['key']} ({stats['_factor2']:.2%} of hours)")
+        if markets["share"] > GROSS_SHARE:
+            (split if material else split_minor).append(f"{a['key']} ({markets['share']:.2%} of hours)")
         if stats["_gross"] > 0:
             top = np.argsort(-stats["_dev"], kind="stable")[:WORST_HOURS]
             for k in top:
@@ -885,15 +972,21 @@ def qa_prices(settings, store, hour_index) -> bool:
          "detail": ", ".join(unconfigured) or "all configured"},
         {"check": f"those assets have a market price in at least {COVERAGE_SHARE:.0%} of the hours the oracle prices "
                   "them", "pass": not uncovered, "detail": "; ".join(uncovered) or "all covered"},
-        {"check": f"no such asset's market price is {GROSS_ERROR:.0%} or more from the oracle in more than "
-                  f"{GROSS_SHARE:.1%} of the hours outside named episodes (a wrong pool, an inverted price or wrong "
-                  "decimals)", "pass": not gross,
+        {"check": f"no such asset's market price is {MARKET_TOLERANCE:.0%} or more from the median of its market "
+                  f"quotes (exchanges and pools) in more than {GROSS_SHARE:.1%} of the hours outside named episodes "
+                  "with two quotes or more (a stale or broken pool)", "pass": not split,
+         "detail": ("; ".join(split) or "none")
+                   + (f"; smaller assets beyond it (not gated): {'; '.join(split_minor)}" if split_minor else "")},
+        {"check": f"no such asset's market price is half or twice its oracle price or further in more than "
+                  f"{GROSS_SHARE:.1%} of the hours outside named episodes (wrong units, an inverted price, a dead "
+                  "pool); smaller distances are listed, not gated, since oracles lag depegs", "pass": not gross,
          "detail": ("; ".join(gross) or "none")
                    + (f"; smaller assets beyond it (not gated): {'; '.join(gross_minor)}" if gross_minor else "")},
         {"check": f"those that are exchange-priced or stablecoins: median distance from the oracle under "
                   f"{ORACLE_TOLERANCE:.0%}", "pass": not biased, "detail": ", ".join(biased) or "all"},
     ]
-    tables["Market price against the oracle, hours outside named episodes"] = rows
+    tables["Market price against the oracle and against the other markets, hours outside named episodes"] = rows
+    tables["DEX price sources: the pools that set each asset's price"] = dex_rows
     tables[f"Hours furthest from the oracle (up to {WORST_HOURS} an asset, assets with any hour beyond "
            f"{GROSS_ERROR:.0%})"] = worst_rows
 

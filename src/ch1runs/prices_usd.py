@@ -4,9 +4,14 @@ Used by `qa prices` now and by D5 (chunk 9). The price at boundary T is the clos
 ends at T (the bar opening at T - 60 s), or of the latest minute in the hour before T; on-chain prices
 are read at B(T). An asset's market price comes, in this order, from:
 
-1. an exchange (its Binance pair, else its Coinbase product), converted into dollars;
-2. the DEX pool chosen for that hour (`chosen` in R11: the deepest a day earlier among those with a price)
-   times the dollar price of the pool's reference token;
+1. an exchange (its Binance pair, else its Coinbase product), converted into dollars; a conversion rate
+   (USDT or BTC into dollars) is carried over a gap of at most 12 hours, the length of the exchange
+   outages seen in the window;
+2. one DEX pool, times the dollar price of the pool's reference token. A pool can set the price only if it
+   holds both of its tokens (each side at least 0.01% of its value at its own price) and at least $10,000
+   in all; among those, the one that held the most (in dollars) 24 hours earlier sets it, else the deepest
+   now. Ranking on the day before keeps a pool that sellers are draining as the price source during a run;
+   the two tests keep out pools left at the edge of their price range, emptied, or too small to trade;
 3. for a Pendle principal token, its price in the market's asset times that asset's dollar price;
 4. for a yield token, its exchange rate times its underlying's dollar price; for a pegged token, its peg.
 
@@ -22,11 +27,25 @@ import numpy as np
 import pyarrow.compute as pc
 
 from ch1runs.prices_cex import R10
-from ch1runs.prices_onchain import ASSETS_FILE, NATIVE, R11
+from ch1runs.prices_onchain import ASSETS_FILE, CHOICE_LAG_SECONDS, NATIVE, POOLS_FILE, R11, TWO_SIDED_SHARE
 from ch1runs.state import TABLE as R05
 from ch1runs.util import unix_seconds
 
 LOOKBACK_SECONDS = 3600
+MIN_POOL_USD = 10_000.0           # a pool smaller than this (both sides, at its own price) sets no price
+CONVERSION_CARRY_SECONDS = 12 * 3600
+
+
+def carry_forward(times: np.ndarray, x: np.ndarray, seconds: int) -> np.ndarray:
+    """`x` with each missing value replaced by the last one before it, if that is at most `seconds` older."""
+    valid = ~np.isnan(x)
+    last = np.where(valid, np.arange(len(x)), -1)
+    np.maximum.accumulate(last, out=last)
+    fill = ~valid & (last >= 0)
+    fill[fill] &= times[fill] - times[last[fill]] <= seconds
+    out = x.copy()
+    out[fill] = x[last[fill]]
+    return out
 
 
 def _positions(times: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -110,54 +129,113 @@ class UsdPrices:
         self._key_of[NATIVE] = "ETH"
         self._key_of.update({address: k for k, (address, _dec) in p.references.items()})
         self._key_of.update({a.address: k for k, a in p.assets.items()})
-        self._pool: dict[str, dict[str, np.ndarray]] = defaultdict(dict)  # key -> ref key -> price in ref units
+        pools = store.file(*POOLS_FILE)
+        self._metapool = {(r["pool"], r["asset"], r["ref_key"]): bool(r["underlying"]) for r in
+                          (store.read(pools, columns=["pool", "asset", "ref_key", "underlying"]).to_pylist()
+                           if pools.is_file() else [])}
+        self._pools: dict[str, list[dict]] = defaultdict(list)  # key -> candidates, each with hourly arrays
         self._rate: dict[str, np.ndarray] = {}
         self._pt: dict[str, tuple[np.ndarray, str | None]] = {}
         self._load_r11()
         self._usd: dict[str, tuple[np.ndarray, np.ndarray]] = {}
+        self._dex_detail: dict[str, tuple[list[dict], np.ndarray, np.ndarray]] = {}
+        lagged = self.times - CHOICE_LAG_SECONDS
+        j = np.searchsorted(self.times, lagged)
+        has = j < len(self.times)
+        has[has] &= self.times[j[has]] == lagged[has]
+        self._lag_from, self._lag_to = j[has], np.flatnonzero(has)
 
     def _series(self) -> np.ndarray:
         return np.full(len(self.times), np.nan)
 
+    def _key(self, address, stored):
+        return self._key_of.get(address, stored) if address else stored
+
     def _load_r11(self) -> None:
-        cols = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "ref", "ref_key", "value", "chosen"]
+        cols = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "source", "ref", "ref_key", "value",
+                "depth_asset", "depth_ref"]
+        index: dict[tuple, dict] = {}
         for path in self.store.files(R11):
             tab = self.store.read(path, columns=cols)
-            keep = pc.or_(pc.fill_null(tab.column("chosen"), False), pc.not_equal(tab.column("kind"), "pool"))
-            tab = tab.filter(pc.and_(keep, pc.is_valid(tab.column("value"))))
-            if tab.num_rows == 0:
-                continue
             idx, ok = _positions(self.times, unix_seconds(tab.column("snapshot_utc")))
-            value = tab.column("value").to_numpy(zero_copy_only=False)
-            kind = np.asarray(tab.column("kind").to_pylist(), dtype=object)
-            key = np.asarray([self._key_of.get(a, k) for a, k in zip(tab.column("asset").to_pylist(),
-                                                                     tab.column("asset_key").to_pylist(), strict=True)],
-                             dtype=object)
-            ref = np.asarray([self._key_of.get(a, k) if a else k for a, k in zip(tab.column("ref").to_pylist(),
-                                                                                tab.column("ref_key").to_pylist(),
-                                                                                strict=True)], dtype=object)
-            venue = np.asarray(tab.column("venue").to_pylist(), dtype=object)
-            # Aave's adapter first, so that a call on the token itself overwrites it where both exist.
-            order = np.argsort(np.where(venue == "token", 1, 0), kind="stable")
-            for j in order[ok[order]]:
-                k, i = key[j], idx[j]
-                if kind[j] == "pool":
-                    self._pool[k].setdefault(ref[j], self._series())[i] = value[j]
-                elif kind[j] == "rate":
-                    self._rate.setdefault(k, self._series())[i] = value[j]
+            if not ok.any():
+                continue
+            pos = np.flatnonzero(ok)
+            col = {c: tab.column(c).to_pylist() for c in cols[1:]}
+            value = tab.column("value").to_numpy(zero_copy_only=False).astype(float)
+            d_asset = tab.column("depth_asset").to_numpy(zero_copy_only=False).astype(float)
+            d_ref = tab.column("depth_ref").to_numpy(zero_copy_only=False).astype(float)
+            kind = np.asarray(col["kind"], dtype=object)
+            # pools: one candidate per (pool, asset, reference), every hour, priced or not
+            pool_pos = pos[kind[pos] == "pool"]
+            groups: dict[tuple, list[int]] = defaultdict(list)
+            for j in pool_pos:
+                groups[(col["source"][j], col["asset"][j], col["ref_key"][j])].append(j)
+            for gkey, js in groups.items():
+                cand = index.get(gkey)
+                if cand is None:
+                    j0 = js[0]
+                    source, asset, ref_key = gkey
+                    cand = index[gkey] = {
+                        "source": source, "venue": col["venue"][j0], "asset": asset,
+                        "key": self._key(asset, col["asset_key"][j0]), "ref": self._key(col["ref"][j0], ref_key),
+                        "metapool": self._metapool.get(gkey, False),
+                        "price": self._series(), "depth_asset": self._series(), "depth_ref": self._series()}
+                    self._pools[cand["key"]].append(cand)
+                js = np.asarray(js)
+                cand["price"][idx[js]] = value[js]
+                cand["depth_asset"][idx[js]] = d_asset[js]
+                cand["depth_ref"][idx[js]] = d_ref[js]
+            # exchange rates and PT prices
+            other = pos[(kind[pos] != "pool") & ~np.isnan(value[pos])]
+            venue = np.asarray(col["venue"], dtype=object)
+            # Aave's adapter first, so that a call on the token itself overwrites it where both exist
+            for j in other[np.argsort(np.where(venue[other] == "token", 1, 0), kind="stable")]:
+                k = self._key(col["asset"][j], col["asset_key"][j])
+                if kind[j] == "rate":
+                    self._rate.setdefault(k, self._series())[idx[j]] = value[j]
                 elif kind[j] == "pt":
                     series = self._pt[k][0] if k in self._pt else self._series()
-                    series[i] = value[j]
-                    self._pt[k] = (series, ref[j])
+                    series[idx[j]] = value[j]
+                    self._pt[k] = (series, self._key(col["ref"][j], col["ref_key"][j]))
+
+    def _dex(self, key: str, seen: frozenset) -> tuple[np.ndarray, list[dict], np.ndarray, np.ndarray]:
+        """The asset's DEX price in dollars each hour, the candidates, the one chosen each hour (-1: none) and
+        every candidate's dollar quote where it may set the price (NaN elsewhere)."""
+        cands = self._pools.get(key, [])
+        n = len(self.times)
+        if not cands:
+            return self._series(), [], np.full(n, -1), np.empty((0, n))
+        price = np.vstack([c["price"] for c in cands])
+        side_asset = np.vstack([c["depth_asset"] for c in cands]) * price  # in units of the reference token
+        side_ref = np.vstack([c["depth_asset"] * c["price"] if c["metapool"] else c["depth_ref"] for c in cands])
+        ref_usd = np.vstack([self.usd(c["ref"], seen)[0] for c in cands])
+        with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
+            total = side_asset + side_ref
+            ok = (price > 0) & (total > 0) & (np.minimum(side_asset, side_ref) >= TWO_SIDED_SHARE * total)
+            value = total * ref_usd
+            ok &= value >= MIN_POOL_USD
+            quote = np.where(ok, price * ref_usd, np.nan)
+        now = np.where(ok, value, -np.inf)
+        before = np.full(now.shape, -np.inf)
+        before[:, self._lag_to] = now[:, self._lag_from]
+        before = np.where(ok, before, -np.inf)  # ranked on the day before only if it may set the price now
+        has_before = np.isfinite(before).any(axis=0)
+        pick = np.where(has_before, np.argmax(before, axis=0), np.argmax(now, axis=0))
+        chosen = np.where(ok.any(axis=0), pick, -1)
+        cols = np.arange(n)
+        out = np.where(chosen >= 0, quote[np.maximum(chosen, 0), cols], np.nan)
+        return out, cands, chosen, quote
 
     def exchange(self, venue: str, symbol: str) -> np.ndarray:
-        """Dollar price of a pair's base asset, through the configured conversion of its quote asset."""
+        """Dollar price of a pair's base asset, through the configured conversion of its quote asset (carried
+        over gaps of up to 12 hours)."""
         pair = self.settings.prices.pair(venue, symbol)
         price = self.closes.at_boundaries(venue, symbol)
         conv = self.settings.prices.dollar_conversion.get(pair.quote)
         if conv is None:
             return price
-        return price * self.exchange(conv.venue, conv.symbol)
+        return price * carry_forward(self.times, self.exchange(conv.venue, conv.symbol), CONVERSION_CARRY_SECONDS)
 
     def usd(self, key: str, _visiting: frozenset = frozenset()) -> tuple[np.ndarray, np.ndarray]:
         """(dollar price, method) at every boundary; method is '' where there is no market price."""
@@ -181,8 +259,8 @@ class UsdPrices:
             fill(self.exchange("binance", cfg.binance), "exchange")
         if cfg and cfg.coinbase:
             fill(self.exchange("coinbase", cfg.coinbase), "exchange")
-        for ref_key, rel in self._pool.get(key, {}).items():
-            fill(rel * self.usd(ref_key, seen)[0], "dex")
+        dex, cands, chosen, quote = self._dex(key, seen)
+        fill(dex, "dex")
         if key in self._pt:
             rel, ref_key = self._pt[key]
             if ref_key:
@@ -195,7 +273,23 @@ class UsdPrices:
             fill(self.usd(peg, seen)[0], "peg")
         if not _visiting:  # memoise only complete answers (a cycle cut short is not one)
             self._usd[key] = (price, method)
+            self._dex_detail[key] = (cands, chosen, quote)
         return price, method
+
+    def dex_detail(self, key: str) -> tuple[list[dict], np.ndarray, np.ndarray]:
+        """The asset's pool candidates, the one that set its DEX price each hour (-1: none), and each
+        candidate's dollar quote where it may set the price."""
+        self.usd(key)
+        return self._dex_detail.get(key, ([], np.full(len(self.times), -1), np.empty((0, len(self.times)))))
+
+    def market_quotes(self, key: str) -> np.ndarray:
+        """Every market quote for the asset each hour, in dollars: its exchange prices and the pools that may set
+        its price (rows; NaN where a source has none)."""
+        cfg = self.settings.prices.assets.get(key)
+        rows = [self.exchange(v, sym) for v, sym in (("binance", cfg.binance if cfg else None),
+                                                       ("coinbase", cfg.coinbase if cfg else None)) if sym]
+        _c, _chosen, quote = self.dex_detail(key)
+        return np.vstack([*rows, quote]) if rows or len(quote) else np.empty((0, len(self.times)))
 
 
 def oracle_usd(store, times: np.ndarray, markets: tuple[str, ...] = ("aave_core", "aave_prime", "sparklend")

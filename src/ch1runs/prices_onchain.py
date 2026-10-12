@@ -4,13 +4,11 @@ Assets with no exchange market (staking tokens, BTC wrappers, most stablecoins, 
 are priced on-chain, every hour at block B(T), like R05 and R07:
 
 * DEX pools: Uniswap v3 pools (marginal price from `slot0`) and Curve pools (`get_dy` for a small amount),
-  found on-chain for each asset against its reference tokens (config/prices.yaml). A pool that holds
-  several of the configured tokens is one candidate for each (asset, reference) pair it can quote, read
-  separately. Each candidate's liquidity is its two-sided value in units of the asset: its balance of
-  the asset plus its balance of the reference token at the median price of the asset's pools against
-  that reference. The hour's DEX price of an asset (`chosen`) comes from the candidate that held the
-  most such value 24 hours earlier, among those with a price this hour; ranking on the day before keeps
-  a pool that sellers are draining from being swapped for a quieter one during a run.
+  found on-chain for each asset against its reference tokens (config/prices.yaml), with both of each
+  pool's balances. A pool that holds several of the configured tokens is one candidate for each (asset,
+  reference) pair it can quote, read separately. R11 keeps these reads as they are; which pool sets an
+  asset's price each hour is decided from them in `prices_usd` (a pool must hold both of its tokens and
+  at least $10,000; the one deepest a day earlier wins).
 * Exchange rates: a call on the token (stEthPerToken, getRate, convertToAssets, ...) or the ratio that
   Aave's price adapter uses (`aave_adapter`).
 * Pendle principal tokens: each token's market is found on-chain; the price is the PT's value in the
@@ -25,7 +23,6 @@ from __future__ import annotations
 
 import logging
 import math
-import statistics
 from collections import defaultdict
 from typing import Any
 
@@ -68,7 +65,12 @@ REREADS = 3
 DROPPED_SHARE_FOR_REREAD = 0.5
 # Hourly reads go in smaller bundles than R05's: Curve's get_dy costs far more gas than a storage read.
 CALLS_PER_MULTICALL = 60
-CHOICE_LAG_SECONDS = 86400
+CHOICE_LAG_SECONDS = 86400  # pools are ranked on their depth this long before the hour (prices_usd)
+# A pool quotes a market price only if it holds both of its tokens: each side at least this share of the pool's
+# value, at its own price. A Uniswap v3 pool left at the edge of its price range, or emptied, holds next to
+# nothing on one side (10^-30 of its value, or none) and quotes a price no trade could get; one that sellers
+# have drained still holds a little (0.07% in rsETH's pools after April 2026) and its price is a real one.
+TWO_SIDED_SHARE = 1e-4
 # A read that reverted without data (a drained pool, a feed that is not a ratio adapter) is taken to revert
 # again for about a day before it is sent alone once more.
 REVERT_RECHECK_BLOCKS = 7200
@@ -274,25 +276,32 @@ def _pool_reading(pool: dict, got: dict) -> dict[str, Any]:
     return out
 
 
+def two_sided_value(price: float | None, depth_asset: float | None, depth_ref: float | None,
+                    underlying: bool) -> float | None:
+    """A pool's value in units of its asset, at its own price; None if it does not hold both of its tokens
+    (each side at least TWO_SIDED_SHARE of the whole) or has no price. A metapool holds the base pool's LP
+    token rather than the reference, so its asset side counts twice."""
+    if not price or price <= 0 or depth_asset is None or depth_asset <= 0:
+        return None
+    if underlying:
+        return 2.0 * depth_asset
+    if depth_ref is None:
+        return None
+    side_asset, side_ref = depth_asset * price, depth_ref  # both in units of the reference token
+    total = side_asset + side_ref
+    if not total > 0 or min(side_asset, side_ref) < TWO_SIDED_SHARE * total:
+        return None
+    return total / price
+
+
 def pool_values(readings: list[tuple[dict, dict]]) -> dict[str, float]:
-    """Two-sided value of each candidate in units of its asset: the asset side plus the reference side at the
-    median price of the asset's candidates against that reference (one candidate quoting too low would
-    otherwise look deeper). A metapool's asset side counts twice. `readings` holds (pool, reading) pairs."""
-    prices: dict[tuple[str, str], list[float]] = defaultdict(list)
-    for pool, r in readings:
-        if r["price"]:
-            prices[(pool["asset"], pool["ref_key"])].append(r["price"])
+    """Two-sided value of each candidate that holds both of its tokens, in units of its asset at its own
+    price (see two_sided_value). `readings` holds (pool, reading) pairs."""
     out = {}
     for pool, r in readings:
-        if r["depth_asset"] is None:
-            continue
-        if pool["underlying"]:
-            out[candidate_id(pool)] = 2 * r["depth_asset"]
-            continue
-        ps = prices.get((pool["asset"], pool["ref_key"]))
-        if r["depth_ref"] is None or not ps:
-            continue
-        out[candidate_id(pool)] = r["depth_asset"] + r["depth_ref"] / statistics.median(ps)
+        v = two_sided_value(r["price"], r["depth_asset"], r["depth_ref"], bool(pool["underlying"]))
+        if v is not None:
+            out[candidate_id(pool)] = v
     return out
 
 
@@ -491,8 +500,35 @@ def _table(rows: list[dict], schema: pa.Schema) -> pa.Table:
     return pa.table({f.name: pa.array([r.get(f.name) for r in rows], f.type) for f in schema}, schema=schema)
 
 
-def build_price_sources(settings, client, store, hour_index, *, force: bool = False) -> dict[str, Any]:
-    """Find every price source R11 reads: pools, rate getters, Pendle markets and Chainlink aggregators."""
+def _sources_diff(settings, store, hour_index, pools: list[dict]) -> dict[str, Any]:
+    """How the pools a new search keeps differ from the stored ones, and which R11 months would be read again."""
+    path = store.file(*POOLS_FILE)
+    old = {candidate_id(r): r for r in store.read(path).to_pylist() if r["kept"]} if path.is_file() else {}
+    new = {candidate_id(x): x for x in pools if x["kept"]}
+    fields = ("venue", "fee", "i", "j", "underlying", "dy_call", "quote_amount", "deploy_block")
+    changed = sorted(c for c in set(old) & set(new) if any(old[c].get(f) != new[c].get(f) for f in fields))
+
+    def month_of(block: int) -> str:
+        return iso(int(hour_index.hour_of([max(block, hour_index.block_before(hour_index.first_unix) + 1)])[0]))[:7]
+
+    def label(x: dict) -> str:
+        return f"{x['asset_key']} {x['venue']} {x['pool']} against {x['ref_key']} (from {month_of(x['deploy_block'])})"
+
+    touched = [new[c] for c in sorted(set(new) - set(old))] + [old[c] for c in sorted(set(old) - set(new))] + \
+        [new[c] for c in changed]
+    months = iter_months(settings.prices.start, settings.extraction_end)
+    first = min((month_of(x["deploy_block"]) for x in touched), default=None)
+    return {"dry_run": True, "pools_kept_now": len(old), "pools_kept_after": len(new),
+            "would_add": [label(new[c]) for c in sorted(set(new) - set(old))],
+            "would_drop": [label(old[c]) for c in sorted(set(old) - set(new))],
+            "would_change": [label(new[c]) for c in changed],
+            "r11_months_read_again": sum(1 for m in months if first and m >= first), "from_month": first}
+
+
+def build_price_sources(settings, client, store, hour_index, *, force: bool = False,
+                        dry_run: bool = False) -> dict[str, Any]:
+    """Find every price source R11 reads: pools, rate getters, Pendle markets and Chainlink aggregators. With
+    `dry_run`, only report how the pools kept would change, and write nothing."""
     p = settings.prices
     if p is None:
         raise SystemExit("config/prices.yaml is missing")
@@ -507,7 +543,7 @@ def build_price_sources(settings, client, store, hour_index, *, force: bool = Fa
               "config_sha256": sha256_file(settings.config_dir / "prices.yaml"),
               "registries_sha256": sha256_text(",".join(store.manifest(r).get("sha256", "") for r in registries))}
     paths = [store.file(*f) for f in SOURCE_FILES]
-    if not force and all(store.is_complete(path, expect) for path in paths):
+    if not force and not dry_run and all(store.is_complete(path, expect) for path in paths):
         return {"status": "skipped (complete)"}
     universe = price_universe(settings, store)
     unconfigured = [u["symbol"] or u["asset"] for u in universe if u["class"] is None]
@@ -579,7 +615,7 @@ def build_price_sources(settings, client, store, hour_index, *, force: bool = Fa
         for pool, r in readings:
             if r["dy_call"]:
                 pool["dy_call"] = r["dy_call"]
-        values = pool_values(readings)
+        values = pool_values(readings)  # pools that do not hold both tokens count for nothing
         deepest: dict[str, float] = defaultdict(float)
         for pool, _r in readings:
             deepest[pool["asset"]] = max(deepest[pool["asset"]], values.get(candidate_id(pool), 0.0))
@@ -591,6 +627,10 @@ def build_price_sources(settings, client, store, hour_index, *, force: bool = Fa
         pool["max_share"] = best.get(candidate_id(pool), 0.0)
         priced = pool["venue"] == "uniswap_v3" or bool(pool.get("dy_call"))
         pool["kept"] = pool["max_share"] >= p.keep_share and priced
+    if dry_run:
+        out = _sources_diff(settings, store, hour_index, pools)
+        log.info("price sources (dry run): %s", out)
+        return out
 
     # -- Pendle markets
     calls = [Call(u["asset"], encode_call(sig), (u["asset"], sig)) for u in pts for sig in ("SY()", "expiry()")]
@@ -656,9 +696,10 @@ R11_SCHEMA = pa.schema([
     ("snapshot_utc", pa.timestamp("s", tz="UTC")), ("block_number", pa.int64()), ("asset", pa.string()),
     ("asset_key", pa.string()), ("kind", pa.string()), ("venue", pa.string()), ("source", pa.string()),
     ("ref", pa.string()), ("ref_key", pa.string()), ("fee", pa.int32()), ("value", pa.float64()),
-    ("raw", pa.string()), ("depth_asset", pa.float64()), ("depth_ref", pa.float64()), ("value_asset", pa.float64()),
-    ("chosen", pa.bool_()), ("failed_reads", pa.string()),
+    ("raw", pa.string()), ("depth_asset", pa.float64()), ("depth_ref", pa.float64()), ("failed_reads", pa.string()),
 ])
+# Columns that versions up to 0.3.0 wrote into R11 (a read-time ranking of pools), removed in 0.3.1.
+RANKING_COLUMNS = ("value_asset", "chosen")
 
 
 class OnchainPriceReader:
@@ -785,14 +826,12 @@ class OnchainPriceReader:
                 per[cid][(what, sig)] = item
         readings = [(pool, _pool_reading(pool, per[candidate_id(pool)])) for pool in self.pools
                     if candidate_id(pool) in per]
-        values = pool_values(readings)
         rows: list[dict[str, Any]] = []
         for pool, r in readings:
             rows.append({**base, "asset": pool["asset"], "asset_key": pool["asset_key"], "kind": "pool",
                          "venue": pool["venue"], "source": pool["pool"], "ref": pool["ref"],
                          "ref_key": pool["ref_key"], "fee": pool["fee"], "value": r["price"], "raw": r["raw"],
                          "depth_asset": r["depth_asset"], "depth_ref": r["depth_ref"],
-                         "value_asset": values.get(candidate_id(pool)), "chosen": False,
                          "failed_reads": ",".join(r["failed"]) or None})
         for a in self.rates:
             item = got.get(("rate", a["asset"]))
@@ -832,32 +871,6 @@ class OnchainPriceReader:
         return rows
 
 
-def choose_pools(rows: list[dict[str, Any]], lag: int = CHOICE_LAG_SECONDS) -> None:
-    """Mark, for every asset and hour, the candidate with the most two-sided value `lag` seconds earlier among
-    those with a price that hour (the current value breaks ties and covers hours with no earlier reading)."""
-    value: dict[tuple[str, str, int], float] = {}
-    by_hour: dict[tuple[str, int], list[dict]] = defaultdict(list)
-    for r in rows:
-        if r["kind"] != "pool":
-            continue
-        t = int(r["snapshot_utc"])
-        cid = f"{r['source']}|{r['asset']}|{r['ref_key']}"
-        if r["value_asset"] is not None:
-            value[(cid, r["asset"], t)] = r["value_asset"]
-        by_hour[(r["asset"], t)].append(r)
-    for (asset, t), cands in by_hour.items():
-        priced = [r for r in cands if r["value"] is not None]
-        if not priced:
-            continue
-
-        def rank(r: dict, asset: str = asset, t: int = t) -> tuple:
-            cid = f"{r['source']}|{asset}|{r['ref_key']}"
-            earlier = value.get((cid, asset, t - lag))
-            return (earlier is not None, earlier or 0.0, r["value_asset"] or 0.0)
-
-        max(priced, key=rank)["chosen"] = True
-
-
 def _read_with_rereads(reader: OnchainPriceReader, pairs: list[tuple[int, int]]) -> list[dict[str, Any]]:
     rows = reader.read(pairs)
     for attempt in range(1, REREADS + 1):
@@ -870,6 +883,20 @@ def _read_with_rereads(reader: OnchainPriceReader, pairs: list[tuple[int, int]])
         rows = sorted([r for r in rows if int(r["snapshot_utc"]) not in bad] + fresh,
                       key=lambda r: int(r["snapshot_utc"]))
     return rows
+
+
+def _strip_ranking(store, path) -> bool:
+    """Rewrite a month written by 0.3.0 without its read-time ranking columns (no new reads). True if rewritten."""
+    manifest = store.manifest(path)
+    names = manifest.get("columns", [])
+    if not any(c in names for c in RANKING_COLUMNS):
+        return False
+    table = store.read(path).drop_columns([c for c in RANKING_COLUMNS if c in names])
+    params = {**manifest.get("params", {}), "ranking_removed": "0.3.1"}
+    params.pop("context_hours", None)
+    inputs = [store.root / i["path"] for i in manifest.get("inputs", []) if (store.root / i["path"]).is_file()]
+    store.write(table, path, name="R11_onchain_prices", params=params, inputs=inputs)
+    return True
 
 
 def build_onchain_month(settings, client, store, hour_index, month: str, *, force: bool = False,
@@ -885,19 +912,15 @@ def build_onchain_month(settings, client, store, hour_index, month: str, *, forc
     expect = {"first_boundary": pairs[0][0], "last_boundary": pairs[-1][0], "n_boundaries": len(pairs),
               "sources_sha256": reader.sources_key(pairs[-1][1])}
     if not force and store.is_complete(path, expect):
+        if _strip_ranking(store, path):
+            return {"month": month, "status": "rewritten without the ranking columns (no new reads)"}
         return {"month": month, "status": "skipped (complete)"}
-    # The day before the month is read too, so that the first day's pool choice also looks a day back.
-    context = [(t, hour_index.block_before(t)) for t in hour_index.boundaries(start - CHOICE_LAG_SECONDS, start)]
     rows: list[dict[str, Any]] = []
     step = max(1, settings.rpc.multicall.hours_per_batch)
-    everything = context + pairs
-    for i in range(0, len(everything), step):
-        rows += _read_with_rereads(reader, everything[i : i + step])
-    choose_pools(rows)
-    rows = [r for r in rows if int(r["snapshot_utc"]) >= start]
+    for i in range(0, len(pairs), step):
+        rows += _read_with_rereads(reader, pairs[i : i + step])
     failed = sum(1 for r in rows if r["failed_reads"])
-    params = {**expect, "month": month, "rows": len(rows), "failed_rows": failed, "context_hours": len(context),
-              "rpc_host": client.host}
+    params = {**expect, "month": month, "rows": len(rows), "failed_rows": failed, "rpc_host": client.host}
     inputs = [store.file(*f) for f in SOURCE_FILES[:3]] + [store.partition(R01, month=month)]
     store.write(_table(rows, R11_SCHEMA), path, name="R11_onchain_prices", params=params, inputs=inputs)
     log.info("onchain prices %s: %d rows, %d with a failed read, %d boundaries", month, len(rows), failed, len(pairs))

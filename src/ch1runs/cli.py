@@ -452,7 +452,8 @@ def cmd_price_sources(settings: Settings, args) -> int:
 
     store = _store(settings)
     with _client(settings) as client:
-        _print(build_price_sources(settings, client, store, HourIndex.from_store(store), force=args.force))
+        _print(build_price_sources(settings, client, store, HourIndex.from_store(store), force=args.force,
+                                   dry_run=args.dry_run))
     return 0
 
 
@@ -607,6 +608,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("price-sources", help="chunk 5: find DEX pools, rate getters, Pendle markets, Chainlink feeds")
     s.add_argument("--force", action="store_true", help="search again even if nothing changed")
+    s.add_argument("--dry-run", action="store_true",
+                   help="search, then only report how the pools kept would change and the R11 months to read again")
     s.set_defaults(func=cmd_price_sources)
 
     for name, func, helptext in (("onchain-prices", cmd_onchain_prices, "chunk 5: hourly on-chain prices R11"),

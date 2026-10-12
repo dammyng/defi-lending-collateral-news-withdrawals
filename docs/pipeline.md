@@ -3,8 +3,8 @@
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
 (D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
-their checks; chunk 5 is written and tested offline (version 0.3.0) but not yet run. The rest are planned
-and will be added in order.
+their checks; chunk 5 has been run (version 0.3.0) and its checks are being settled (0.3.1). The rest are
+planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ and will be added in order.
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
-| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Written (0.3.0), not yet run |
+| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run; checks being settled (0.3.1) |
 | 6 | Token transfers, transaction metadata, wallet labels, governance and incident list; optional Morpho borrows | R12, R13, R15, R18, R19 | W3 to W6 | Planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
@@ -262,7 +262,10 @@ BTCUSDT (`dollar_conversion`). Output: `raw/R10_cex_prices/venue=…/symbol=…/
    configured tokens (USDC against USDT and USDT against USDC, say) is one candidate per pair. The
    candidates are read at a sample of hours (every third month, and the last hour); one is kept if it
    ever held at least 5% (`keep_share`) of the two-sided value of its asset's deepest candidate and gives
-   a price. The Curve function that answers is learnt once, at the last hour (`get_dy` with int128 or
+   a price. A candidate's two-sided value is its balance of the asset plus its balance of the reference
+   token at its own price, and counts only while it holds both tokens (each side at least 0.01% of the
+   whole; see the dollar prices below). `--dry-run` reports how the pools kept would change, and how many
+   R11 months would be read again, without writing anything. The Curve function that answers is learnt once, at the last hour (`get_dy` with int128 or
    uint256 indices, or `get_dy_underlying` for a metapool), and asked at the sample hours only for a pool
    that answered neither there.
 3. `pendle_markets.parquet`: each PT's market (among the first addresses to receive the PT, the contract
@@ -289,11 +292,9 @@ B(T), Multicall3 reads in bundles of 60 (Curve's `get_dy` costs far more gas tha
   exp(−lnImpliedRate × time to expiry ÷ 365 days) after the market's last swap, 1 from expiry; a market
   without a rate yet gives no price.
 
-Each hour, the DEX price of an asset (`chosen`) comes from the candidate that had the most two-sided
-value 24 hours earlier, among those with a price that hour; the current value breaks ties and covers
-pools less than a day old. The two-sided value is the asset side plus the reference side at the median
-price of the asset's candidates against that reference; a metapool's asset side counts twice. To rank the
-first day of a month, the last day of the month before is read again and then dropped.
+R11 keeps these reads as they are; which pool sets an asset's price each hour is decided from them in the
+dollar prices (below). Months written by 0.3.0 also held a read-time ranking of the pools (`value_asset`,
+`chosen`), which proved wrong (below); `onchain-prices` rewrites such months without it, with no new reads.
 
 A read that comes back without data inside Multicall3 is sent again on its own: a value fills it, and an
 "execution reverted" answer is kept as the chain's answer. A read that reverted is taken to revert again
@@ -306,24 +307,46 @@ rebuilt when the sources it reads change.
 by feed and month. Output: `raw/R11_chainlink_answers/feed=…/month=…/`.
 
 **Dollar prices** (`prices_usd.UsdPrices`). For each asset and boundary, in this order: its exchange price
-(Binance, else Coinbase, in dollars); its chosen pool's price × the reference token's dollar price; for a
-PT, its price × its market asset's dollar price; for a yield token, its exchange rate × its underlying's
-dollar price; for a pegged token, its peg's price. The exchange price at T is the close of the minute that
-ends at T, or of the latest minute in the hour before T.
+(Binance, else Coinbase, in dollars); its DEX price, from one pool, × the reference token's dollar price;
+for a PT, its price × its market asset's dollar price; for a yield token, its exchange rate × its
+underlying's dollar price; for a pegged token, its peg's price. The exchange price at T is the close of the
+minute that ends at T, or of the latest minute in the hour before T; a conversion rate (USDT or BTC into
+dollars) is carried over a gap of up to 12 hours.
+
+A pool may set an asset's price only if it holds both of its tokens, each side at least 0.01% of its value
+at its own price, and at least $10,000 in all. Among those, the one that held the most, in dollars, 24
+hours earlier sets the price; if none was eligible then, the deepest now does. The first test keeps out a
+Uniswap v3 pool left at the edge of its price range (where it quotes 10^-39 or 10^38 of the true price)
+and an emptied pool; a pool that sellers have drained still holds something on both sides and its price,
+a fire-sale price, is kept. The second keeps out dust pools, whose prices go stale. Ranking on the day
+before keeps a pool that sellers are draining as the price source during a run.
+
+0.3.0 ranked pools at read time by their value in units of the asset, with the reference side valued at
+the median price of the asset's pools against that reference. With a single pool against a reference,
+that median is the pool's own price, so a dead pool at the bottom of its range looked deeper than any
+other (10^35 weETH for a pool holding 2), and was chosen: the first `qa prices` found weETH, tETH, FXS
+and BTC.b priced at 10^-36 or 10^41 dollars.
 
 **Checks** (`ch1runs qa prices`):
 
 * the series that turn other exchange prices into dollars (`dollar_conversion`: Coinbase USDT-USD and
-  Binance BTCUSDT) have no gap of an hour or more and a price at every hour of the window (checked from
-  the second hour, whose minutes are the first downloaded);
+  Binance BTCUSDT) have a price at every hour of the window (checked from the second hour, whose minutes
+  are the first downloaded), except during an outage of their whole venue: an hour in which no product of
+  the venue has a price, for 24 hours at most (longer is more likely data never downloaded). Outages are
+  listed; Coinbase had two, on 25 October 2025 and 8 May 2026;
 * ETH, WBTC, USDC and USDT, the tokens most pools quote in, have a dollar price at every hour (from an
-  exchange or, failing that, a DEX pool);
+  exchange, a conversion rate carried over an outage, or a DEX pool);
 * Binance and Coinbase within 0.5% in 99.9% of the hours outside named episodes, for each asset on both;
 * every asset with $25m or more supplied at some midnight (Aave, SparkLend and Compound v3 together) has
   an entry in the config, and a market price in at least 99% of the hours the oracle prices it;
-* none of those is 10% or more from the oracle in more than 0.1% of the hours outside named episodes (a
-  wrong pool, an inverted price, wrong decimals); smaller assets beyond it are listed, and the report
-  shows the worst hours of every asset with any hour beyond 10%;
+* none of those is 10% or more from the median of its market quotes (its exchange prices and the pools
+  that may set its price) in more than 0.1% of the hours outside named episodes that have two quotes or
+  more (a stale or broken pool);
+* none of those is half or twice its oracle price, or further, in more than 0.1% of the hours outside
+  named episodes (wrong units, an inverted price, a dead pool). Distances from the oracle of 10% or more
+  are listed with their worst hours but not gated: oracles lag depegs (rsETH traded 20 to 30% below Aave's
+  rate-based price after April 2026) and some go stale (GNO, MKR), so a market price far from the oracle
+  is not by itself a data error;
 * those that trade on exchanges or are stablecoins: median distance from the oracle under 1%;
 * R11 has every month, and no month has more than 5% of its rows with a failed read (the sources that
   failed most are listed);
@@ -369,7 +392,7 @@ that time depegs within the hour (chunk 9). See docs/decisions.md.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.3.0)
+## Module map (version 0.3.1)
 
 | Module | Role |
 | --- | --- |
