@@ -4,7 +4,7 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.3.2 (15 October 2026).** Chunks 1 to 5 of 12 are written and pass 94 offline tests
+**Status, version 0.3.2 (15 October 2026).** Chunks 1 to 5 of 12 are written and pass 96 offline tests
 (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX pools and exchange files; no
 network). Chunks 1 to 4 have been run against Ethereum up to September 2026 (from January 2023; chunk 4
 from August 2022) and pass their checks; chunk 5 (prices) has been run, and 0.3.2 adds Balancer's pools
@@ -39,7 +39,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 94 offline tests, a few seconds, no network
+make test         # 96 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -216,8 +216,9 @@ Chunk 5 needs the hour index and the registries of chunks 2 and 4 (they name the
 checks compare market prices with R05 and R07. `cex-prices` uses no endpoint and can run first, on its
 own; `price-sources` prints how many pools it kept, which sets the cost of `onchain-prices`, and
 `balancer-sources` (which needs `price-sources` first) does the same for `balancer-prices`. Both searches
-have a `--dry-run` that reports how the pools kept would change, and the months to read again, without
-writing anything.
+have a `--dry-run` that reports how the pools kept would change, and what that costs, without writing
+anything. A month whose only change is its pools is updated in place: rows of pools no longer kept are
+removed and only the pools added are read.
 
 Chunk 4 needs the hour index from 1 August 2022 (`extraction.comet_history_start`): `make chunk4` runs
 `ch1runs hours` first, which adds the five months of 2022 to an existing index and skips the rest; the
@@ -237,8 +238,8 @@ ch1runs -v state                                                            # mo
 `ch1runs registry` and `ch1runs comet-registry`, then the other steps: the registries must cover the
 longer window, and the later steps stop with a message if they do not. Months already extracted are kept.
 For chunk 5, run `ch1runs price-sources` and `balancer-sources`, then `onchain-prices`, `balancer-prices`
-and `chainlink-logs` with `--start-month` set to the first new month: the longer window can add pools, and a run over every month would read again
-the months whose sources changed (docs/pipeline.md, chunk 5).
+and `chainlink-logs` with `--start-month` set to the first new month, or over every month to bring the
+months built already to the new pools in place (docs/pipeline.md, chunk 5).
 
 ## Outputs
 

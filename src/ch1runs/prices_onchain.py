@@ -22,6 +22,7 @@ hour; `ch1runs chainlink-logs` fetches the answers.
 
 from __future__ import annotations
 
+import copy
 import logging
 import math
 from collections import defaultdict
@@ -506,12 +507,16 @@ POOL_FIELDS = ("venue", "fee", "i", "j", "underlying", "dy_call", "quote_amount"
 
 def _sources_diff(settings, store, hour_index, pools: list[dict], registry: tuple[str, str] = POOLS_FILE,
                   fields: tuple[str, ...] = POOL_FIELDS) -> dict[str, Any]:
-    """How the pools a new search keeps differ from those stored in `registry`, and how many months of their
-    table would be read again (from the first month that a pool added, dropped or changed is read in)."""
+    """How the pools a new search keeps differ from those stored in `registry`, and what that costs. A month
+    whose only change is pools added or dropped is updated in place: the dropped pools' rows are removed and
+    only the added pools are read (`update_month`). A pool read before whose description changed (a Curve
+    function, a deploy block) makes the months from its first one be read again in full."""
     path = store.file(*registry)
     old = {candidate_id(r): r for r in store.read(path).to_pylist() if r["kept"]} if path.is_file() else {}
-    new = {candidate_id(x): x for x in pools if x["kept"]}
-    changed = sorted(c for c in set(old) & set(new) if any(old[c].get(f) != new[c].get(f) for f in fields))
+    found = {candidate_id(x): x for x in pools}
+    new = {c: x for c, x in found.items() if x["kept"]}
+    added, dropped = sorted(set(new) - set(old)), sorted(set(old) - set(new))
+    changed = sorted(c for c in old if c in found and any(old[c].get(f) != found[c].get(f) for f in fields))
 
     def month_of(block: int) -> str:
         return iso(int(hour_index.hour_of([max(block, hour_index.block_before(hour_index.first_unix) + 1)])[0]))[:7]
@@ -519,15 +524,24 @@ def _sources_diff(settings, store, hour_index, pools: list[dict], registry: tupl
     def label(x: dict) -> str:
         return f"{x['asset_key']} {x['venue']} {x['pool']} against {x['ref_key']} (from {month_of(x['deploy_block'])})"
 
-    touched = [new[c] for c in sorted(set(new) - set(old))] + [old[c] for c in sorted(set(old) - set(new))] + \
-        [new[c] for c in changed]
     months = iter_months(settings.prices.start, settings.extraction_end)
-    first = min((month_of(x["deploy_block"]) for x in touched), default=None)
+
+    def months_from(first: str | None) -> int:
+        return sum(1 for m in months if first and m >= first)
+
+    first = min((month_of(x["deploy_block"]) for x in [new[c] for c in added] + [old[c] for c in dropped + changed]),
+                default=None)
+    # months that cannot be updated in place: a pool read before whose description changed, or one the search no
+    # longer finds at all (the month's key cannot be rebuilt without it)
+    full = [min(old[c]["deploy_block"], found[c]["deploy_block"]) for c in changed] + \
+        [old[c]["deploy_block"] for c in dropped if c not in found]
+    first_full = min((month_of(b) for b in full), default=None)
     return {"dry_run": True, "pools_kept_now": len(old), "pools_kept_after": len(new),
-            "would_add": [label(new[c]) for c in sorted(set(new) - set(old))],
-            "would_drop": [label(old[c]) for c in sorted(set(old) - set(new))],
-            "would_change": [label(new[c]) for c in changed],
-            "r11_months_read_again": sum(1 for m in months if first and m >= first), "from_month": first}
+            "would_add": [label(new[c]) for c in added], "would_drop": [label(old[c]) for c in dropped],
+            "would_change": [label(found[c]) for c in changed],
+            "months_updated": months_from(first), "from_month": first,
+            "months_read_in_full": months_from(first_full),
+            "pool_months_to_read": sum(months_from(month_of(new[c]["deploy_block"])) for c in added)}
 
 
 def build_price_sources(settings, client, store, hour_index, *, force: bool = False,
@@ -757,7 +771,9 @@ class OnchainPriceReader(HourlyRounds):
         self.settings, self.client = settings, client
         self.mc = settings.rpc.multicall
         self.assets = store.read(store.file(*ASSETS_FILE)).to_pylist()
-        self.pools = [r for r in store.read(store.file(*POOLS_FILE)).to_pylist() if r["kept"]]
+        found = store.read(store.file(*POOLS_FILE)).to_pylist()
+        self.all_pools = {candidate_id(r): r for r in found}  # kept or not: what a stored month may hold
+        self.pools = [r for r in found if r["kept"]]
         self.markets = [r for r in store.read(store.file(*PENDLE_FILE)).to_pylist()
                         if r["market"] and r["deploy_block"] is not None and r["expiry"] is not None]
         self.rates = [a for a in self.assets if a["rate_mode"] == "call" and a["deploy_block"] is not None
@@ -767,16 +783,25 @@ class OnchainPriceReader(HourlyRounds):
         self._sources: dict[str, str] = {}    # adapter asset -> its source in Aave's oracle at the last hour read
         self._reverting: dict[Any, int] = {}  # read -> block at which it last reverted without data
 
-    def sources_key(self, last_block: int) -> str:
-        """Everything read in a month whose last block is `last_block`: the month is rebuilt only if it changes."""
+    def sources_key(self, last_block: int, pools: list[dict] | None = None) -> str:
+        """Everything read in a month whose last block is `last_block` (with `pools` in place of the kept ones, if
+        given): the month is rebuilt, or updated, only if it changes."""
+        pools = self.pools if pools is None else pools
         parts = [f"pool|{candidate_id(p)}|{p['venue']}|{p['fee']}|{p['i']}|{p['j']}|{p['underlying']}|{p['dy_call']}|"
-                 f"{p['quote_amount']}|{p['deploy_block']}" for p in self.pools if p["deploy_block"] <= last_block]
+                 f"{p['quote_amount']}|{p['deploy_block']}" for p in pools if p["deploy_block"] <= last_block]
         parts += [f"rate|{a['asset']}|{a['rate_call']}|{a['rate_decimals']}|{a['deploy_block']}" for a in self.rates
                   if a["deploy_block"] <= last_block]
         parts += [f"adapter|{a['asset']}|{self.aave_oracle}" for a in self.adapters]
         parts += [f"pendle|{m['pt']}|{m['market']}|{m['asset_key']}|{m['expiry']}|{m['deploy_block']}"
                   for m in self.markets if m["deploy_block"] <= last_block]
         return sha256_text("\n".join(sorted(parts)) + f"\nlag={CHOICE_LAG_SECONDS}")
+
+    def only_pools(self, pools: list[dict]) -> OnchainPriceReader:
+        """A reader of these pools alone: no rates, adapters or markets."""
+        sub = copy.copy(self)
+        sub.pools, sub.rates, sub.adapters, sub.markets = list(pools), [], [], []
+        sub._sources, sub._reverting = {}, {}
+        return sub
 
     def _rate_call(self, a: dict) -> Call:
         sig = a["rate_call"]
@@ -912,6 +937,55 @@ def _strip_ranking(store, path) -> bool:
     return True
 
 
+def _pool_ids(table: pa.Table) -> list[str | None]:
+    """The candidate of each row of an R11 table (None for a row that is not a pool's)."""
+    cols = [table.column(c).to_pylist() for c in ("kind", "source", "asset", "ref_key")]
+    return [f"{s}|{a}|{r}" if k == "pool" else None for k, s, a, r in zip(*cols, strict=True)]
+
+
+def update_month(store, path, reader, pairs: list[tuple[int, int]], expect: dict[str, Any], schema: pa.Schema,
+                 name: str, month: str, inputs: list, count) -> dict[str, Any] | None:
+    """Bring a month up to date without reading it again when only its pools changed: remove the rows of pools no
+    longer kept, and read only the pools added. The month's other sources (and the description of every pool in
+    it) must be those it was read with: its sources key, rebuilt from the pools in its rows, must equal the one
+    stored. None when that does not hold; the month is then read in full. `count` turns the rows' `failed_reads`
+    into the manifest's counts."""
+    manifest = store.manifest(path)
+    params = manifest.get("params", {})
+    names = [f.name for f in schema]
+    if not path.is_file() or any(params.get(k) != expect[k] for k in ("first_boundary", "last_boundary",
+                                                                      "n_boundaries")) \
+            or any(n not in manifest.get("columns", []) for n in names):
+        return None
+    last_block = pairs[-1][1]
+    old = store.read(path, columns=names)
+    ids = _pool_ids(old)
+    stored = {i for i in ids if i}
+    if any(i not in reader.all_pools for i in stored) or \
+            reader.sources_key(last_block, [reader.all_pools[i] for i in stored]) != params.get("sources_sha256"):
+        return None
+    now = {candidate_id(p): p for p in reader.pools if p["deploy_block"] <= last_block}
+    added, dropped = sorted(set(now) - stored), sorted(stored - set(now))
+    rows: list[dict[str, Any]] = []
+    if added:
+        sub = reader.only_pools([now[i] for i in added])
+        step = max(1, reader.settings.rpc.multicall.hours_per_batch)
+        for k in range(0, len(pairs), step):
+            rows += _read_with_rereads(sub, pairs[k : k + step])
+    gone = set(dropped)
+    table = pa.concat_tables([old.filter(pa.array([i not in gone for i in ids], pa.bool_())).cast(schema),
+                              _table(rows, schema)])
+    table = table.sort_by([(c, "ascending") for c in ("snapshot_utc", "kind", "source", "asset", "ref_key")])
+    counts = count(table.column("failed_reads").to_pylist())
+    out = {**expect, "month": month, "rows": table.num_rows, **counts, "rpc_host": reader.client.host,
+           "updated": {"from_sources_sha256": params.get("sources_sha256"), "pools_added": added,
+                       "pools_dropped": dropped}}
+    store.write(table, path, name=name, params=out, inputs=inputs)
+    log.info("%s %s: updated in place, %d pools read, %d pools' rows removed", name, month, len(added), len(dropped))
+    return {"month": month, "status": f"updated ({len(added)} pools read, {len(dropped)} removed)",
+            "rows": table.num_rows, **counts}
+
+
 def build_onchain_month(settings, client, store, hour_index, month: str, *, force: bool = False,
                         reader: OnchainPriceReader | None = None) -> dict[str, Any]:
     start = max(to_unix(month_start(month)), to_unix(midnight_utc(settings.prices.start)), hour_index.first_unix)
@@ -928,13 +1002,18 @@ def build_onchain_month(settings, client, store, hour_index, month: str, *, forc
         if _strip_ranking(store, path):
             return {"month": month, "status": "rewritten without the ranking columns (no new reads)"}
         return {"month": month, "status": "skipped (complete)"}
+    inputs = [store.file(*f) for f in SOURCE_FILES[:3]] + [store.partition(R01, month=month)]
+    if not force:
+        updated = update_month(store, path, reader, pairs, expect, R11_SCHEMA, "R11_onchain_prices", month, inputs,
+                               lambda failed: {"failed_rows": sum(1 for f in failed if f)})
+        if updated is not None:
+            return updated
     rows: list[dict[str, Any]] = []
     step = max(1, settings.rpc.multicall.hours_per_batch)
     for i in range(0, len(pairs), step):
         rows += _read_with_rereads(reader, pairs[i : i + step])
     failed = sum(1 for r in rows if r["failed_reads"])
     params = {**expect, "month": month, "rows": len(rows), "failed_rows": failed, "rpc_host": client.host}
-    inputs = [store.file(*f) for f in SOURCE_FILES[:3]] + [store.partition(R01, month=month)]
     store.write(_table(rows, R11_SCHEMA), path, name="R11_onchain_prices", params=params, inputs=inputs)
     log.info("onchain prices %s: %d rows, %d with a failed read, %d boundaries", month, len(rows), failed, len(pairs))
     return {"month": month, "status": "built", "rows": len(rows), "failed_rows": failed}

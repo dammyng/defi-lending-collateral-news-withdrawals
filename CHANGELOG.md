@@ -29,11 +29,15 @@ Balancer, and the coverage check on the hours that matter. Written and tested of
   supplied at the last midnight): 99% of them, or all but 24 (decided 12 Oct 2026). The tables add the
   hours priced through a wrapped reference, and Balancer's quotes by venue and month.
 - Binance's DAIUSDT is dropped from `config/prices.yaml`: there was no file for any month of the window.
-  The config change makes `price-sources` search again; its pools should not change (check with
-  `--dry-run`).
+- A month whose only change is in the pools kept is updated in place (R11 and its Balancer table): rows of
+  pools no longer kept are removed and only the pools added are read, provided the month's sources key,
+  rebuilt from the pools in its rows, matches its manifest; otherwise it is read in full. The first search
+  with the corrected rule of 0.3.1 keeps 171 pools instead of 176 (five added, ten dropped), which would
+  have meant reading all 37 months again. The dry runs report the months to update, the months to read in
+  full and the pool-months to read.
 - The test world is shared by the price tests (`tests/price_world.py`) and has Balancer v2 and v3 pools,
   including mixed decimals, a pool registered mid-window, a paused pool and a wrapper that fails for three
-  hours. 94 offline tests.
+  hours. 96 offline tests.
 
 ## 0.3.1, 12 Oct 2026
 

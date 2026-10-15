@@ -121,7 +121,34 @@ def test_a_dry_run_of_the_balancer_search_reports_what_would_change(settings, st
     monkeypatch.setitem(BAL_BALANCES, (BAL3_RS, WAWETH), 0.0001)  # the boosted pool loses its WETH: one-sided
     out = build_balancer_sources(s, client, store, hidx, dry_run=True)
     assert len(out["would_drop"]) == 1 and BAL3_RS in out["would_drop"][0] and not out["would_add"]
-    assert out["r11_months_read_again"] == 1 and store.file(*BALANCER_FILE).read_bytes() == before
+    assert (out["months_updated"], out["months_read_in_full"], out["pool_months_to_read"]) == (1, 0, 0)
+    assert store.file(*BALANCER_FILE).read_bytes() == before
+
+
+def test_a_balancer_month_whose_pools_changed_is_updated_in_place(settings, store, monkeypatch):
+    s, client, hidx = sourced(settings, store)
+    build_balancer_sources(s, client, store, hidx)
+    build_balancer_month(s, client, store, hidx, "2024-01")
+    monkeypatch.setitem(BAL_BALANCES, (BAL3_RS, WAWETH), 0.0001)  # dropped: one-sided
+    monkeypatch.setitem(BAL_BALANCES, (BAL2_DUST, RSETH), 5_000)  # added: no longer dust
+    monkeypatch.setitem(BAL_BALANCES, (BAL2_DUST, WETH), 5_000)
+    build_balancer_sources(s, client, store, hidx, force=True)
+    quoted = []
+    real = client._dispatch
+
+    def spy(target, data, block):
+        if data[:4] in (selector("querySwap((bytes32,uint8,address,address,uint256,bytes),(address,bool,address,bool))"),
+                        QUERY_V3):
+            quoted.append(bytes(data))
+        return real(target, data, block)
+
+    client._dispatch = spy
+    out = build_balancer_month(s, client, store, hidx, "2024-01")
+    assert out["status"] == "updated (1 pools read, 1 removed)" and out["failed_rows"] == 3
+    assert quoted and all(BAL2_DUST[2:] in q.hex() for q in quoted)  # the added pool's quotes alone
+    rows = store.read(store.partition(R11_BALANCER, month="2024-01")).to_pylist()
+    assert {r["source"] for r in rows} == {BAL2_RS, BAL2_DUST, BAL2_STABLE, BAL3_WST, BAL3_USD}
+    assert build_balancer_month(s, client, store, hidx, "2024-01")["status"] == "skipped (complete)"
 
 
 def test_balancer_sources_stop_when_the_events_or_the_quotes_are_missing(settings, store):

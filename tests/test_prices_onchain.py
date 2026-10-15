@@ -419,9 +419,48 @@ def test_a_dry_run_of_the_search_reports_what_would_change_and_writes_nothing(se
     before = pools_path.read_bytes()
     same = build_price_sources(s, client, store, hidx, dry_run=True)
     assert same["dry_run"] and not (same["would_add"] or same["would_drop"] or same["would_change"])
-    assert same["r11_months_read_again"] == 0
+    assert (same["months_updated"], same["months_read_in_full"], same["pool_months_to_read"]) == (0, 0, 0)
     monkeypatch.setitem(BALANCES, (WETH, UNI_WST), 0.0001)  # the Uniswap pool loses its WETH: one-sided
+    monkeypatch.setitem(BALANCES, (WETH, UNI_WST_DUST), 20_000)  # and the dust pool grows
+    monkeypatch.setitem(BALANCES, (WSTETH, UNI_WST_DUST), 15_000)
     out = build_price_sources(s, client, store, hidx, dry_run=True)
-    assert len(out["would_drop"]) == 1 and UNI_WST in out["would_drop"][0] and not out["would_add"]
-    assert out["r11_months_read_again"] == 1 and out["from_month"] == "2024-01"
-    assert pools_path.read_bytes() == before
+    assert len(out["would_drop"]) == 1 and UNI_WST in out["would_drop"][0]
+    assert len(out["would_add"]) == 1 and UNI_WST_DUST in out["would_add"][0] and not out["would_change"]
+    # one month to update in place, reading one pool; none to read in full
+    assert (out["months_updated"], out["months_read_in_full"], out["pool_months_to_read"]) == (1, 0, 1)
+    assert out["from_month"] == "2024-01" and pools_path.read_bytes() == before
+
+
+def test_a_month_whose_pools_changed_is_updated_in_place(settings, store, monkeypatch):
+    """The search keeps another set of pools: the month drops the rows of the pool no longer kept and reads only
+    the pool added, nothing else; if anything else the month read has changed, it is read again in full."""
+    s, client, hidx = make_world(settings, store)
+    build_price_sources(s, client, store, hidx)
+    build_onchain_month(s, client, store, hidx, "2024-01")
+    path = store.partition(R11, month="2024-01")
+    before = store.read(path).to_pylist()
+    monkeypatch.setitem(BALANCES, (WETH, UNI_WST), 0.0001)
+    monkeypatch.setitem(BALANCES, (WETH, UNI_WST_DUST), 20_000)
+    monkeypatch.setitem(BALANCES, (WSTETH, UNI_WST_DUST), 15_000)
+    build_price_sources(s, client, store, hidx, force=True)
+    seen = requests_by_selector(client)
+    out = build_onchain_month(s, client, store, hidx, "2024-01")
+    assert out["status"] == "updated (1 pools read, 1 removed)"
+    asked = set().union(*(sels for _b, sels in seen))
+    assert asked == {selector("slot0()"), selector("balanceOf(address)")}  # the added pool's reads alone
+    after = store.read(path).to_pylist()
+    hours = len(hidx.boundaries(hidx.first_unix, hidx.last_unix + 1))
+    assert not [r for r in after if r["source"] == UNI_WST]
+    assert len([r for r in after if r["source"] == UNI_WST_DUST]) == hours
+    assert sorted((r["snapshot_utc"], r["source"], r["ref_key"], r["value"]) for r in after
+                  if r["source"] not in (UNI_WST, UNI_WST_DUST)) == \
+        sorted((r["snapshot_utc"], r["source"], r["ref_key"], r["value"]) for r in before if r["source"] != UNI_WST)
+    params = store.manifest(path)["params"]
+    assert params["updated"]["pools_added"] == [f"{UNI_WST_DUST}|{WSTETH}|WETH"]
+    assert params["updated"]["pools_dropped"] == [f"{UNI_WST}|{WSTETH}|WETH"]
+    assert build_onchain_month(s, client, store, hidx, "2024-01")["status"] == "skipped (complete)"
+    # a month whose other sources differ from the stored key is read again in full
+    manifest = store.manifest(path)
+    store.write(store.read(path), path, name="R11_onchain_prices", params={**manifest["params"],
+                                                                         "sources_sha256": "another"})
+    assert build_onchain_month(s, client, store, hidx, "2024-01")["status"] == "built"

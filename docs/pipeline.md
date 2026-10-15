@@ -264,8 +264,8 @@ BTCUSDT (`dollar_conversion`). Output: `raw/R10_cex_prices/venue=…/symbol=…/
    ever held at least 5% (`keep_share`) of the two-sided value of its asset's deepest candidate and gives
    a price. A candidate's two-sided value is its balance of the asset plus its balance of the reference
    token at its own price, and counts only while it holds both tokens (each side at least 0.01% of the
-   whole; see the dollar prices below). `--dry-run` reports how the pools kept would change, and how many
-   R11 months would be read again, without writing anything. The Curve function that answers is learnt once, at the last hour (`get_dy` with int128 or
+   whole; see the dollar prices below). `--dry-run` reports how the pools kept would change and what that
+   costs (below), without writing anything. The Curve function that answers is learnt once, at the last hour (`get_dy` with int128 or
    uint256 indices, or `get_dy_underlying` for a metapool), and asked at the sample hours only for a pool
    that answered neither there.
 3. `pendle_markets.parquet`: each PT's market (among the first addresses to receive the PT, the contract
@@ -300,8 +300,17 @@ A read that comes back without data inside Multicall3 is sent again on its own: 
 "execution reverted" answer is kept as the chain's answer. A read that reverted is taken to revert again
 for about a day (7,200 blocks) before it is sent alone once more, so a drained pool costs a call a day,
 not one an hour. An hour in which at least half the reads came back without data failed as a whole and is
-read again, up to three times. What still fails is named in `failed_reads`. Output: `raw/R11_onchain_prices/month=…/`, one row per source and hour; a month is
-rebuilt when the sources it reads change.
+read again, up to three times. What still fails is named in `failed_reads`. Output: `raw/R11_onchain_prices/month=…/`, one row per source and hour.
+
+A month is read again when the sources it reads change, with one exception (0.3.2): when only the pools kept
+change, the month is updated in place. The rows of pools no longer kept are removed and only the pools added
+are read, at every hour of the month. That holds when the month's other sources, and the description of
+every pool it holds, are those it was read with: the sources key, rebuilt from the pools in the month's rows
+and the current registry, must equal the one in its manifest; otherwise the month is read in full. Pool reads
+are independent of each other, so a month updated this way holds the same rows as one read afresh. The
+manifest records the update (`updated`: the key the month was read with, the pools added and removed).
+`price-sources --dry-run` reports the months to update, the months to read in full (a pool kept before whose
+description changed) and the pool-months to read.
 
 **Balancer pools** (`ch1runs balancer-sources`, then `ch1runs balancer-prices`; 0.3.2). Uniswap v3 and Curve
 lacked an eligible pool for some staking tokens for months while hundreds of millions of dollars of them were
@@ -321,7 +330,8 @@ the Uniswap and Curve pools under the rule of the dollar prices (below).
   asset on any venue (the kept Uniswap and Curve pools are read again at the same blocks). A venue whose
   contracts do not exist yet at the end of the index (v3 before December 2024) is left out; the search
   stops if a venue's quotes answer for none of its candidates that hold both of their tokens. `--dry-run`
-  reports how the pools kept would change and how many months would be read again. Output:
+  reports how the pools kept would change and what that costs; as in R11, a month whose only change is its
+  pools is updated in place. Output:
   `registry/balancer_pools.parquet`.
 * Hourly reads, at B(T), in bundles of 60: each pool's balances (v2 `getPoolTokens`, v3 `getPoolTokenInfo`)
   and swap fee (v2 `getSwapFeePercentage`, v3 `getStaticSwapFeePercentage`) and each wrapper's rate; then each
@@ -409,10 +419,11 @@ others need the hour index and the registries of chunks 2 and 4, and `balancer-s
 `price-sources` kept (it stops if `config/prices.yaml` changed since `price-sources` ran).
 
 **Extending the window** (the prospective run). `price-sources` then samples the longer window, and a pool
-may cross the 5% threshold that did not before; R11 months whose sources change would be read again. To
-keep the months already built as they are, run `onchain-prices`, `balancer-prices` and `chainlink-logs` with
-`--start-month` set to the first new month: each month's manifest records the sources it was read with. Run
-`price-sources --dry-run` and `balancer-sources --dry-run` first to see what would change.
+may cross the 5% threshold that did not before, or fall below it. Months built already are then updated in
+place (only the pools added are read) when only their pools change. To keep them exactly as they are
+instead, run `onchain-prices`, `balancer-prices` and `chainlink-logs` with `--start-month` set to the first
+new month: each month's manifest records the sources it was read with. Run `price-sources --dry-run` and
+`balancer-sources --dry-run` first to see what would change.
 
 **Not in this chunk.** Uniswap v4, Fluid and other venues; the 5-minute reads of the shock hours that time
 depegs within the hour (chunk 9). See docs/decisions.md.

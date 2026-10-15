@@ -58,6 +58,7 @@ from ch1runs.prices_onchain import (
     deploy_blocks,
     pool_values,
     two_sided_value,
+    update_month,
 )
 from ch1runs.registry import token_metadata
 from ch1runs.storage import sha256_file, sha256_text
@@ -176,6 +177,11 @@ def failure_counts(failed_reads: list[str | None]) -> tuple[int, int]:
             sum(1 for x in reasons if any(f.endswith(REVERTED_SUFFIX) for f in x)))
 
 
+def _counts(failed_reads: list[str | None]) -> dict[str, int]:
+    failed, refused = failure_counts(failed_reads)
+    return {"failed_rows": failed, "reverted_rows": refused}
+
+
 # ---------------------------------------------------------------------------- the hourly reader
 
 class BalancerPriceReader(HourlyRounds):
@@ -184,26 +190,39 @@ class BalancerPriceReader(HourlyRounds):
 
     label = "balancer prices"
 
-    def __init__(self, settings, client, candidates: list[dict]):
+    def __init__(self, settings, client, candidates: list[dict], found: list[dict] | None = None):
+        """`candidates`: the pools to read; `found`: every candidate of the registry, kept or not (what a stored
+        month may hold), by default the same."""
         if settings.prices is None or settings.prices.balancer is None:
             raise SystemExit("config/prices.yaml has no dex.balancer section")
         self.settings, self.client = settings, client
         self.mc = settings.rpc.multicall
         self.cfg = settings.prices.balancer
         self.cands = candidates
+        self.all_pools = {candidate_id(c): c for c in (candidates if found is None else found)}
         self._reverting: dict[Any, int] = {}
+
+    @property
+    def pools(self) -> list[dict]:
+        return self.cands
 
     @classmethod
     def from_store(cls, settings, client, store) -> BalancerPriceReader:
         path = store.file(*BALANCER_FILE)
         if not path.is_file():
             raise SystemExit("Balancer pools missing: run `ch1runs balancer-sources` first")
-        return cls(settings, client, [r for r in store.read(path).to_pylist() if r["kept"]])
+        found = store.read(path).to_pylist()
+        return cls(settings, client, [r for r in found if r["kept"]], found)
 
-    def sources_key(self, last_block: int) -> str:
-        """Everything read in a month whose last block is `last_block`: the month is rebuilt only if it changes."""
+    def only_pools(self, pools: list[dict]) -> BalancerPriceReader:
+        """A reader of these candidates alone."""
+        return BalancerPriceReader(self.settings, self.client, list(pools), list(self.all_pools.values()))
+
+    def sources_key(self, last_block: int, pools: list[dict] | None = None) -> str:
+        """Everything read in a month whose last block is `last_block` (with `pools` in place of the kept ones, if
+        given): the month is rebuilt, or updated, only if it changes."""
         parts = [f"{candidate_id(c)}|" + "|".join(str(c[f]) for f in CANDIDATE_FIELDS)
-                 for c in self.cands if c["deploy_block"] <= last_block]
+                 for c in (self.cands if pools is None else pools) if c["deploy_block"] <= last_block]
         parts.append(f"contracts|{self.cfg.v2_vault}|{self.cfg.v2_queries}|{self.cfg.v3_vault}|{self.cfg.v3_router}")
         return sha256_text("\n".join(sorted(parts)) + f"\nlag={CHOICE_LAG_SECONDS}")
 
@@ -519,6 +538,12 @@ def build_balancer_month(settings, client, store, hour_index, month: str, *, for
               "sources_sha256": reader.sources_key(pairs[-1][1])}
     if not force and store.is_complete(path, expect):
         return {"month": month, "status": "skipped (complete)"}
+    inputs = [store.file(*BALANCER_FILE), store.partition(R01, month=month)]
+    if not force:
+        updated = update_month(store, path, reader, pairs, expect, BALANCER_SCHEMA, "R11_balancer_prices", month,
+                               inputs, _counts)
+        if updated is not None:
+            return updated
     rows: list[dict[str, Any]] = []
     step = max(1, settings.rpc.multicall.hours_per_batch)
     for i in range(0, len(pairs), step):
@@ -526,7 +551,6 @@ def build_balancer_month(settings, client, store, hour_index, month: str, *, for
     failed, refused = failure_counts([r["failed_reads"] for r in rows])
     params = {**expect, "month": month, "rows": len(rows), "failed_rows": failed, "reverted_rows": refused,
               "rpc_host": client.host}
-    inputs = [store.file(*BALANCER_FILE), store.partition(R01, month=month)]
     store.write(_table(rows, BALANCER_SCHEMA), path, name="R11_balancer_prices", params=params, inputs=inputs)
     log.info("balancer prices %s: %d rows, %d with a failed read, %d with a quote the pool refused, %d boundaries",
              month, len(rows), failed, refused, len(pairs))

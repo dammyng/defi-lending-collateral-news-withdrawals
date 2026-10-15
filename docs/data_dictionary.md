@@ -592,7 +592,8 @@ One row per source and boundary, from 1 September 2023 · key (`snapshot_utc`, `
 | `failed_reads` | string | | `price`, `asset_bal`, `ref_bal`, `rate`, `ratio` (an adapter's ratio), `pendle`: reads without a value after the retries, including reads the chain reverted (a drained pool's `get_dy`); null when all succeeded |
 
 Manifest `params`: `first_boundary`, `last_boundary`, `n_boundaries`, `sources_sha256` (the sources read),
-`rows`, `failed_rows`. Months written by 0.3.0 also had `value_asset` and `chosen` columns (a read-time
+`rows`, `failed_rows`; for a month updated in place when only its pools changed (0.3.2), `updated` (the
+sources key it was first read with, and the pools added and removed). Months written by 0.3.0 also had `value_asset` and `chosen` columns (a read-time
 ranking of pools, wrong where a pool had died) and `context_hours`; 0.3.1 rewrites them without these,
 with no new reads, and records `ranking_removed: 0.3.1`.
 

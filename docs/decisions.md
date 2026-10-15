@@ -141,6 +141,15 @@ dollars after 21 April 2026, tETH at 7 × 10^41, FXS at 7 × 10^-36 and BTC.b fr
 least); the reads in R11 were right and are kept. The same valuation also shaped which pools discovery
 kept, so `price-sources --dry-run` reports whether the corrected rule would keep other pools.
 
+**Prices: a month is updated, not read again, when only its pools change (0.3.2).** The first search with the
+corrected rule (with 0.3.2's configuration) keeps 171 pools instead of 176: five added (three eBTC pools on
+Curve, two of sUSDe) and ten dropped, from as early as 2023, so every month of R11 would have been read again
+for a change in a few pools. Each pool's reads are independent of the others', so a month can instead drop
+the rows of pools no longer kept and read only the pools added. This is done only when everything else the
+month read is unchanged, which its manifest's sources key shows once rebuilt from the pools in its rows; the
+updated month then holds what a fresh read would (the same rows; their order may differ). The same holds for
+R11's Balancer table.
+
 **Prices: exchange outages.** Coinbase published no candle for any product from about 16:00 to 21:00 UTC on
 25 October 2025 and from 01:16 to 07:50 UTC on 8 May 2026; neither gap lines up with the 300-minute pages
 the candles are requested in, so they are the venue's, not the download's. Prices that need USDT-USD
