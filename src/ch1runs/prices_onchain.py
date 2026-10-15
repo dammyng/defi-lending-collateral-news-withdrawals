@@ -8,7 +8,8 @@ are priced on-chain, every hour at block B(T), like R05 and R07:
   pool's balances. A pool that holds several of the configured tokens is one candidate for each (asset,
   reference) pair it can quote, read separately. R11 keeps these reads as they are; which pool sets an
   asset's price each hour is decided from them in `prices_usd` (a pool must hold both of its tokens and
-  at least $10,000; the one deepest a day earlier wins).
+  at least $10,000; the one deepest a day earlier wins). Balancer pools are read into a table of their
+  own, R11's Balancer table (`prices_balancer`), and compete under the same rule.
 * Exchange rates: a call on the token (stEthPerToken, getRate, convertToAssets, ...) or the ratio that
   Aave's price adapter uses (`aave_adapter`).
 * Pendle principal tokens: each token's market is found on-chain; the price is the PT's value in the
@@ -500,12 +501,16 @@ def _table(rows: list[dict], schema: pa.Schema) -> pa.Table:
     return pa.table({f.name: pa.array([r.get(f.name) for r in rows], f.type) for f in schema}, schema=schema)
 
 
-def _sources_diff(settings, store, hour_index, pools: list[dict]) -> dict[str, Any]:
-    """How the pools a new search keeps differ from the stored ones, and which R11 months would be read again."""
-    path = store.file(*POOLS_FILE)
+POOL_FIELDS = ("venue", "fee", "i", "j", "underlying", "dy_call", "quote_amount", "deploy_block")
+
+
+def _sources_diff(settings, store, hour_index, pools: list[dict], registry: tuple[str, str] = POOLS_FILE,
+                  fields: tuple[str, ...] = POOL_FIELDS) -> dict[str, Any]:
+    """How the pools a new search keeps differ from those stored in `registry`, and how many months of their
+    table would be read again (from the first month that a pool added, dropped or changed is read in)."""
+    path = store.file(*registry)
     old = {candidate_id(r): r for r in store.read(path).to_pylist() if r["kept"]} if path.is_file() else {}
     new = {candidate_id(x): x for x in pools if x["kept"]}
-    fields = ("venue", "fee", "i", "j", "underlying", "dy_call", "quote_amount", "deploy_block")
     changed = sorted(c for c in set(old) & set(new) if any(old[c].get(f) != new[c].get(f) for f in fields))
 
     def month_of(block: int) -> str:
@@ -702,7 +707,46 @@ R11_SCHEMA = pa.schema([
 RANKING_COLUMNS = ("value_asset", "chosen")
 
 
-class OnchainPriceReader:
+class HourlyRounds:
+    """Rounds of Multicall3 reads at many blocks, shared by the hourly readers (R11 and its Balancer table).
+    A subclass sets `client`, `mc` and `_reverting` (read -> block at which it last reverted without data)."""
+
+    calls_per_multicall = CALLS_PER_MULTICALL
+
+    def _settle(self, calls: list[Call], res: list[Result], block: int) -> list[Result]:
+        """Settle the reads that came back without data. One that reverted at a block less than a day away is
+        taken to revert again, rather than sent alone every hour (a drained pool, a feed that is no adapter)."""
+        known = {k for k, b in self._reverting.items() if abs(block - b) < REVERT_RECHECK_BLOCKS}
+        ask = [r for r in res if _dropped(r.success, r.data) and r.key not in known]
+        settled = {r.key: r for r in settle_dropped(self.client, {c.key: c for c in calls}, ask, block)}
+        out = []
+        for r in res:
+            if r.key in settled:
+                r = settled[r.key]
+                if not r.success and r.data == REVERTED:
+                    self._reverting[r.key] = block
+                elif not _dropped(r.success, r.data):
+                    self._reverting.pop(r.key, None)
+            elif r.key in known and _dropped(r.success, r.data):
+                r = Result(r.key, False, REVERTED)
+            out.append(r)
+        return out
+
+    def _round(self, jobs: list[tuple[int, list[Call]]], *, whole_hours: bool = True) -> list[tuple[dict, bool]]:
+        """Run one round; per block, the results by key (dropped reads settled) and whether the block's reads
+        failed as a whole (then nothing is settled: the hour is read again)."""
+        out = []
+        results = run_multicalls(self.client, self.mc.address, jobs, self.calls_per_multicall)
+        for (block, calls), res in zip(jobs, results, strict=True):
+            dropped = sum(_dropped(r.success, r.data) for r in res)
+            whole = whole_hours and bool(res) and dropped >= DROPPED_SHARE_FOR_REREAD * len(res)
+            if dropped and not whole:
+                res = self._settle(calls, res, block)
+            out.append(({r.key: r for r in res}, whole))
+        return out
+
+
+class OnchainPriceReader(HourlyRounds):
     """Reads every price source at many blocks with Multicall3. Aave's ratio adapters are read on the source
     that Aave's oracle named at the last hour read; a second, small round reads them where it has changed."""
 
@@ -743,38 +787,6 @@ class OnchainPriceReader:
     def _ratio_calls(a: dict, src: str) -> list[Call]:
         return [Call(src, encode_call("getRatio()"), ("ratio", a["asset"], src)),
                 Call(src, encode_call("RATIO_DECIMALS()"), ("ratio_decimals", a["asset"], src))]
-
-    def _settle(self, calls: list[Call], res: list[Result], block: int) -> list[Result]:
-        """Settle the reads that came back without data. One that reverted at a block less than a day away is
-        taken to revert again, rather than sent alone every hour (a drained pool, a feed that is no adapter)."""
-        known = {k for k, b in self._reverting.items() if abs(block - b) < REVERT_RECHECK_BLOCKS}
-        ask = [r for r in res if _dropped(r.success, r.data) and r.key not in known]
-        settled = {r.key: r for r in settle_dropped(self.client, {c.key: c for c in calls}, ask, block)}
-        out = []
-        for r in res:
-            if r.key in settled:
-                r = settled[r.key]
-                if not r.success and r.data == REVERTED:
-                    self._reverting[r.key] = block
-                elif not _dropped(r.success, r.data):
-                    self._reverting.pop(r.key, None)
-            elif r.key in known and _dropped(r.success, r.data):
-                r = Result(r.key, False, REVERTED)
-            out.append(r)
-        return out
-
-    def _round(self, jobs: list[tuple[int, list[Call]]], *, whole_hours: bool = True) -> list[tuple[dict, bool]]:
-        """Run one round; per block, the results by key (dropped reads settled) and whether the block's reads
-        failed as a whole (then nothing is settled: the hour is read again)."""
-        out = []
-        results = run_multicalls(self.client, self.mc.address, jobs, CALLS_PER_MULTICALL)
-        for (block, calls), res in zip(jobs, results, strict=True):
-            dropped = sum(_dropped(r.success, r.data) for r in res)
-            whole = whole_hours and bool(res) and dropped >= DROPPED_SHARE_FOR_REREAD * len(res)
-            if dropped and not whole:
-                res = self._settle(calls, res, block)
-            out.append(({r.key: r for r in res}, whole))
-        return out
 
     def read(self, boundaries: list[tuple[int, int]]) -> list[dict[str, Any]]:
         jobs = []
@@ -871,14 +883,15 @@ class OnchainPriceReader:
         return rows
 
 
-def _read_with_rereads(reader: OnchainPriceReader, pairs: list[tuple[int, int]]) -> list[dict[str, Any]]:
+def _read_with_rereads(reader, pairs: list[tuple[int, int]]) -> list[dict[str, Any]]:
+    """`reader.read(pairs)`, with the hours whose reads failed as a whole read again (any hourly reader)."""
     rows = reader.read(pairs)
     for attempt in range(1, REREADS + 1):
         bad = {int(r["snapshot_utc"]) for r in rows if r.get("_retry")}
         if not bad:
             break
-        log.warning("onchain prices: re-reading %d hour(s) whose reads failed as a whole (attempt %d of %d), "
-                    "first %s", len(bad), attempt, REREADS, iso(min(bad)))
+        log.warning("%s: re-reading %d hour(s) whose reads failed as a whole (attempt %d of %d), first %s",
+                    getattr(reader, "label", "onchain prices"), len(bad), attempt, REREADS, iso(min(bad)))
         fresh = reader.read([(t, b) for t, b in pairs if t in bad])
         rows = sorted([r for r in rows if int(r["snapshot_utc"]) not in bad] + fresh,
                       key=lambda r: int(r["snapshot_utc"]))

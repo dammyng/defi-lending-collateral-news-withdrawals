@@ -669,7 +669,8 @@ MARKET_TOLERANCE = 0.10      # gated: the market price against the median of the
 ORACLE_FACTOR = math.log(2)  # ... and against the oracle, by a factor of two (wrong units, a dead pool) ...
 GROSS_SHARE = 0.001          # ... in at most this share of the hours outside named episodes
 MATERIAL_USD = 25e6          # assets that ever had this much supplied (all markets together) are gated
-COVERAGE_SHARE = 0.99
+COVERAGE_SHARE = 0.99        # of the hours in which an asset is material ...
+COVERAGE_GRACE_HOURS = 24    # ... or all but a day of them, for an asset material for less than 100 days
 FAILED_ROWS_SHARE = 0.05     # R11 rows with a failed read, in any month
 CHAINLINK_MAX_GAP_HOURS = 25  # the slowest core feeds answer at least every 24 hours
 WORST_HOURS = 5
@@ -768,17 +769,20 @@ def _dex_rows(usd, key: str, times: np.ndarray) -> list[dict[str, Any]]:
     switches = int(np.sum(np.diff(chosen[priced]) != 0)) if priced.sum() > 1 else 0
     for i, n in counts.most_common(3):
         c = cands[i]
-        out.append({"asset": key, "pool": f"{c['venue']} {c['source']}", "against": c["ref"],
+        held = f" (held as {c['wrapper']}, at its exchange rate)" if c.get("wrapper") else ""
+        out.append({"asset": key, "pool": f"{c['venue']} {c['source']}", "against": c["ref"] + held,
                     "share_of_priced_hours": f"{n / priced.sum():.1%}"})
+    wrapped = sum(n for i, n in counts.items() if cands[i].get("wrapper"))
     out.append({"asset": key, "pool": "(any pool)", "against": "",
                 "share_of_priced_hours": f"priced in {priced.sum() / max(1, seen.sum()):.1%} of the hours a pool was "
-                                         f"read; {switches} changes of pool"})
+                                         f"read; {switches} changes of pool"
+                                         + (f"; {wrapped} hours through a wrapped reference" if wrapped else "")})
     return out
 
 
-def _supplied_max_usd(store, extra: dict[tuple[str, int], float] | None = None) -> dict[str, float]:
-    """Largest dollar value ever supplied of each asset, summed over the lending markets at each midnight:
-    Aave and SparkLend reserves from R05, plus `extra` (Compound v3 collateral, from `comet_oracle`)."""
+def _supplied_by_day(store, extra: dict[tuple[str, int], float] | None = None) -> dict[tuple[str, int], float]:
+    """Dollar value supplied of each asset at each midnight, summed over the lending markets: Aave and SparkLend
+    reserves from R05, plus `extra` (Compound v3 collateral, from `comet_oracle`). Keys: (asset, midnight)."""
     import pyarrow as pa
 
     by_day: dict[tuple[str, int], float] = defaultdict(float, extra or {})
@@ -796,10 +800,24 @@ def _supplied_max_usd(store, extra: dict[tuple[str, int], float] | None = None) 
             usd = (int(r["scaled_a_token_supply"]) * int(r["normalized_income"]) / 1e27 / 10 ** r["decimals"]
                    * int(r["price"]) / int(r["base_currency_unit"]))
             by_day[(r["reserve"].lower(), int(day))] += usd
+    return dict(by_day)
+
+
+def _max_by_asset(by_day: dict[tuple[str, int], float]) -> dict[str, float]:
+    """Largest dollar value ever supplied of each asset (all markets together, at a midnight)."""
     out: dict[str, float] = defaultdict(float)
     for (asset, _day), usd in by_day.items():
         out[asset] = max(out[asset], usd)
     return out
+
+
+def _material_hours(by_day: dict[tuple[str, int], float], asset: str, times: np.ndarray) -> np.ndarray:
+    """Boundaries at which the asset is material: at least MATERIAL_USD supplied (all markets together) at the
+    last midnight reading at or before the boundary (its own, for the boundary at midnight); a day without a
+    reading counts as not material."""
+    days, at = np.unique(times - times % 86400, return_inverse=True)
+    supplied = np.array([by_day.get((asset, int(d)), 0.0) for d in days])
+    return supplied[at] >= MATERIAL_USD
 
 
 def _r11_failures(store, table: str) -> tuple[list[dict], list[dict]]:
@@ -830,9 +848,36 @@ def _r11_failures(store, table: str) -> tuple[list[dict], list[dict]]:
     return months, worst
 
 
+def _balancer_quotes(store) -> tuple[list[dict], list[str]]:
+    """Per month and Balancer venue: rows, rows whose pool holds both of its tokens, rows with a quote and rows
+    whose quote the pool refused; and the venue-months without any quote in which a pool that held both tokens
+    had its quote fail for another reason than its own refusal."""
+    from ch1runs.prices_balancer import R11_BALANCER, REVERTED_SUFFIX
+
+    rows, silent = [], []
+    for path in store.files(R11_BALANCER):
+        month = path.parent.name.split("=")[1]
+        tab = store.read(path, columns=["venue", "value", "depth_asset", "depth_ref", "failed_reads"])
+        venue = np.asarray(tab.column("venue").to_pylist(), dtype=object)
+        quoted = ~np.isnan(tab.column("value").to_numpy(zero_copy_only=False).astype(float))
+        live = np.ones(tab.num_rows, dtype=bool)
+        for c in ("depth_asset", "depth_ref"):
+            live &= np.nan_to_num(tab.column(c).to_numpy(zero_copy_only=False).astype(float)) > 0
+        refused = np.array(["price" + REVERTED_SUFFIX in (f or "") for f in tab.column("failed_reads").to_pylist()],
+                           dtype=bool)
+        for v in sorted(set(venue)):
+            sel = venue == v
+            rows.append({"month": month, "venue": v, "rows": int(sel.sum()), "pool_holds_both": int((sel & live).sum()),
+                         "quoted": int((sel & quoted).sum()), "refused_by_the_pool": int((sel & refused).sum())})
+            if (sel & live & ~quoted & ~refused).any() and not (sel & quoted).any():
+                silent.append(f"{v} {month}")
+    return rows, silent
+
+
 def qa_prices(settings, store, hour_index) -> bool:
     """Exchange prices (R10) and on-chain prices (R11): gaps, agreement between venues and with the oracles,
     coverage of every asset, failed reads and the Chainlink answers."""
+    from ch1runs.prices_balancer import BALANCER_FILE, R11_BALANCER
     from ch1runs.prices_onchain import ASSETS_FILE, CHAINLINK_FILE, R11, R11_CHAINLINK
     from ch1runs.prices_usd import UsdPrices, comet_oracle, oracle_usd
 
@@ -925,7 +970,8 @@ def qa_prices(settings, store, hour_index) -> bool:
         have = oracle.setdefault(asset, np.full(len(times), np.nan))
         empty = np.isnan(have)
         have[empty] = series[empty]
-    supplied = _supplied_max_usd(store, comet_supplied)
+    by_day = _supplied_by_day(store, comet_supplied)
+    supplied = _max_by_asset(by_day)
     universe = store.read(store.file(*ASSETS_FILE)).to_pylist()
     rows, gross, gross_minor, biased, uncovered, unconfigured, worst_rows = [], [], [], [], [], [], []
     split, split_minor, dex_rows = [], [], []
@@ -940,11 +986,16 @@ def qa_prices(settings, store, hour_index) -> bool:
         listed = ~np.isnan(ref)
         priced = ~np.isnan(price)
         coverage = float(np.mean(priced[listed])) if listed.any() else (1.0 if priced.any() else 0.0)
+        # the gate counts the hours in which the asset is material, as the panel will
+        in_play = listed & _material_hours(by_day, a["asset"], times)
+        coverage_material = float(np.mean(priced[in_play])) if in_play.any() else 1.0
         stats = _deviation_stats(price, ref, usable, times, ORACLE_TOLERANCE)
         methods = Counter(m for m in method[priced]) if priced.any() else Counter()
         markets = _market_split(usd, a["key"], price, method, usable)
         rows.append({"asset": a["key"], "class": a["class"], "material": "yes" if material else "",
                      "max_supplied_usd_m": round(supplied.get(a["asset"], 0) / 1e6), "priced_share": f"{coverage:.1%}",
+                     "material_hours": int(in_play.sum()),
+                     "priced_share_material_hours": f"{coverage_material:.1%}" if in_play.any() else "",
                      "methods": ", ".join(f"{k} {v}" for k, v in methods.most_common()),
                      **{k: v for k, v in stats.items() if not k.startswith("_")},
                      "hours_with_2_quotes": markets["hours"], "apart_from_other_markets": markets["share_text"]})
@@ -963,15 +1014,18 @@ def qa_prices(settings, store, hour_index) -> bool:
                                    "method": method[j]})
         if material and stats["hours"] and a["class"] in ("exchange", "stable") and stats["_median"] > ORACLE_TOLERANCE:
             biased.append(a["key"])
-        if material and coverage < COVERAGE_SHARE:
-            uncovered.append(f"{a['key']} ({coverage:.1%})")
+        unpriced = int((in_play & ~priced).sum())
+        if material and unpriced > max((1 - COVERAGE_SHARE) * in_play.sum(), COVERAGE_GRACE_HOURS):
+            uncovered.append(f"{a['key']} ({coverage_material:.1%} of {int(in_play.sum())} hours)")
     rows.sort(key=lambda r: -r["max_supplied_usd_m"])
     checks += [
         {"check": f"every asset with at least ${MATERIAL_USD / 1e6:.0f}m ever supplied has an entry in "
                   "config/prices.yaml", "pass": not unconfigured,
          "detail": ", ".join(unconfigured) or "all configured"},
-        {"check": f"those assets have a market price in at least {COVERAGE_SHARE:.0%} of the hours the oracle prices "
-                  "them", "pass": not uncovered, "detail": "; ".join(uncovered) or "all covered"},
+        {"check": f"those assets have a market price in at least {COVERAGE_SHARE:.0%} of the hours in which the oracle "
+                  f"prices them and at least ${MATERIAL_USD / 1e6:.0f}m of them is supplied (all markets together, "
+                  f"at the last midnight), or in all but {COVERAGE_GRACE_HOURS} of them", "pass": not uncovered,
+         "detail": "; ".join(uncovered) or "all covered"},
         {"check": f"no such asset's market price is {MARKET_TOLERANCE:.0%} or more from the median of its market "
                   f"quotes (exchanges and pools) in more than {GROSS_SHARE:.1%} of the hours outside named episodes "
                   "with two quotes or more (a stale or broken pool)", "pass": not split,
@@ -990,20 +1044,35 @@ def qa_prices(settings, store, hour_index) -> bool:
     tables[f"Hours furthest from the oracle (up to {WORST_HOURS} an asset, assets with any hour beyond "
            f"{GROSS_ERROR:.0%})"] = worst_rows
 
-    # -- R11 months and failed reads
+    # -- R11 months and failed reads (Balancer's table: a quote the pool refused is its state, not a failed read)
     months = iter_months(settings.prices.start, settings.extraction_end)
-    have = {p.parent.name.split("=")[1] for p in store.files(R11)}
-    missing = [m for m in months if m not in have and to_unix(month_start(m)) <= hour_index.last_unix]
-    month_rows, failing_sources = _r11_failures(store, R11)
-    heavy = [r for r in month_rows if r["_share"] > FAILED_ROWS_SHARE]
-    checks.append({"check": "R11 has every month", "pass": not missing,
-                   "detail": f"{len(missing)} missing" + (f" (first {missing[0]}; run `ch1runs onchain-prices`)"
-                                                          if missing else "")})
-    checks.append({"check": f"no R11 month has more than {FAILED_ROWS_SHARE:.0%} of its rows with a failed read",
-                   "pass": not heavy,
-                   "detail": ", ".join(f"{r['month']} ({r['_share']:.1%})" for r in heavy)
-                             or f"{sum(r['failed_rows'] for r in month_rows)} rows with a failed read in all"})
-    tables["Sources with the most failed reads (R11)"] = failing_sources
+    tables_read = [(R11, "R11", "onchain-prices", "")]
+    if settings.prices.balancer is not None:
+        tables_read.append((R11_BALANCER, "R11's Balancer table", "balancer-prices",
+                            " (quotes the pool refused, named ':reverted', are not failed reads)"))
+    for table, name, command, note in tables_read:
+        have = {p.parent.name.split("=")[1] for p in store.files(table)}
+        missing = [m for m in months if m not in have and to_unix(month_start(m)) <= hour_index.last_unix]
+        month_rows, failing_sources = _r11_failures(store, table)
+        heavy = [r for r in month_rows if r["_share"] > FAILED_ROWS_SHARE]
+        hint = f" (first {missing[0]}; run `ch1runs {command}`)" if missing else ""
+        if missing and table == R11_BALANCER and not store.file(*BALANCER_FILE).is_file():
+            hint = " (run `ch1runs balancer-sources`, then `ch1runs balancer-prices`)"
+        checks.append({"check": f"{name} has every month", "pass": not missing,
+                       "detail": f"{len(missing)} missing" + hint})
+        checks.append({"check": f"no month of {name} has more than {FAILED_ROWS_SHARE:.0%} of its rows with a failed "
+                                f"read{note}", "pass": not heavy,
+                       "detail": ", ".join(f"{r['month']} ({r['_share']:.1%})" for r in heavy)
+                                 or f"{sum(r['failed_rows'] for r in month_rows)} rows with a failed read in all"})
+        tables[f"Sources with the most failed reads ({name})"] = failing_sources
+    if settings.prices.balancer is not None:
+        # quotes that all fail for the call itself (an endpoint that does not make v3 queries static, queries
+        # switched off) count as failed reads, but a venue's rows can be too few for the 5% gate to see them
+        quote_rows, silent = _balancer_quotes(store)
+        checks.append({"check": "every month, each Balancer venue gives a quote in some hour, unless every quote it "
+                                "lacks while a pool holds both of its tokens was refused by the pool itself",
+                       "pass": not silent, "detail": ", ".join(silent) or f"{len(quote_rows)} venue-months"})
+        tables["Balancer quotes by venue and month"] = quote_rows
 
     # -- Chainlink answers
     feed_rows, feed_bad = [], []

@@ -7,11 +7,12 @@ are read at B(T). An asset's market price comes, in this order, from:
 1. an exchange (its Binance pair, else its Coinbase product), converted into dollars; a conversion rate
    (USDT or BTC into dollars) is carried over a gap of at most 12 hours, the length of the exchange
    outages seen in the window;
-2. one DEX pool, times the dollar price of the pool's reference token. A pool can set the price only if it
-   holds both of its tokens (each side at least 0.01% of its value at its own price) and at least $10,000
-   in all; among those, the one that held the most (in dollars) 24 hours earlier sets it, else the deepest
-   now. Ranking on the day before keeps a pool that sellers are draining as the price source during a run;
-   the two tests keep out pools left at the edge of their price range, emptied, or too small to trade;
+2. one DEX pool (Uniswap v3, Curve or Balancer: R11 and its Balancer table), times the dollar price of the
+   pool's reference token. A pool can set the price only if it holds both of its tokens (each side at least
+   0.01% of its value at its own price) and at least $10,000 in all; among those, the one that held the
+   most (in dollars) 24 hours earlier sets it, else the deepest now. Ranking on the day before keeps a pool
+   that sellers are draining as the price source during a run; the two tests keep out pools left at the
+   edge of their price range, emptied, or too small to trade;
 3. for a Pendle principal token, its price in the market's asset times that asset's dollar price;
 4. for a yield token, its exchange rate times its underlying's dollar price; for a pegged token, its peg.
 
@@ -26,6 +27,7 @@ from collections import defaultdict
 import numpy as np
 import pyarrow.compute as pc
 
+from ch1runs.prices_balancer import R11_BALANCER
 from ch1runs.prices_cex import R10
 from ch1runs.prices_onchain import ASSETS_FILE, CHOICE_LAG_SECONDS, NATIVE, POOLS_FILE, R11, TWO_SIDED_SHARE
 from ch1runs.state import TABLE as R05
@@ -152,10 +154,13 @@ class UsdPrices:
         return self._key_of.get(address, stored) if address else stored
 
     def _load_r11(self) -> None:
-        cols = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "source", "ref", "ref_key", "value",
+        base = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "source", "ref", "ref_key", "value",
                 "depth_asset", "depth_ref"]
+        files = [(path, base) for path in self.store.files(R11)]
+        if self.settings.prices.balancer is not None:  # Balancer's table, with the token held for the reference
+            files += [(path, [*base, "ref_token"]) for path in self.store.files(R11_BALANCER)]
         index: dict[tuple, dict] = {}
-        for path in self.store.files(R11):
+        for path, cols in files:
             tab = self.store.read(path, columns=cols)
             idx, ok = _positions(self.times, unix_seconds(tab.column("snapshot_utc")))
             if not ok.any():
@@ -176,10 +181,13 @@ class UsdPrices:
                 if cand is None:
                     j0 = js[0]
                     source, asset, ref_key = gkey
+                    held = col["ref_token"][j0] if "ref_token" in col else None
                     cand = index[gkey] = {
                         "source": source, "venue": col["venue"][j0], "asset": asset,
                         "key": self._key(asset, col["asset_key"][j0]), "ref": self._key(col["ref"][j0], ref_key),
                         "metapool": self._metapool.get(gkey, False),
+                        # a reference held as an ERC-4626 wrapper, valued at its exchange rate (Balancer)
+                        "wrapper": held if held and held != col["ref"][j0] else None,
                         "price": self._series(), "depth_asset": self._series(), "depth_ref": self._series()}
                     self._pools[cand["key"]].append(cand)
                 js = np.asarray(js)

@@ -20,9 +20,11 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 10 Oct 2026 | Data collection, part 1: R8 | DSR changes come from the Pot's anonymous LogNote records, and every change in R8 is checked against the contract at its block | The Pot predates named events; LogNote is what it emits |
 | 10 Oct 2026 | Data collection, part 1: R9 | R9 also covers the D3M that supplies USDS to Aave Prime, the Liquidity Layer's aToken balances in any Aave-family market (not only SparkLend), and the savings rates every hour | The intermediated share (secondary heterogeneity) is needed in every pool; hourly rates check R8 |
 | 11 Oct 2026 | Data collection, part 1: R11 | DEX prices are read from pool state at B(T) every hour (Uniswap v3 `slot0`, the marginal price; Curve `get_dy` for a small amount), not computed from swap logs; PT prices likewise come from each Pendle market's implied rate after its last swap, read with `eth_call` | A price at every boundary, also in hours without a swap, at the same block as every other state variable, for a few bundles of reads an hour instead of every swap in every pool. Depegs within an hour are timed in chunk 9 from 5-minute reads of the shock hours |
-| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools that hold both of their tokens (each side at least 0.01% of the pool's value at its own price) and at least $10,000, the one that held the most, in dollars, 24 hours earlier (amended 12 Oct 2026, 0.3.1). Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day. A pool emptied on one side, or left at the edge of its price range, quotes a price no trade could get, and a dust pool's price goes stale |
+| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools that hold both of their tokens (each side at least 0.01% of the pool's value at its own price) and at least $10,000, the one that held the most, in dollars, 24 hours earlier (amended 12 Oct 2026, 0.3.1). Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry and, from 0.3.2, Balancer's two Vaults) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day. A pool emptied on one side, or left at the edge of its price range, quotes a price no trade could get, and a dust pool's price goes stale |
 | 11 Oct 2026 | Data collection, part 1: R11 | Exchange rates are read for every rate-bearing asset in the markets (13 tokens through their own getter, 5 through Aave's ratio adapters), not only wstETH, weETH, rsETH and sUSDe; Chainlink answers are kept for nine core feeds (ETH, BTC, USDC, USDT, DAI, LINK and stETH in dollars; stETH in ether; WBTC in bitcoin) | Every staking and yield token that backs debt needs its fundamental value. The protocols' own oracle prices are already in R5 and R7 every hour; the feeds kept date the reference prices |
 | 11 Oct 2026 | Data collection, part 1: R10, R11 | Prices start on 1 September 2023, a month before the hourly state | D5's 24-hour windows need prices before the first hour of R5 |
+| 15 Oct 2026 | Data collection, part 1: R11 | Balancer v2 and v3 pools are added as DEX price sources, in a table of their own (R11's Balancer table), and compete with the Uniswap v3 and Curve pools under the rule above. Pools are found from the Vaults' registration events and priced with Balancer's own swap queries at B(T); a reference token held through an ERC-4626 wrapper (Aave's waEthWETH) counts at the wrapper's exchange rate | Staking tokens with $100m to $1bn supplied (osETH for most of the window, ezETH from May to November 2025, rsETH from July 2026) had no eligible Uniswap or Curve pool, and Balancer, where they had large pools, was not searched. A separate table leaves the 37 months of R11 as they were read |
+| 15 Oct 2026 | Checks: prices | Market-price coverage of assets with $25m or more supplied counts only the hours in which the asset is material ($25m or more supplied at the last midnight, all markets together): at least 99% of them, or all but 24 | A market price matters in the hours an asset carries weight in the panel; counting every hour failed assets for months in which they held a few million dollars (eBTC from July 2026) |
 | 11 Oct 2026 | Checks: prices | "No gap over an hour" gates the two series that turn other exchange prices into dollars (Coinbase USDT-USD, Binance BTCUSDT), except during an outage of the whole venue of at most 24 hours, over which the conversion rate is carried (12 hours at most); ETH, WBTC, USDC and USDT must have a dollar price at every hour by any route; other pairs' gaps are reported. "Binance and Coinbase within 0.5%" must hold in 99.9% of the hours outside named episodes, each episode padded by 24 hours after its end. Added: every asset with $25m or more supplied must agree with its other market quotes (10%) and stay within a factor of two of the protocols' oracle; nearer distances from the oracle are reported, not gated (amended 12 Oct 2026) | Coinbase publishes no candle for a minute without trades, and had two outages in the window; a single bad print on one venue should show in the report without stopping the pipeline. Oracles lag depegs and some go stale, so the gate on data errors compares markets with each other, and the oracle only for gross errors |
 
 ## Further choices (no change to the design)
@@ -155,10 +157,49 @@ discount and never used in its place. Only a yield token with a configured under
 like) falls back to rate × the underlying's price when it has no pool. Aave's adapter ratios are in the
 adapter's own base (ether-like for most; R11 leaves `ref_key` null for them).
 
-**Prices: venues searched.** Uniswap v3 and the pools in Curve's MetaRegistry. Balancer, Uniswap v4, Fluid
-and other venues are not searched, so an asset whose liquidity sits only there has no DEX price; `qa
-prices` fails if an asset with $25m supplied lacks a market price in more than 1% of the hours the oracle
-prices it (see Open questions for what D5 does in such hours).
+**Prices: venues searched.** Uniswap v3, the pools in Curve's MetaRegistry and, from 0.3.2, every Balancer v2
+and v3 pool. Uniswap v4 (all pools in one contract since January 2025, readable through its state library),
+Fluid and other venues are not searched, so an asset whose liquidity sits only there has no DEX price; `qa
+prices` fails if an asset lacks a market price in more than 1% (and more than 24) of the hours in which the
+oracle prices it and $25m or more of it is supplied (see Open questions for what D5 does in such hours).
+
+**Prices: Balancer's quotes (0.3.2).** Balancer has many pool types (weighted, stable, composable, boosted,
+and others with their own maths), so its pools are priced with its own swap simulation rather than from
+balances: what the same small amount as for Curve buys. Like `get_dy`, the quote is net of the swap fee,
+which is recorded (for v3 the static fee; a pool with a dynamic-fee hook may charge another). v2's
+BalancerQueries runs the swap inside a call that the Vault reverts, so nothing of it remains. v3's Router
+runs it through the Vault's `quote`, which only answers in a static call (it checks that `tx.origin` is
+the zero address; every `eth_call` is now sent from it, as most clients do by default) and does not revert:
+the simulated swap stays in the Vault's storage for the rest of the call. An hour's balances, fees and
+wrapper rates are therefore read before its quotes. A later quote on the same pool (a pool of three tokens
+gives several candidates) sees an earlier one's swap: negligible in a deep pool, a few per cent in one near
+the $10,000 floor, which rarely sets a price since the deepest pool does. The v3 Router used is
+the first one (December 2024): it exists from the first v3 pools, its successor (March 2025) changed nothing
+in the queries, and Balancer describes it as still safe to use.
+
+**Prices: a quote a Balancer pool refuses (0.3.2).** A quote that reverts with the pool's own error (paused,
+not initialised, an amount beyond the pool's limits) is recorded as `price:reverted`: the pool's state, not
+a failed read, like Compound's reverted prices. A revert without data, or one refusing the call itself
+(`NotStaticCall`, queries switched off), counts as a failed read. A venue's rows can be too few a share of a
+month's for the 5% gate to notice that all its quotes fail, so `qa prices` also fails a month in which a
+venue gives no quote and some quote failed other than by the pool's own refusal, and `balancer-sources`
+stops if a venue answers for none of its candidates and no pool refused.
+
+**Prices: a reference held through a wrapper (0.3.2).** Balancer v3's boosted pools hold Aave's static
+aTokens (waEthWETH, waEthUSDC) rather than the tokens themselves. A pool of osETH and waEthWETH prices osETH
+in waEthWETH, which is turned into WETH at the wrapper's exchange rate (`convertToAssets`). That assumes the
+wrapper can be redeemed for WETH, which fails when Aave's WETH reserve is fully used: in February 2026
+(`weth_utilisation_2026_02`, 99.85%) waEthWETH could only be redeemed as WETH was repaid or supplied, and
+any discount it traded at is not observed, so a price set through it then overstates the asset's price in
+WETH by that discount. Such hours are counted in the report's table of DEX price sources and can be
+flagged in D5; the study's own assets that are ERC-4626 vaults (sUSDe, sDAI, pufETH) are never treated as
+wrappers, since their market price, not their redemption value, is what is measured.
+
+**Prices: the Balancer v2 exploit (3 November 2025).** Composable stable pools on Balancer v2 were drained
+that day; many were paused. A drained pool that still held both tokens and $10,000 could set its asset's
+price for up to a day, since pools are ranked on the day before. The hours fall inside the named episode
+`stream_elixir_2025_11`, which the agreement checks leave out, so the report's list of hours furthest from
+the oracle is where such prices would show.
 
 **Prices: a price at the boundary.** The exchange price at T is the close of the minute that ends at T, or
 of the latest minute in the hour before T, never a later one; on-chain prices are read at B(T), like all
@@ -206,10 +247,9 @@ out of the agreement checks: no price is changed or dropped because of them.
   from OSF. To decide after the full run, when the sizes are known.
 * **Staking tokens whose liquidity left the venues searched (chunk 5).** By 2026 the Uniswap v3 and Curve
   pools found for ezETH and osETH hold a few thousand dollars at most, and rsETH's last deep pool (against
-  wstETH) emptied in the summer; their liquidity sits on venues not searched (Balancer, probably Uniswap
-  v4). Under the $10,000 floor they then have no DEX price. Whether to add those venues, as a separate raw
-  table so R11 need not be read again, is to decide once the full `qa prices` shows how many hours of
-  material assets are affected.
+  wstETH) emptied in the summer. Balancer was added in 0.3.2 as a separate table (decided 12 Oct 2026). If
+  the run shows material hours still without a market price, the next candidate is Uniswap v4, added the
+  same way; otherwise D5's treatment of such hours (next item) applies.
 * **Hours without a market price (chunk 9).** The design falls back to Aave's oracle for PTs. For another
   asset with no exchange price, no DEX pool and no rate in some hour, D5 can either use the oracle (keeping
   the asset in S1 without a market discount) or leave the hour's return missing. To settle when D5 is built,

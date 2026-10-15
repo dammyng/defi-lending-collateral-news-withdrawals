@@ -4,10 +4,11 @@ This repository rebuilds, from public Ethereum data, every input to Chapter 1 of
 *Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
 read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
 
-**Status, version 0.3.1 (12 October 2026).** Chunks 1 to 5 of 12 are written and pass 81 offline tests
+**Status, version 0.3.2 (15 October 2026).** Chunks 1 to 5 of 12 are written and pass 94 offline tests
 (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX pools and exchange files; no
 network). Chunks 1 to 4 have been run against Ethereum up to September 2026 (from January 2023; chunk 4
-from August 2022) and pass their checks; chunk 5 (prices) has been run and its checks are being settled.
+from August 2022) and pass their checks; chunk 5 (prices) has been run, and 0.3.2 adds Balancer's pools
+and settles its checks.
 Chunks 6 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
@@ -16,7 +17,7 @@ Chunks 6 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 | 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
 | 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass |
-| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (DEX pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run; checks being settled |
+| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run; Balancer added in 0.3.2, to be run |
 | 6 to 12 | Transactions and labels, ledger, panels, checks, analysis | R12 to R19, D1 to D9 | Planned |
 
 ## Contents
@@ -38,10 +39,10 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 81 offline tests, a few seconds, no network
+make test         # 94 offline tests, a few seconds, no network
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
-make smoke        # fourteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
+make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
 make trial        # chunks 1 to 3 for 1-7 March 2024, written to ~/ch1-trial
 make chunk1       # the real run, one chunk at a time
 make chunk2
@@ -131,7 +132,7 @@ else (reserves, tokens, rate strategies, oracles, collateral, deployment blocks)
 known signature are kept and counted, never dropped.
 
 **Which endpoint was used** is recorded in the manifest of every file read from it (R01, the raw and
-registry logs, the registries, R05, R07 to R09, R11), as scheme and host only; keys are never written to
+registry logs, the registries, R05, R07 to R09, R11 and its Balancer table), as scheme and host only; keys are never written to
 disk outside `.env`. R10's manifests record the file or request downloaded.
 
 **Data deposit.** Extracted data are not in this repository: they are large and the code rebuilds them.
@@ -159,7 +160,7 @@ prints PASS or FAIL.
 | 2 | about 10,000 to 40,000 | `eth_getLogs`, depending on the provider's range and result caps; plus about 1,000 registry calls |
 | 3 | about 250,000 to 300,000 | `eth_call`, each a Multicall3 bundle of up to 150 contract reads |
 | 4 | about 120,000 | about 5,000 to 10,000 `eth_getLogs` (Compound v3 and the savings rates) and 1,000 registry calls; about 80,000 `eth_call` for R07 (three bundles an hour for all five markets) and 26,000 for R09 (one an hour) |
-| 5 | about 200,000 to 300,000 | `eth_call` for R11: about 5 to 10 bundles of 60 reads an hour over 27,000 hours, depending on how many pools are kept (`price-sources` prints the count); a few thousand `eth_getCode` and `eth_getLogs` to date sources and fetch Chainlink answers. Plus about 850 Binance files (about 2 GB) and about 20,000 Coinbase requests (some 1.5 hours at 4 a second), which do not use the endpoint |
+| 5 | about 250,000 to 400,000 | `eth_call` for R11: about 5 to 10 bundles of 60 reads an hour over 27,000 hours, depending on how many pools are kept (`price-sources` prints the count), and 1 to 5 more an hour for Balancer's pools (`balancer-sources` prints how many it kept); a few thousand `eth_getCode` and `eth_getLogs` to date sources, find Balancer's pools (about 700 requests over the two Vaults' histories) and fetch Chainlink answers. Plus about 850 Binance files (about 2 GB) and about 20,000 Coinbase requests (some 1.5 hours at 4 a second), which do not use the endpoint |
 
 `RPC_MAX_RPS` (in `.env`) caps the rate in calls per second, counting each call inside a batch, because
 providers meter them one by one. At the default of 10, chunks 1 to 3 need roughly 12 to 16 hours of
@@ -179,19 +180,19 @@ with its manifest, and months whose manifest matches the request are skipped.
 uncommitted changes, so commit each version before running it:
 
 ```bash
-git add -A && git commit -m "ch1runs 0.3.1"
+git add -A && git commit -m "ch1runs 0.3.2"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
 folder outside synced storage (for example `~/ch1-data`). Check with `ch1runs info --offline`, which
 prints the windows, markets and paths without contacting the endpoint.
 
-**3. Probe the endpoint.** `make smoke` runs fourteen checks: chain id; the `finalized` block tag;
+**3. Probe the endpoint.** `make smoke` runs fifteen checks: chain id; the `finalized` block tag;
 JSON-RPC batches; `eth_getCode` and `eth_call` at block 17,000,000 (archive state); `eth_getLogs` over 100
 blocks, with decoding; Multicall3 at a past block; `eth_getLogs` with a topic filter; a block header and
 logs at block 15,400,000, before the Merge; and, for chunk 5, Binance's files (a checksum, and a 404 for a
 month without a file), Coinbase's candles (all 60 minutes of an hour), the Uniswap v3 factory, the Curve
-MetaRegistry and a Chainlink feed. Do not continue until it prints `Ready`.
+MetaRegistry, a Chainlink feed and Balancer's contracts. Do not continue until it prints `Ready`.
 
 **4. Trial.** `make trial` runs chunks 1 to 3 for 1-7 March 2024, inside the pilot window, into
 `~/ch1-trial`. It takes a few thousand calls. Read `~/ch1-trial/reports/qa/*.md`. Expected: the
@@ -207,12 +208,16 @@ make chunk2   # ch1runs registry; ch1runs logs; ch1runs decode; ch1runs qa logs
 make chunk3   # ch1runs state; ch1runs qa state
 make chunk4   # ch1runs hours; qa hours; comet-registry; comet-logs; comet-decode; comet-state;
               # sky-rates; sky-state; qa comet; qa sky
-make chunk5   # ch1runs cex-prices; price-sources; onchain-prices; chainlink-logs; qa prices
+make chunk5   # ch1runs cex-prices; price-sources; onchain-prices; balancer-sources; balancer-prices;
+              # chainlink-logs; qa prices
 ```
 
 Chunk 5 needs the hour index and the registries of chunks 2 and 4 (they name the assets to price), and its
 checks compare market prices with R05 and R07. `cex-prices` uses no endpoint and can run first, on its
-own; `price-sources` prints how many pools it kept, which sets the cost of `onchain-prices`.
+own; `price-sources` prints how many pools it kept, which sets the cost of `onchain-prices`, and
+`balancer-sources` (which needs `price-sources` first) does the same for `balancer-prices`. Both searches
+have a `--dry-run` that reports how the pools kept would change, and the months to read again, without
+writing anything.
 
 Chunk 4 needs the hour index from 1 August 2022 (`extraction.comet_history_start`): `make chunk4` runs
 `ch1runs hours` first, which adds the five months of 2022 to an existing index and skips the rest; the
@@ -231,8 +236,8 @@ ch1runs -v state                                                            # mo
 **After changing `extraction.end`** (for the prospective run in week 26), run `ch1runs hours`, then
 `ch1runs registry` and `ch1runs comet-registry`, then the other steps: the registries must cover the
 longer window, and the later steps stop with a message if they do not. Months already extracted are kept.
-For chunk 5, run `ch1runs price-sources`, then `onchain-prices` and `chainlink-logs` with `--start-month`
-set to the first new month: the longer window can add pools, and a run over every month would read again
+For chunk 5, run `ch1runs price-sources` and `balancer-sources`, then `onchain-prices`, `balancer-prices`
+and `chainlink-logs` with `--start-month` set to the first new month: the longer window can add pools, and a run over every month would read again
 the months whose sources changed (docs/pipeline.md, chunk 5).
 
 ## Outputs
@@ -266,6 +271,7 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | R10 exchange prices | `raw/R10_cex_prices/venue=…/symbol=…/month=…/` | pair × minute | 5 |
 | Price sources | `registry/price_assets.parquet`, `price_pools.parquet`, `pendle_markets.parquet`, `chainlink_aggregators.parquet` | asset; pool candidate; PT; feed phase | 5 |
 | R11 on-chain prices | `raw/R11_onchain_prices/month=…/` | source × hour start | 5 |
+| R11 Balancer prices | `raw/R11_balancer_prices/month=…/` | pool candidate × hour start | 5 |
 | R11 Chainlink answers | `raw/R11_chainlink_answers/feed=…/month=…/` | answer | 5 |
 
 Example query with DuckDB (`pip install duckdb`; replace `data/` with your `CH1RUNS_DATA_DIR`):
@@ -290,7 +296,7 @@ fails; `qa all` skips the checks of chunks 4 and 5 until they have data.
 | 3 | core reads succeed; utilisation within [0, 1.05]; normalised income at least the stored index; every active reserve priced |
 | 4, Compound v3 | as chunk 2 for the logs (the gap rule gating only continuously busy markets); every collateral in the events read hourly; every read succeeds; one row per market and hour; utilisation, reserves and both rates equal what the contract's own formulas give (exactly); indexes never fall; collateral rows only ever added |
 | 4, Sky | every rate change confirmed by the contract; every daily move since August 2022 and every hourly move since October 2023 matched by a logged change; vault and balance reads succeed; the D3M hub uses the configured pools; each vault type's debt sits in its configured vault |
-| 5 | a price at every hour in the series that turn prices into dollars (venue outages of up to a day excepted), and a dollar price for ETH, WBTC, USDC and USDT at every hour; Binance and Coinbase within 0.5% in 99.9% of hours outside named episodes; every asset with $25m supplied configured, priced in 99% of hours, within 10% of its other market quotes and within a factor of two of the oracle in all but 0.1% of hours; exchange-traded assets and stablecoins within 1% of the oracle at the median; every R11 month present with at most 5% failed reads; every Chainlink feed answering at least every 25 hours |
+| 5 | a price at every hour in the series that turn prices into dollars (venue outages of up to a day excepted), and a dollar price for ETH, WBTC, USDC and USDT at every hour; Binance and Coinbase within 0.5% in 99.9% of hours outside named episodes; every asset with $25m supplied configured, priced in 99% of the hours in which it is material (all but a day at least), within 10% of its other market quotes and within a factor of two of the oracle in all but 0.1% of hours; exchange-traded assets and stablecoins within 1% of the oracle at the median; every month of R11 and of its Balancer table present with at most 5% failed reads, and a Balancer quote from each venue every month; every Chainlink feed answering at least every 25 hours |
 
 These checks gate the next chunk. The reconciliation checks in the design (supply, indexes, spare cash,
 coverage against BigQuery, published figures) need later chunks and are listed in
@@ -323,7 +329,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.3.1`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.3.2`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a

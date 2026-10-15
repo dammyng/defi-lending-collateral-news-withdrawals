@@ -89,7 +89,7 @@ def cmd_info(settings: Settings, args) -> int:
             "raw/R06_comet_logs", "raw/R06_comet_config_logs", "raw/R07_comet_hourly_state",
             "raw/R07_comet_collateral_hourly", "raw/R08_sky_rate_changes", "raw/R09_sky_hourly",
             "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances", "raw/R10_cex_prices",
-            "raw/R11_onchain_prices", "raw/R11_chainlink_answers")},
+            "raw/R11_onchain_prices", "raw/R11_balancer_prices", "raw/R11_chainlink_answers")},
     }
     if settings.rpc.url and not args.offline:
         with _client(settings) as client:
@@ -239,6 +239,13 @@ def _price_probes(settings: Settings, client) -> list[tuple[str, bool, str]]:
             desc = _decode_symbol(bytes.fromhex(raw[2:])) or ""
             same = desc.replace(" ", "").lower() == feed.description.replace(" ", "").lower()
             out.append((f"Chainlink {feed.key}", same, f"describes itself as {desc!r}"))
+        if p.balancer:
+            names = {"v2 Vault": p.balancer.v2_vault, "BalancerQueries": p.balancer.v2_queries,
+                     "v3 Vault": p.balancer.v3_vault, "v3 Router": p.balancer.v3_router}
+            names = {n: a for n, a in names.items() if a}
+            empty = [n for n, a in names.items() if client.get_code(a, head) in (None, "", "0x")]
+            out.append(("Balancer contracts", not empty, "no code at " + ", ".join(empty) if empty
+                        else f"{', '.join(names)}: all have code"))
     except Exception as exc:
         failed("on-chain price sources", exc)
     return out
@@ -474,6 +481,34 @@ def cmd_onchain_prices(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_balancer_sources(settings: Settings, args) -> int:
+    from ch1runs.prices_balancer import build_balancer_sources
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    with _client(settings) as client:
+        _print(build_balancer_sources(settings, client, store, HourIndex.from_store(store), force=args.force,
+                                      dry_run=args.dry_run))
+    return 0
+
+
+def cmd_balancer_prices(settings: Settings, args) -> int:
+    from ch1runs.prices_balancer import BalancerPriceReader, build_balancer_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.prices.start if settings.prices else None, "prices start")
+    out = []
+    with _client(settings) as client:
+        reader = BalancerPriceReader.from_store(settings, client, store)
+        for month in _price_months(settings, args):
+            out.append(build_balancer_month(settings, client, store, hour_index, month, force=args.force,
+                                            reader=reader))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
 def cmd_chainlink_logs(settings: Settings, args) -> int:
     from ch1runs.prices_onchain import build_chainlink_month
     from ch1runs.timeindex import HourIndex
@@ -537,7 +572,7 @@ def cmd_checksums(settings: Settings, args) -> int:
 # ---------------------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 4).")
+    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 5).")
     p.add_argument("--version", action="version", version=f"ch1runs {__version__}")
     p.add_argument("-v", "--verbose", action="count", default=0)
     p.add_argument("--config-dir", help="folder with study.yaml and markets.yaml (default: ./config)")
@@ -612,7 +647,14 @@ def build_parser() -> argparse.ArgumentParser:
                    help="search, then only report how the pools kept would change and the R11 months to read again")
     s.set_defaults(func=cmd_price_sources)
 
+    s = sub.add_parser("balancer-sources", help="chunk 5: find Balancer v2 and v3 pools (after price-sources)")
+    s.add_argument("--force", action="store_true", help="search again even if nothing changed")
+    s.add_argument("--dry-run", action="store_true",
+                   help="search, then only report how the pools kept would change and the months to read again")
+    s.set_defaults(func=cmd_balancer_sources)
+
     for name, func, helptext in (("onchain-prices", cmd_onchain_prices, "chunk 5: hourly on-chain prices R11"),
+                                 ("balancer-prices", cmd_balancer_prices, "chunk 5: hourly Balancer prices (R11)"),
                                  ("chainlink-logs", cmd_chainlink_logs, "chunk 5: every Chainlink answer R11")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("--start-month", help="first month, YYYY-MM")

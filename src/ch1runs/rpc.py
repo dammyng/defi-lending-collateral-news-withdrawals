@@ -23,6 +23,11 @@ from ch1runs.util import chunked, to_hex
 
 log = logging.getLogger("ch1runs.rpc")
 
+# Every eth_call is sent from the zero address. Most clients use it when `from` is left out (Geth, Erigon,
+# Reth), not all (Nethermind does not); Balancer v3 answers its queries only in a static call, which it
+# recognises by a zero tx.origin. Reads of view functions do not depend on the sender.
+CALLER = "0x" + "00" * 20
+
 
 class RpcError(Exception):
     """A JSON-RPC error that retrying will not fix."""
@@ -409,10 +414,11 @@ class RpcClient:
             raise LogRangeTooLarge(f"eth_getLogs kept failing ({exc}); splitting the range") from exc
 
     def eth_call(self, to: str, data: str, block: int) -> str:
-        return self.call("eth_call", [{"to": to, "data": data}, to_hex(block)])
+        return self.call("eth_call", [{"from": CALLER, "to": to, "data": data}, to_hex(block)])
 
     def eth_call_many(self, calls: Sequence[tuple[str, str, int]]) -> list[str]:
-        return self.batch([("eth_call", [{"to": to, "data": data}, to_hex(block)]) for to, data, block in calls])
+        return self.batch([("eth_call", [{"from": CALLER, "to": to, "data": data}, to_hex(block)])
+                           for to, data, block in calls])
 
     def get_code(self, address: str, block: int) -> str:
         return self.call("eth_getCode", [address, to_hex(block)])

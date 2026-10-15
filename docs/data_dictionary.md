@@ -551,6 +551,25 @@ One row per feed and phase · key (`feed`, `phase`).
 | `feed`, `proxy`, `description`, `decimals` | string, string, string, int32 | Config key, proxy address, its `description()` (checked against the config) and `decimals()` |
 | `phase`, `aggregator` | int32, string | Phase number and its aggregator (`phaseAggregators`) |
 
+### `registry/balancer_pools.parquet` (0.3.2)
+
+Written by `ch1runs balancer-sources`; R11's Balancer table reads only the kept rows. One row per candidate:
+a Balancer pool holding an asset and one of its references · key (`pool`, `asset`, `ref_key`). Manifest
+`params`: `start_block`, `end_block`, the SHA-256 of `config/prices.yaml` and of `price_pools.parquet`, the
+sample hours, the contracts and their first blocks with code, the venues left out and why, the numbers of
+v2 and v3 pools found, and the wrappers (wrapper → the reference it wraps).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `pool`, `venue`, `pool_id` | string | Pool address; `balancer_v2` or `balancer_v3`; the v2 pool id (bytes32; null for v3) |
+| `asset`, `asset_key`, `ref`, `ref_key` | string | The asset priced and the reference token (address and config key) |
+| `ref_token`, `wrapper` | string | The token the pool holds for the reference: the reference itself, or an ERC-4626 wrapper of it (then also in `wrapper`), valued at its `convertToAssets` |
+| `asset_decimals`, `ref_decimals`, `ref_token_decimals` | int32 | Token decimals |
+| `quote_amount` | string | Amount of the asset (smallest units) in each quote: as for Curve |
+| `pool_tokens` | string | Comma-separated tokens the pool registered (a composable pool's own token left out) |
+| `registered_block`, `deploy_block` | int64 | The block of the pool's registration event; the first block it is read at (no earlier than the query contract) |
+| `max_share`, `kept` | float64, bool | As in `price_pools.parquet`, against the deepest pool of the asset on any venue (Uniswap v3, Curve or Balancer) |
+
 ## R11: on-chain prices
 
 ### `raw/R11_onchain_prices/month=YYYY-MM/part-0.parquet`
@@ -577,6 +596,26 @@ Manifest `params`: `first_boundary`, `last_boundary`, `n_boundaries`, `sources_s
 ranking of pools, wrong where a pool had died) and `context_hours`; 0.3.1 rewrites them without these,
 with no new reads, and records `ranking_removed: 0.3.1`.
 
+### `raw/R11_balancer_prices/month=YYYY-MM/part-0.parquet` (0.3.2)
+
+R11's Balancer table: one row per kept Balancer candidate and boundary from its `deploy_block` · key
+(`snapshot_utc`, `source`, `asset`, `ref_key`). R11's columns, read as follows, then two more.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `kind`, `venue`, `source` | string | | `pool`; `balancer_v2` or `balancer_v3`; the pool address |
+| `ref`, `ref_key` | string | | The reference token (the wrapped token for a candidate held through a wrapper) |
+| `fee` | int32 | millionths | The pool's swap fee (v2 `getSwapFeePercentage`, v3 `getStaticSwapFeePercentage`: a pool with a dynamic-fee hook may charge another), 400 = 0.04% |
+| `value` | float64 | reference per asset | Balancer's quote for `quote_amount` of the asset (v2 `BalancerQueries.querySwap`, v3 the Router's `querySwapSingleTokenExactIn`), after the pool's fee, times `ref_rate` for a wrapper; null when there is no quote |
+| `raw` | string | integer | The quote's amount out, in `ref_token`'s smallest units |
+| `depth_asset`, `depth_ref` | float64 | whole tokens | The pool's balances of the asset and of `ref_token` (times `ref_rate`) at B(T), read before any quote |
+| `failed_reads` | string | | `balances`, `fee`, `wrapper`, `price`: reads without a value after the retries; `price:reverted`: the pool refused the quote with an error of its own (paused, not initialised, beyond its limits), its state rather than a failed read |
+| `ref_token` | string | | The token the pool holds for the reference |
+| `ref_rate` | float64 | reference per wrapper token | The wrapper's `convertToAssets` for one whole token; null when the pool holds the reference itself |
+
+Manifest `params`: as R11's, with `failed_rows` counting rows with a failed read and `reverted_rows` rows
+whose quote the pool refused.
+
 ### `raw/R11_chainlink_answers/feed=<key>/month=YYYY-MM/part-0.parquet`
 
 One row per `AnswerUpdated` log of the feed's aggregators · key (`block_number`, `log_index`).
@@ -602,7 +641,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11), its scheme and host; R10 records the URL it downloaded |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer table), its scheme and host; R10 records the URL it downloaded |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.

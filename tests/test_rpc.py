@@ -104,8 +104,15 @@ def test_missing_state_gets_a_few_retries(monkeypatch):
     monkeypatch.setattr(client, "_backoff", lambda attempt: None)
     missing = {"code": -32000, "message": "header not found"}
     answers = [{"id": 1, "error": missing}, {"id": 1, "result": "0xabcd"}]
-    monkeypatch.setattr(client, "_post", lambda payload: [{**answers.pop(0), "id": payload[0]["id"]}])
+    batches = []
+
+    def post(payload):
+        batches.append(payload)
+        return [{**answers.pop(0), "id": payload[0]["id"]}]
+
+    monkeypatch.setattr(client, "_post", post)
     assert client.eth_call_many([("0x" + "11" * 20, "0x", 17_000_000)]) == ["0xabcd"]
+    assert all(b[0]["params"][0]["from"] == "0x" + "00" * 20 for b in batches)  # static calls (Balancer v3)
 
     sent = []
 
@@ -117,6 +124,7 @@ def test_missing_state_gets_a_few_retries(monkeypatch):
     with pytest.raises(ArchiveStateMissing):
         client.eth_call("0x" + "11" * 20, "0x", 17_000_000)
     assert len(sent) == client.ARCHIVE_RETRIES + 1  # a few tries, not the full eight
+    assert sent[0]["params"][0]["from"] == "0x" + "00" * 20  # a static call, as Balancer v3's queries need
     client.close()
 
 

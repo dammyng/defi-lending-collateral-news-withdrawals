@@ -13,7 +13,10 @@
 #   Coinbase candles:    https://docs.cdp.coinbase.com/exchange/reference/exchangerestapi_getproductcandles
 #   Uniswap v3 factory:  https://docs.uniswap.org/contracts/v3/reference/deployments
 #   Curve MetaRegistry:  https://docs.curve.finance (deployment addresses)
-#   Chainlink feeds:     https://data.chain.link (Ethereum mainnet); each proxy's description() is checked on-chain
+#   Balancer contracts:  https://github.com/balancer/balancer-deployments (opened 12 Oct 2026): BalancerQueries
+#                        (v2/tasks/20220721-balancer-queries), the v3 Vault (v3/tasks/20241204-v3-vault) and the
+#                        first v3 Router (v3/deprecated/20241205-v3-router: superseded, "still safe" to use)
+#   Chainlink feeds:    https://data.chain.link (Ethereum mainnet); each proxy's description() is checked on-chain
 
 # First month of prices: one month before state_start, so 24-hour windows exist at the start of the pilot.
 # The last month is extraction.end in study.yaml.
@@ -30,7 +33,6 @@ exchanges:
       USDCUSDT: {base: USDC, quote: USDT}
       WBTCBTC: {base: WBTC, quote: BTC}
       USDEUSDT: {base: USDe, quote: USDT}
-      DAIUSDT: {base: DAI, quote: USDT}
       LINKUSDT: {base: LINK, quote: USDT}
       AAVEUSDT: {base: AAVE, quote: USDT}
       UNIUSDT: {base: UNI, quote: USDT}
@@ -70,11 +72,22 @@ dex:
   uniswap_v3_factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984"
   uniswap_v3_fees: [100, 500, 3000, 10000]
   curve_metaregistry: "0xF98B45FA17DE75FB1aD0e7aFD971b0ca00e379fC"
-  # A pool is kept if, at some sampled block, it held at least this share of the deepest pool's
-  # depth for its asset (measured in units of the asset). Depth = the pool's balance of the
-  # reference token, divided by the price.
+  # A pool is kept if, at some sampled block, it held at least this share of the value of the asset's
+  # deepest pool: both of its sides, in units of the asset at its own price (a pool that does not hold
+  # both of its tokens counts for nothing).
   keep_share: 0.05
   sample_every_months: 3
+  # Balancer (0.3.2), read into a table of its own (raw/R11_balancer_prices). v2 pools are found from the
+  # Vault's TokensRegistered events and quoted with BalancerQueries.querySwap; v3 pools from the Vault's
+  # PoolRegistered events and quoted with the Router's querySwapSingleTokenExactIn, which the Vault answers
+  # only in a static call (an eth_call). The first v3 Router is used throughout: it exists from the first
+  # v3 pools, and its successor changed nothing in the queries. Balancer pools are kept by the rule above,
+  # against the deepest pool of the asset on any venue.
+  balancer:
+    v2_vault: "0xBA12222222228d8Ba445958a75a0704d566BF2C8"
+    v2_queries: "0xE39B5e3B6D74016b2F6A9673D7d7493B6DF549d5"
+    v3_vault: "0xbA1333333333a1BA1108E8412f11850A5C319bA9"
+    v3_router: "0x5C6fb490BDFD3246EB0bB062c168DeCAF4bD9FDd"
 
 # Aave Core's oracle: for staking tokens without a simple rate getter, the exchange rate is the one
 # Aave's price adapter uses (`getRatio()` of getSourceOfAsset(asset)).
@@ -134,7 +147,8 @@ assets:
   BTC.b: {address: "0xB0F70C0bD6FD87dbEb7C10dC692a2a6106817072", class: btc_wrapper, refs: [WBTC, cbBTC]}
 
   # Dollar stablecoins
-  DAI: {address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", class: stable, binance: DAIUSDT, refs: [USDC, USDT]}
+  # DAI: Binance published no DAIUSDT file for any month of the window, so the pair was dropped in 0.3.2
+  DAI: {address: "0x6B175474E89094C44Da98b954EedeAC495271d0F", class: stable, refs: [USDC, USDT]}
   USDe: {address: "0x4c9EDD5852cd905f086C759E8383e09bff1E68B3", class: stable, binance: USDEUSDT, refs: [USDC, USDT]}
   USDS: {address: "0xdC035D45d973E3EC169d2276DDab16f1e407384F", class: stable, refs: [USDC, USDT, DAI]}
   GHO: {address: "0x40D16FC0246aD3160Ccc09B8D0D3A2cD28aE6C2f", class: stable, refs: [USDC, USDT, USDe]}

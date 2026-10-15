@@ -55,4 +55,5 @@ def test_parser_lists_every_command():
     choices = build_parser()._subparsers._group_actions[0].choices
     assert set(choices) == {"info", "smoke", "hours", "registry", "logs", "decode", "state", "comet-registry",
                             "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "cex-prices",
-                            "price-sources", "onchain-prices", "chainlink-logs", "qa", "checksums"}
+                            "price-sources", "onchain-prices", "balancer-sources", "balancer-prices",
+                            "chainlink-logs", "qa", "checksums"}

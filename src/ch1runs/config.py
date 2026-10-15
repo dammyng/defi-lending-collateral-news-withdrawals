@@ -156,6 +156,17 @@ class Episode:
 
 
 @dataclass(frozen=True)
+class BalancerConfig:
+    """Balancer's contracts: the two Vaults (pools are found from their events), v2's BalancerQueries and the
+    v3 Router (the quotes). v3 may be left out (both of its addresses)."""
+
+    v2_vault: str
+    v2_queries: str
+    v3_vault: str | None = None
+    v3_router: str | None = None
+
+
+@dataclass(frozen=True)
 class PricesConfig:
     start: dt.date
     binance_url: str
@@ -172,6 +183,7 @@ class PricesConfig:
     references: dict[str, tuple[str, int]]  # key -> (address, decimals)
     assets: dict[str, PriceAsset]
     chainlink: tuple[ChainlinkFeed, ...]
+    balancer: BalancerConfig | None = None
 
     def pair(self, venue: str, symbol: str) -> ExchangePair:
         for p in self.pairs:
@@ -305,6 +317,16 @@ def _load_prices(raw: dict[str, Any]) -> PricesConfig:
         if a.cls == "pegged" and not a.peg:
             raise SystemExit(f"config/prices.yaml: {a.key} is pegged and needs `peg`")
     dex = raw.get("dex") or {}
+    bal = dex.get("balancer")
+    balancer = None
+    if bal:
+        missing = [k for k in ("v2_vault", "v2_queries") if not bal.get(k)]
+        if missing:
+            raise SystemExit(f"config/prices.yaml: dex.balancer lacks {', '.join(missing)}")
+        if bool(bal.get("v3_vault")) != bool(bal.get("v3_router")):
+            raise SystemExit("config/prices.yaml: dex.balancer needs both v3_vault and v3_router, or neither")
+        balancer = BalancerConfig(*(norm_address(bal[k]) if bal.get(k) else None
+                                    for k in ("v2_vault", "v2_queries", "v3_vault", "v3_router")))
     return PricesConfig(
         start=parse_date(raw["start"]),
         binance_url=str((ex.get("binance") or {}).get("base_url", "https://data.binance.vision")).rstrip("/"),
@@ -322,6 +344,7 @@ def _load_prices(raw: dict[str, Any]) -> PricesConfig:
         assets=assets,
         chainlink=tuple(ChainlinkFeed(str(k), norm_address(v["proxy"]), str(v["description"]))
                         for k, v in (raw.get("chainlink") or {}).items()),
+        balancer=balancer,
     )
 
 

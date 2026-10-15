@@ -3,8 +3,8 @@
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
 (D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
-their checks; chunk 5 has been run (version 0.3.0) and its checks are being settled (0.3.1). The rest are
-planned and will be added in order.
+their checks; chunk 5 has been run (versions 0.3.0 and 0.3.1), and 0.3.2 adds Balancer's pools and settles
+its checks. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -12,7 +12,7 @@ planned and will be added in order.
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
-| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run; checks being settled (0.3.1) |
+| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run; Balancer added in 0.3.2, to be run |
 | 6 | Token transfers, transaction metadata, wallet labels, governance and incident list; optional Morpho borrows | R12, R13, R15, R18, R19 | W3 to W6 | Planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
@@ -232,14 +232,14 @@ the six commands above in order, then both checks.
 ## Chunk 5: prices (R10 and R11)
 
 **Modules.** `http.py` (downloads: rate limit, retries, a clear 404), `prices_cex.py` (R10),
-`prices_onchain.py` (price sources and R11), `prices_usd.py` (dollar prices by asset and hour, for the
-checks now and for D5 in chunk 9). Settings: `config/prices.yaml` (what is priced, and from where) and
+`prices_onchain.py` (price sources and R11), `prices_balancer.py` (Balancer's pools and R11's Balancer
+table, 0.3.2), `prices_usd.py` (dollar prices by asset and hour, for the checks now and for D5 in chunk 9). Settings: `config/prices.yaml` (what is priced, and from where) and
 `config/episodes.yaml` (14 named stress episodes, left out of the agreement checks).
 
 **Window.** From 1 September 2023 (`start` in `config/prices.yaml`), a month before the hourly state, so
 that 24-hour windows exist from the first hour of R05; to the end of the extraction window.
 
-**Exchange prices** (`ch1runs cex-prices`). Binance: for each configured spot pair (23) and month, the
+**Exchange prices** (`ch1runs cex-prices`). Binance: for each configured spot pair (22) and month, the
 1-minute kline file from data.binance.vision, checked against the SHA-256 published beside it (downloaded
 again once if it differs; the run stops if it differs twice). Binance's spot files give times in
 milliseconds to 2024 and in microseconds from 2025; both are stored as milliseconds. A minute written
@@ -303,11 +303,50 @@ not one an hour. An hour in which at least half the reads came back without data
 read again, up to three times. What still fails is named in `failed_reads`. Output: `raw/R11_onchain_prices/month=…/`, one row per source and hour; a month is
 rebuilt when the sources it reads change.
 
+**Balancer pools** (`ch1runs balancer-sources`, then `ch1runs balancer-prices`; 0.3.2). Uniswap v3 and Curve
+lacked an eligible pool for some staking tokens for months while hundreds of millions of dollars of them were
+supplied (osETH for most of the window, ezETH from May to November 2025, rsETH from July 2026), and Balancer,
+where these tokens had large pools, was not searched; its v2 and v3 pools are now a third venue (how much of
+the gap they close is for the run to show). They are read into a table of their own,
+`raw/R11_balancer_prices/month=…/`, so that adding them left R11's months as they were, and they compete with
+the Uniswap and Curve pools under the rule of the dollar prices (below).
+
+* Discovery: every v2 pool from the v2 Vault's `TokensRegistered` events and every v3 pool from the v3 Vault's
+  `PoolRegistered` events, up to the end of the index. A pool that holds an asset and one of its references
+  is a candidate for that pair (several to a pool, as for Curve); a composable pool's own token is left
+  out. A reference held as an ERC-4626 wrapper (Aave's waEthWETH or waEthUSDC in a v3 boosted pool: a token
+  whose `asset()` is the reference) counts, valued at the wrapper's exchange rate (`convertToAssets`); a token
+  the study prices as an asset in its own right (sUSDe, sDAI, pufETH) is never taken for one. The candidates
+  are read at the sample hours of `price-sources` and kept by its rule, against the deepest pool of their
+  asset on any venue (the kept Uniswap and Curve pools are read again at the same blocks). A venue whose
+  contracts do not exist yet at the end of the index (v3 before December 2024) is left out; the search
+  stops if a venue's quotes answer for none of its candidates that hold both of their tokens. `--dry-run`
+  reports how the pools kept would change and how many months would be read again. Output:
+  `registry/balancer_pools.parquet`.
+* Hourly reads, at B(T), in bundles of 60: each pool's balances (v2 `getPoolTokens`, v3 `getPoolTokenInfo`)
+  and swap fee (v2 `getSwapFeePercentage`, v3 `getStaticSwapFeePercentage`) and each wrapper's rate; then each
+  candidate's quote, Balancer's own simulation of a swap of the same small amount as for Curve: v2
+  `BalancerQueries.querySwap` (an exact amount in), v3 the Router's `querySwapSingleTokenExactIn`. The quote
+  prices every pool type (weighted, stable, composable, boosted) by its own maths; like `get_dy` it is net of
+  the swap fee, which is recorded in `fee` (millionths; for v3 the static fee, which a pool with a
+  dynamic-fee hook does not charge).
+* A v3 query runs only in a static call, which the Vault recognises by a zero `tx.origin`; every `eth_call`
+  is therefore sent from the zero address (most clients' default when `from` is left out, not Nethermind's).
+  A v3 query also leaves its swap in the Vault's storage for the rest of the call, so an hour's balances,
+  fees and rates are read before its quotes. The Router is the first v3 Router (December 2024), used
+  throughout: it exists from the first v3 pools, its successor (March 2025) changed nothing in the queries,
+  and Balancer describes it as still safe to use.
+* A quote the pool refuses with an error of its own (paused, not initialised, an amount beyond its limits)
+  is named `price:reverted` in `failed_reads`: the pool's state, not a failed read. A revert without data, or
+  one that refuses the call itself (`NotStaticCall`, queries switched off), is a failed read. Each month's
+  manifest counts both.
+
 **Chainlink answers** (`ch1runs chainlink-logs`). Every `AnswerUpdated` log of each feed's aggregators,
 by feed and month. Output: `raw/R11_chainlink_answers/feed=…/month=…/`.
 
 **Dollar prices** (`prices_usd.UsdPrices`). For each asset and boundary, in this order: its exchange price
-(Binance, else Coinbase, in dollars); its DEX price, from one pool, × the reference token's dollar price;
+(Binance, else Coinbase, in dollars); its DEX price, from one pool (Uniswap v3, Curve or Balancer), × the
+reference token's dollar price;
 for a PT, its price × its market asset's dollar price; for a yield token, its exchange rate × its
 underlying's dollar price; for a pegged token, its peg's price. The exchange price at T is the close of the
 minute that ends at T, or of the latest minute in the hour before T; a conversion rate (USDT or BTC into
@@ -338,7 +377,10 @@ and BTC.b priced at 10^-36 or 10^41 dollars.
   exchange, a conversion rate carried over an outage, or a DEX pool);
 * Binance and Coinbase within 0.5% in 99.9% of the hours outside named episodes, for each asset on both;
 * every asset with $25m or more supplied at some midnight (Aave, SparkLend and Compound v3 together) has
-  an entry in the config, and a market price in at least 99% of the hours the oracle prices it;
+  an entry in the config, and a market price in at least 99% of the hours in which the oracle prices it and
+  $25m or more of it is supplied (at the last midnight), or in all of them but a day (24 hours). Until 0.3.1
+  every hour the oracle priced counted, so an asset failed on months in which it was too small to matter
+  (eBTC, unpriced from July 2026 with $5m to $7m supplied);
 * none of those is 10% or more from the median of its market quotes (its exchange prices and the pools
   that may set its price) in more than 0.1% of the hours outside named episodes that have two quotes or
   more (a stale or broken pool);
@@ -348,25 +390,32 @@ and BTC.b priced at 10^-36 or 10^41 dollars.
   rate-based price after April 2026) and some go stale (GNO, MKR), so a market price far from the oracle
   is not by itself a data error;
 * those that trade on exchanges or are stablecoins: median distance from the oracle under 1%;
-* R11 has every month, and no month has more than 5% of its rows with a failed read (the sources that
-  failed most are listed);
+* R11 and its Balancer table have every month, and no month of either has more than 5% of its rows with a
+  failed read (the sources that failed most are listed; a quote a Balancer pool refused is not a failed
+  read);
+* every month, each Balancer venue gives a quote in some hour, unless every quote it lacks while a pool holds
+  both of its tokens was refused by the pool itself: quotes that all fail for the call itself (an endpoint
+  that does not make v3 queries static, queries switched off) are failed reads, but a venue's rows can be
+  too few for the 5% gate to see them. Quotes and refusals by venue and month are listed;
 * every Chainlink feed answers at least every 25 hours, in every month.
 
 The oracle is Aave Core's price where it lists the asset, else Aave Prime's, else SparkLend's (R05), else
 Compound v3's (R07, turned into dollars through the market's base asset and Aave's price for it).
 Distances are absolute differences of log prices. Each named episode is padded by 24 hours after its end.
 
-**Command.** `make chunk5` runs `cex-prices`, `price-sources`, `onchain-prices` and `chainlink-logs` in
-that order, then `qa prices`. `cex-prices` needs no endpoint; the other three need the hour index and the
-registries of chunks 2 and 4.
+**Command.** `make chunk5` runs `cex-prices`, `price-sources`, `onchain-prices`, `balancer-sources`,
+`balancer-prices` and `chainlink-logs` in that order, then `qa prices`. `cex-prices` needs no endpoint; the
+others need the hour index and the registries of chunks 2 and 4, and `balancer-sources` needs the pools that
+`price-sources` kept (it stops if `config/prices.yaml` changed since `price-sources` ran).
 
 **Extending the window** (the prospective run). `price-sources` then samples the longer window, and a pool
 may cross the 5% threshold that did not before; R11 months whose sources change would be read again. To
-keep the months already built as they are, run `onchain-prices` and `chainlink-logs` with `--start-month`
-set to the first new month: each month's manifest records the sources it was read with.
+keep the months already built as they are, run `onchain-prices`, `balancer-prices` and `chainlink-logs` with
+`--start-month` set to the first new month: each month's manifest records the sources it was read with. Run
+`price-sources --dry-run` and `balancer-sources --dry-run` first to see what would change.
 
-**Not in this chunk.** Balancer, Uniswap v4, Fluid and other venues; the 5-minute reads of the shock hours
-that time depegs within the hour (chunk 9). See docs/decisions.md.
+**Not in this chunk.** Uniswap v4, Fluid and other venues; the 5-minute reads of the shock hours that time
+depegs within the hour (chunk 9). See docs/decisions.md.
 
 ## Chunks 6 to 12 (planned)
 
@@ -392,13 +441,13 @@ that time depegs within the hour (chunk 9). See docs/decisions.md.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.3.1)
+## Module map (version 0.3.2)
 
 | Module | Role |
 | --- | --- |
 | `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml` and `.env` into frozen settings |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
-| `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction |
+| `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call) |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
 | `timeindex.py` | R01 and `HourIndex` (block ↔ hour) |
 | `abi.py` | Event and function signatures, log decoding, call encoding |
@@ -415,6 +464,7 @@ that time depegs within the hour (chunk 9). See docs/decisions.md.
 | `http.py` | Downloads of exchange data: rate limit, retries with backoff, 404 told apart |
 | `prices_cex.py` | R10: Binance monthly files (checked against their SHA-256) and Coinbase candles |
 | `prices_onchain.py` | Price sources (pools, rate getters, Pendle markets, Chainlink aggregators), R11 and the Chainlink answers |
+| `prices_balancer.py` | Balancer v2 and v3 pools (discovery and keep rule) and R11's Balancer table |
 | `prices_usd.py` | Dollar prices by asset and hour from R10 and R11; the protocols' oracle prices from R05 and R07 |
 | `qa.py` | Checks and reports for chunks 1 to 5 |
 | `cli.py` | The `ch1runs` command |

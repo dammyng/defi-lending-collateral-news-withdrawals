@@ -7,4 +7,4 @@ R07) and Sky's savings rates, vaults and balances (R08, R09); and exchange and
 on-chain prices (R10, R11).
 """
 
-__version__ = "0.3.1"
+__version__ = "0.3.2"

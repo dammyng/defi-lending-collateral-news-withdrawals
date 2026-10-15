@@ -3,6 +3,38 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.3.2, 15 Oct 2026
+
+Balancer, and the coverage check on the hours that matter. Written and tested offline; not yet run.
+
+- Balancer v2 and v3 pools are a third DEX venue, in a table of their own (`raw/R11_balancer_prices`), so
+  the 37 months of R11 are not read again. `ch1runs balancer-sources` finds every pool from the two Vaults'
+  registration events (v2 `TokensRegistered`, v3 `PoolRegistered`), makes a candidate of each pool that
+  holds an asset and one of its references, and keeps it by the rule of `price-sources`, against the
+  deepest pool of the asset on any venue; `--dry-run` reports what would change. A reference held as an
+  ERC-4626 wrapper (Aave's waEthWETH in v3 boosted pools) counts at the wrapper's exchange rate; the study's
+  own vault tokens (sUSDe, pufETH) are never taken for wrappers. `ch1runs balancer-prices` reads each
+  pool's balances, swap fee and wrapper rate, then Balancer's own quote for a small amount (v2
+  `BalancerQueries.querySwap`, v3 the Router's `querySwapSingleTokenExactIn`); `prices_usd` chooses among
+  the pools of every venue by the same rule. A venue whose contracts do not exist yet (v3 before December
+  2024) is left out.
+- Every `eth_call` is sent from the zero address: Balancer v3 answers queries only in a static call, which
+  it recognises by a zero `tx.origin` (the default of most clients, not of Nethermind).
+- A quote a pool refuses with its own error (paused, beyond its limits) is recorded as `price:reverted`,
+  its state rather than a failed read; a revert without data or one refusing the call itself counts as a
+  failed read. `qa prices` also fails a month in which a Balancer venue gives no quote and some quote failed
+  other than by the pool's refusal (a venue's rows may be too few for the 5% gate), and `balancer-sources`
+  stops if a venue answers for none of its candidates and no pool refused.
+- `qa prices`: market-price coverage counts only the hours in which an asset is material ($25m or more
+  supplied at the last midnight): 99% of them, or all but 24 (decided 12 Oct 2026). The tables add the
+  hours priced through a wrapped reference, and Balancer's quotes by venue and month.
+- Binance's DAIUSDT is dropped from `config/prices.yaml`: there was no file for any month of the window.
+  The config change makes `price-sources` search again; its pools should not change (check with
+  `--dry-run`).
+- The test world is shared by the price tests (`tests/price_world.py`) and has Balancer v2 and v3 pools,
+  including mixed decimals, a pool registered mid-window, a paused pool and a wrapper that fails for three
+  hours. 94 offline tests.
+
 ## 0.3.1, 12 Oct 2026
 
 The first full `qa prices` failed on three checks; two were real faults, found and fixed here.
