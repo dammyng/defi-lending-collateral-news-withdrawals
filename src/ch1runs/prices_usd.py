@@ -7,17 +7,20 @@ are read at B(T). An asset's market price comes, in this order, from:
 1. an exchange (its Binance pair, else its Coinbase product), converted into dollars; a conversion rate
    (USDT or BTC into dollars) is carried over a gap of at most 12 hours, the length of the exchange
    outages seen in the window;
-2. one DEX pool (Uniswap v3, Curve or Balancer: R11 and its Balancer table), times the dollar price of the
-   pool's reference token. A pool can set the price only if it holds both of its tokens (each side at least
-   0.01% of its value at its own price) and at least $10,000 in all; among those, the one that held the
-   most (in dollars) 24 hours earlier sets it, else the deepest now. Ranking on the day before keeps a pool
-   that sellers are draining as the price source during a run; the two tests keep out pools left at the
-   edge of their price range, emptied, or too small to trade;
+2. one DEX pool (Uniswap v3 or v4, Curve or Balancer: R11 and its Balancer and Uniswap v4 tables), times
+   the dollar price of the pool's reference token. A pool can set the price only if it holds both of its
+   tokens (each side at least 0.01% of its value at its own price) and at least $10,000 in all; among
+   those, the one that held the most (in dollars) 24 hours earlier sets it, else the deepest now. Ranking
+   on the day before keeps a pool that sellers are draining as the price source during a run; the two
+   tests keep out pools left at the edge of their price range, emptied, or too small to trade;
 3. for a Pendle principal token, its price in the market's asset times that asset's dollar price;
 4. for a yield token, its exchange rate times its underlying's dollar price; for a pegged token, its peg.
 
 An hour with none of these has no market price (NaN); `qa prices` reports such hours, and chunk 9 settles
-how D5 treats them (docs/decisions.md, Open questions).
+how D5 treats them (docs/decisions.md, Open questions). For each asset and hour, `unassessed` tells whether
+a pool of the asset could not be judged (a read failed, or its reference had no dollar price), and
+`largest_pool_usd` gives the largest pool that held both of its tokens, whatever its size: `qa prices`
+uses them to confirm hours declared without a market (config/prices.yaml, `no_market`).
 """
 
 from __future__ import annotations
@@ -27,9 +30,10 @@ from collections import defaultdict
 import numpy as np
 import pyarrow.compute as pc
 
-from ch1runs.prices_balancer import R11_BALANCER
+from ch1runs.prices_balancer import R11_BALANCER, REVERTED_SUFFIX
 from ch1runs.prices_cex import R10
 from ch1runs.prices_onchain import ASSETS_FILE, CHOICE_LAG_SECONDS, NATIVE, POOLS_FILE, R11, TWO_SIDED_SHARE
+from ch1runs.prices_uniswap_v4 import R11_UNISWAP_V4
 from ch1runs.state import TABLE as R05
 from ch1runs.util import unix_seconds
 
@@ -48,6 +52,11 @@ def carry_forward(times: np.ndarray, x: np.ndarray, seconds: int) -> np.ndarray:
     out = x.copy()
     out[fill] = x[last[fill]]
     return out
+
+
+def read_failed(failed_reads: str | None) -> bool:
+    """A row whose reads failed: any reason but the pool's own refusal of a quote (Balancer's ':reverted')."""
+    return any(f and not f.endswith(REVERTED_SUFFIX) for f in (failed_reads or "").split(","))
 
 
 def _positions(times: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
@@ -136,11 +145,13 @@ class UsdPrices:
                           (store.read(pools, columns=["pool", "asset", "ref_key", "underlying"]).to_pylist()
                            if pools.is_file() else [])}
         self._pools: dict[str, list[dict]] = defaultdict(list)  # key -> candidates, each with hourly arrays
+        self._by_id: dict[tuple, dict] = {}
         self._rate: dict[str, np.ndarray] = {}
         self._pt: dict[str, tuple[np.ndarray, str | None]] = {}
         self._load_r11()
         self._usd: dict[str, tuple[np.ndarray, np.ndarray]] = {}
         self._dex_detail: dict[str, tuple[list[dict], np.ndarray, np.ndarray]] = {}
+        self._judged: dict[str, tuple[np.ndarray, np.ndarray]] = {}  # key -> (unassessed, largest pool in dollars)
         lagged = self.times - CHOICE_LAG_SECONDS
         j = np.searchsorted(self.times, lagged)
         has = j < len(self.times)
@@ -155,11 +166,13 @@ class UsdPrices:
 
     def _load_r11(self) -> None:
         base = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "source", "ref", "ref_key", "value",
-                "depth_asset", "depth_ref"]
+                "depth_asset", "depth_ref", "failed_reads"]
         files = [(path, base) for path in self.store.files(R11)]
         if self.settings.prices.balancer is not None:  # Balancer's table, with the token held for the reference
             files += [(path, [*base, "ref_token"]) for path in self.store.files(R11_BALANCER)]
-        index: dict[tuple, dict] = {}
+        if self.settings.prices.uniswap_v4 is not None:
+            files += [(path, base) for path in self.store.files(R11_UNISWAP_V4)]
+        index = self._by_id  # (pool, asset, reference key) -> its candidate
         for path, cols in files:
             tab = self.store.read(path, columns=cols)
             idx, ok = _positions(self.times, unix_seconds(tab.column("snapshot_utc")))
@@ -188,8 +201,11 @@ class UsdPrices:
                         "metapool": self._metapool.get(gkey, False),
                         # a reference held as an ERC-4626 wrapper, valued at its exchange rate (Balancer)
                         "wrapper": held if held and held != col["ref"][j0] else None,
-                        "price": self._series(), "depth_asset": self._series(), "depth_ref": self._series()}
+                        "price": self._series(), "depth_asset": self._series(), "depth_ref": self._series(),
+                        "failed": np.zeros(len(self.times), dtype=bool), "seen": np.zeros(len(self.times), dtype=bool)}
                     self._pools[cand["key"]].append(cand)
+                cand["failed"][idx[js]] = [read_failed(col["failed_reads"][j]) for j in js]
+                cand["seen"][idx[js]] = True
                 js = np.asarray(js)
                 cand["price"][idx[js]] = value[js]
                 cand["depth_asset"][idx[js]] = d_asset[js]
@@ -207,21 +223,33 @@ class UsdPrices:
                     series[idx[j]] = value[j]
                     self._pt[k] = (series, self._key(col["ref"][j], col["ref_key"][j]))
 
-    def _dex(self, key: str, seen: frozenset) -> tuple[np.ndarray, list[dict], np.ndarray, np.ndarray]:
-        """The asset's DEX price in dollars each hour, the candidates, the one chosen each hour (-1: none) and
-        every candidate's dollar quote where it may set the price (NaN elsewhere)."""
+    def _dex(self, key: str, seen: frozenset) -> tuple[np.ndarray, list[dict], np.ndarray, np.ndarray,
+                                                       np.ndarray, np.ndarray]:
+        """The asset's DEX price in dollars each hour, the candidates, the one chosen each hour (-1: none), every
+        candidate's dollar quote where it may set the price (NaN elsewhere); and, each hour, whether a candidate
+        could not be judged (a failed read left its price or a depth empty, or it held both of its tokens but its
+        reference had no dollar price) and the dollar value of the largest one holding both of its tokens."""
         cands = self._pools.get(key, [])
         n = len(self.times)
         if not cands:
-            return self._series(), [], np.full(n, -1), np.empty((0, n))
+            return self._series(), [], np.full(n, -1), np.empty((0, n)), np.zeros(n, dtype=bool), self._series()
         price = np.vstack([c["price"] for c in cands])
-        side_asset = np.vstack([c["depth_asset"] for c in cands]) * price  # in units of the reference token
+        depth_asset = np.vstack([c["depth_asset"] for c in cands])
+        side_asset = depth_asset * price  # in units of the reference token
         side_ref = np.vstack([c["depth_asset"] * c["price"] if c["metapool"] else c["depth_ref"] for c in cands])
         ref_usd = np.vstack([self.usd(c["ref"], seen)[0] for c in cands])
+        failed = np.vstack([c["failed"] for c in cands])
+        held_ref = np.vstack([c["depth_asset"] if c["metapool"] else c["depth_ref"] for c in cands])
         with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
             total = side_asset + side_ref
             ok = (price > 0) & (total > 0) & (np.minimum(side_asset, side_ref) >= TWO_SIDED_SHARE * total)
             value = total * ref_usd
+            two_sided = ok & ~np.isnan(value)
+            empty_side = (depth_asset == 0) | (held_ref == 0)  # cannot set a price, whatever the failed read
+            unassessed = ((failed & (np.isnan(price) | np.isnan(side_asset) | np.isnan(side_ref)) & ~empty_side)
+                          | (ok & np.isnan(ref_usd))).any(axis=0)
+            largest = np.where(two_sided, value, -np.inf).max(axis=0)
+            largest[~np.isfinite(largest)] = np.nan
             ok &= value >= MIN_POOL_USD
             quote = np.where(ok, price * ref_usd, np.nan)
         now = np.where(ok, value, -np.inf)
@@ -233,7 +261,7 @@ class UsdPrices:
         chosen = np.where(ok.any(axis=0), pick, -1)
         cols = np.arange(n)
         out = np.where(chosen >= 0, quote[np.maximum(chosen, 0), cols], np.nan)
-        return out, cands, chosen, quote
+        return out, cands, chosen, quote, unassessed, largest
 
     def exchange(self, venue: str, symbol: str) -> np.ndarray:
         """Dollar price of a pair's base asset, through the configured conversion of its quote asset (carried
@@ -267,7 +295,7 @@ class UsdPrices:
             fill(self.exchange("binance", cfg.binance), "exchange")
         if cfg and cfg.coinbase:
             fill(self.exchange("coinbase", cfg.coinbase), "exchange")
-        dex, cands, chosen, quote = self._dex(key, seen)
+        dex, cands, chosen, quote, unassessed, largest = self._dex(key, seen)
         fill(dex, "dex")
         if key in self._pt:
             rel, ref_key = self._pt[key]
@@ -282,6 +310,7 @@ class UsdPrices:
         if not _visiting:  # memoise only complete answers (a cycle cut short is not one)
             self._usd[key] = (price, method)
             self._dex_detail[key] = (cands, chosen, quote)
+            self._judged[key] = (unassessed, largest)
         return price, method
 
     def dex_detail(self, key: str) -> tuple[list[dict], np.ndarray, np.ndarray]:
@@ -289,6 +318,23 @@ class UsdPrices:
         candidate's dollar quote where it may set the price."""
         self.usd(key)
         return self._dex_detail.get(key, ([], np.full(len(self.times), -1), np.empty((0, len(self.times)))))
+
+    def unassessed(self, key: str) -> np.ndarray:
+        """Hours in which a pool of the asset could not be judged: a failed read left its price or a depth empty,
+        or it held both of its tokens but its reference had no dollar price."""
+        self.usd(key)
+        return self._judged.get(key, (np.zeros(len(self.times), dtype=bool), None))[0]
+
+    def rows_seen(self, source: str, asset: str, ref_key: str) -> np.ndarray | None:
+        """Hours in which the pool candidate (pool, asset, reference key) has a row in R11 or its tables; None
+        if it has none at all."""
+        cand = self._by_id.get((source, asset, ref_key))
+        return None if cand is None else cand["seen"]
+
+    def largest_pool_usd(self, key: str) -> np.ndarray:
+        """Dollar value, each hour, of the asset's largest pool holding both of its tokens (NaN: none)."""
+        self.usd(key)
+        return self._judged.get(key, (None, self._series()))[1]
 
     def market_quotes(self, key: str) -> np.ndarray:
         """Every market quote for the asset each hour, in dollars: its exchange prices and the pools that may set

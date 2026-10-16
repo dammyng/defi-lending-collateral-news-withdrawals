@@ -41,6 +41,10 @@ class TransientRpcError(RpcError):
     """Rate limits, timeouts, 5xx: retried with backoff."""
 
 
+class RequestTimedOut(TransientRpcError):
+    """No answer within the timeout, for a request that asks to be split rather than sent again (eth_getLogs)."""
+
+
 class LogRangeTooLarge(RpcError):
     """eth_getLogs asked for too many blocks or results; the caller splits the range."""
 
@@ -55,6 +59,20 @@ class ArchiveStateMissing(RpcError):
 
 class HistoryUnavailable(ArchiveStateMissing):
     """The endpoint has dropped old blocks or receipts (history expiry, EIP-4444), typically before the Merge."""
+
+
+class AllowanceExhausted(BaseException):
+    """The endpoint's daily or monthly allowance (credits, compute units, requests) is used up: HTTP 402, or an error
+    that says so. Retrying before it resets only waits, so the run stops at once; whatever it saved is kept, and
+    running the same command again after the reset carries on from there.
+
+    It derives from BaseException, as KeyboardInterrupt does, and not from RpcError: the code that records a failed
+    read and carries on (`except RpcError`, `except Exception`) must not catch it, or every read after the allowance
+    ran out would be stored as failed."""
+
+    def __init__(self, message: str, code: int | None = None, data: Any = None, method: str | None = None):
+        super().__init__(message)
+        self.code, self.data, self.method = code, data, method
 
 
 class ExecutionReverted(RpcError):
@@ -74,6 +92,14 @@ _RANGE = re.compile(
 _RATE = re.compile(
     r"rate limit|too many requests|capacity|compute units|throughput|quota|request limit|"
     r"daily limit|credits|try again|temporarily unavailable|overloaded",
+    re.I,
+)
+# An allowance used up (not a per-second throttle, which is retried): Infura's HTTP 402 "You have reached your daily
+# credit limit", Alchemy's "Monthly capacity limit exceeded", and the like. Kept narrow: a throttle taken for an
+# allowance used up would stop a run that only had to slow down.
+_EXHAUSTED = re.compile(
+    r"daily (credit|request|compute)[a-z ]*(limit|count|quota)|credit limit|(daily|monthly) (capacity|quota|allowance)|"
+    r"out of (credits|compute units)|insufficient credits|credits? (are |is )?(exhausted|used up)|payment required",
     re.I,
 )
 _ARCHIVE = re.compile(r"missing trie node|header not found|state (is )?not available|pruned|historical state", re.I)
@@ -97,13 +123,15 @@ def _is_revert(code: Any, message: str, data: Any) -> bool:
     return bool(re.match(r"\s*vm execution error", message, re.I)) and "revert" in str(data).lower()
 
 
-def classify(error: dict[str, Any], method: str) -> RpcError:
+def classify(error: dict[str, Any], method: str) -> RpcError | AllowanceExhausted:
     code = error.get("code")
     message = str(error.get("message", ""))
     data = error.get("data")
     text = f"{message} {data if data is not None else ''}"
     if method == "eth_call" and _is_revert(code, message, data):
         return ExecutionReverted(message, code=code, data=data, method=method)
+    if code == 402 or _EXHAUSTED.search(text):
+        return AllowanceExhausted(message, code=code, data=data, method=method)
     if method == "eth_getLogs" and _RANGE.search(text):
         hint = _SUGGESTED.search(text)
         suggested = (int(hint.group(1), 16), int(hint.group(2), 16)) if hint else None
@@ -124,6 +152,16 @@ def classify(error: dict[str, Any], method: str) -> RpcError:
     if code in (-32603, -32000) and re.search(r"internal|unavailable|timeout|busy", text, re.I):
         return TransientRpcError(message, code=code, data=data, method=method)
     return RpcError(message, code=code, data=data, method=method)
+
+
+def _reason(response) -> str:
+    """The error message of a refused HTTP request, from its JSON-RPC body if it has one."""
+    try:
+        body = response.json()
+        error = (body[0] if isinstance(body, list) and body else body).get("error") or {}
+        return str(error.get("message") or body)[:300]
+    except Exception:
+        return response.text[:300]
 
 
 def _request_id(value: Any) -> Any:
@@ -209,7 +247,10 @@ class RpcClient:
     def _backoff(self, attempt: int) -> None:
         time.sleep(min(60.0, 2.0 ** attempt) * (0.5 + random.random()))
 
-    def _post(self, payload: Any) -> Any:
+    def _post(self, payload: Any, *, split_on_timeout: bool = False) -> Any:
+        """POST with retries. With `split_on_timeout`, a request the endpoint does not answer in time (a read
+        timeout) is not sent again: the caller splits it, since an eth_getLogs range too slow for the endpoint stays
+        too slow and each try costs up to `timeout` seconds. A connection that cannot be made is retried as usual."""
         err: RpcError | None = None
         weight = len(payload) if isinstance(payload, list) else 1
         for attempt in range(self.max_retries + 1):
@@ -217,9 +258,17 @@ class RpcClient:
             self.requests_sent += 1
             try:
                 response = self._http.post(self.url, content=json.dumps(payload))
-            except (httpx.TimeoutException, httpx.TransportError) as exc:
+            except httpx.ReadTimeout as exc:
+                if split_on_timeout:
+                    raise RequestTimedOut(f"no answer within the timeout ({type(exc).__name__})") from None
+                err = TransientRpcError(f"transport error: {type(exc).__name__}")
+            except httpx.TransportError as exc:
                 err = TransientRpcError(f"transport error: {type(exc).__name__}")
             else:
+                if response.status_code == 402:  # payment required: the allowance is used up until it resets
+                    raise AllowanceExhausted(f"HTTP 402: {_reason(response)}", code=402)
+                if response.status_code == 429 and _EXHAUSTED.search(reason := _reason(response)):
+                    raise AllowanceExhausted(f"HTTP 429: {reason}", code=429)  # a monthly cap some endpoints send so
                 if response.status_code == 429 or response.status_code >= 500:
                     err = TransientRpcError(f"HTTP {response.status_code}")
                 else:
@@ -244,14 +293,15 @@ class RpcClient:
     # load balancer, so it gets a few retries before the run stops.
     ARCHIVE_RETRIES = 3
 
-    def _retryable(self, exc: RpcError, attempt: int) -> bool:
+    def _retryable(self, exc: RpcError | AllowanceExhausted, attempt: int) -> bool:
         if isinstance(exc, TransientRpcError):
             return attempt < self.max_retries
         return isinstance(exc, ArchiveStateMissing) and attempt < self.ARCHIVE_RETRIES
 
-    def call(self, method: str, params: list[Any], *, allow_null: bool = False) -> Any:
+    def call(self, method: str, params: list[Any], *, allow_null: bool = False, split_on_timeout: bool = False) -> Any:
         for attempt in range(self.max_retries + 1):
-            response = self._post({"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params})
+            payload = {"jsonrpc": "2.0", "id": next(self._ids), "method": method, "params": params}
+            response = self._post(payload, split_on_timeout=True) if split_on_timeout else self._post(payload)
             if isinstance(response, list):
                 response = response[0] if response else {}
             self.calls_made += 1
@@ -301,6 +351,8 @@ class RpcClient:
                 if isinstance(response, dict):
                     # The provider refused the batch as a whole (too large or unsupported).
                     exc = classify(response.get("error") or {}, "batch")
+                    if isinstance(exc, AllowanceExhausted):
+                        raise exc
                     if isinstance(exc, TransientRpcError):
                         retry.extend(group)
                         last_error = exc
@@ -312,8 +364,13 @@ class RpcClient:
                 by_id = {_request_id(item.get("id")): item for item in items}
                 sent = {i + 1 for i in group}
                 # errors the endpoint attached to no request of ours (a batch-level limit, usually)
-                stray = [str(item.get("error"))[:200] for item in items
-                         if _request_id(item.get("id")) not in sent and item.get("error")]
+                stray_errors = [item["error"] for item in items
+                                if _request_id(item.get("id")) not in sent and item.get("error")]
+                for error in stray_errors:
+                    exc = classify(error, "batch") if isinstance(error, dict) else None
+                    if isinstance(exc, AllowanceExhausted):
+                        raise exc
+                stray = [str(error)[:200] for error in stray_errors]
                 dropped = []
                 for i in group:
                     item = by_id.get(i + 1)
@@ -407,8 +464,11 @@ class RpcClient:
         if topics:
             query["topics"] = list(topics)
         params = [query]
+        # A range the endpoint cannot answer in time is split at once (see _post). One block for one address cannot
+        # be split, so a timeout there is retried like any other request.
+        splittable = to_block > from_block or len(addresses) > 1
         try:
-            return self.call("eth_getLogs", params) or []
+            return self.call("eth_getLogs", params, split_on_timeout=splittable) or []
         except TransientRpcError as exc:
             # A query that keeps timing out is almost always too wide.
             raise LogRangeTooLarge(f"eth_getLogs kept failing ({exc}); splitting the range") from exc

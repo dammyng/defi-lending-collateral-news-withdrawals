@@ -65,12 +65,14 @@ chunk4: ## Compound v3 (R06, R07) and Sky (R08, R09), then their checks
 	$(BIN)/ch1runs qa comet
 	$(BIN)/ch1runs qa sky
 
-chunk5: ## exchange prices R10, price sources, on-chain prices R11 (and Balancer's), Chainlink answers, checks
+chunk5: ## exchange prices R10, price sources, on-chain prices R11 (Balancer's, Uniswap v4's), Chainlink, checks
 	$(BIN)/ch1runs cex-prices
 	$(BIN)/ch1runs price-sources
 	$(BIN)/ch1runs onchain-prices
 	$(BIN)/ch1runs balancer-sources
 	$(BIN)/ch1runs balancer-prices
+	$(BIN)/ch1runs uniswap-v4-sources
+	$(BIN)/ch1runs uniswap-v4-prices
 	$(BIN)/ch1runs chainlink-logs
 	$(BIN)/ch1runs qa prices
 

@@ -9,6 +9,7 @@ as returned, one Parquet file per market and month, before any decoding.
 from __future__ import annotations
 
 import logging
+import time
 from collections.abc import Iterable, Sequence
 from typing import Any
 
@@ -105,17 +106,23 @@ def merge_tables(tables: Sequence[pa.Table]) -> pa.Table:
     return table
 
 
-class LogFetcher:
-    """Adaptive eth_getLogs over a block range for a set of addresses (optionally filtered by topics)."""
+PROGRESS_SECONDS = 120  # a long fetch reports how far it has got this often
 
-    def __init__(self, client, cfg):
+
+class LogFetcher:
+    """Adaptive eth_getLogs over a block range for a set of addresses (optionally filtered by topics). A fetch
+    that runs for minutes says how far it has got every PROGRESS_SECONDS, under `label`."""
+
+    def __init__(self, client, cfg, label: str = "eth_getLogs"):
         self.client = client
         self.cfg = cfg
+        self.label = label
         self.span = cfg.initial_block_range
         self.ceiling = cfg.max_block_range  # lowered when the provider refuses a range
         self._streak = 0                    # successes since the ceiling last moved
         self.requests = 0
         self.refusals = 0
+        self._reported = time.monotonic()
 
     def fetch_table(self, addresses: Sequence[str], from_block: int, to_block: int,
                     topics: Sequence[Any] | None = None) -> pa.Table:
@@ -171,6 +178,11 @@ class LogFetcher:
             if page:
                 out.append(pa.RecordBatch.from_pylist(page, schema=SCHEMA))
             cur = hi + 1
+            if time.monotonic() - self._reported >= PROGRESS_SECONDS and cur <= end:
+                self._reported = time.monotonic()
+                log.info("%s: up to block %d of %d to %d (%.0f%%), %d logs so far, %d requests (%d refused)",
+                         self.label, cur - 1, start, end, 100 * (cur - start) / max(1, end - start + 1),
+                         sum(b.num_rows for b in out), self.requests, self.refusals)
             n = len(raw)
             self._streak += 1
             if self._streak >= 25 and self.ceiling < self.cfg.max_block_range:

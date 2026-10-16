@@ -9,7 +9,8 @@ are priced on-chain, every hour at block B(T), like R05 and R07:
   reference) pair it can quote, read separately. R11 keeps these reads as they are; which pool sets an
   asset's price each hour is decided from them in `prices_usd` (a pool must hold both of its tokens and
   at least $10,000; the one deepest a day earlier wins). Balancer pools are read into a table of their
-  own, R11's Balancer table (`prices_balancer`), and compete under the same rule.
+  own, R11's Balancer table (`prices_balancer`), as are Uniswap v4's (`prices_uniswap_v4`), and compete
+  under the same rule.
 * Exchange rates: a call on the token (stEthPerToken, getRate, convertToAssets, ...) or the ratio that
   Aave's price adapter uses (`aave_adapter`).
 * Pendle principal tokens: each token's market is found on-chain; the price is the PT's value in the
@@ -410,6 +411,13 @@ def _ref_address_decimals(prices, key: str, decimals: dict[str, int]) -> tuple[s
     return address, decimals.get(address)
 
 
+def declared_assets(prices) -> set[str]:
+    """Addresses of the assets with hours declared without a market (`no_market`). Every pool found for them
+    that can be read is kept, whatever its share, so that `qa prices` judges each of them in every such hour
+    rather than only those deep enough at the quarterly samples."""
+    return {prices.assets[n.asset].address for n in prices.no_market if n.asset in prices.assets}
+
+
 def _sample_blocks(settings, hour_index) -> list[tuple[int, int]]:
     p = settings.prices
     first = max(to_unix(midnight_utc(p.start)), hour_index.first_unix)
@@ -642,10 +650,11 @@ def build_price_sources(settings, client, store, hour_index, *, force: bool = Fa
             v, top = values.get(candidate_id(pool), 0.0), deepest[pool["asset"]]
             if top > 0:
                 best[candidate_id(pool)] = max(best[candidate_id(pool)], v / top)
+    declared = declared_assets(p)
     for pool in pools:
         pool["max_share"] = best.get(candidate_id(pool), 0.0)
         priced = pool["venue"] == "uniswap_v3" or bool(pool.get("dy_call"))
-        pool["kept"] = pool["max_share"] >= p.keep_share and priced
+        pool["kept"] = (pool["max_share"] >= p.keep_share or pool["asset"] in declared) and priced
     if dry_run:
         out = _sources_diff(settings, store, hour_index, pools)
         log.info("price sources (dry run): %s", out)
@@ -722,7 +731,7 @@ RANKING_COLUMNS = ("value_asset", "chosen")
 
 
 class HourlyRounds:
-    """Rounds of Multicall3 reads at many blocks, shared by the hourly readers (R11 and its Balancer table).
+    """Rounds of Multicall3 reads at many blocks, shared by the hourly readers (R11, its Balancer and v4 tables).
     A subclass sets `client`, `mc` and `_reverting` (read -> block at which it last reverted without data)."""
 
     calls_per_multicall = CALLS_PER_MULTICALL

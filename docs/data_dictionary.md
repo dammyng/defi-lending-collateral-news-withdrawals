@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 5)
+# Data dictionary (chunks 1 to 5, and R13 of chunk 6)
 
-Every table built by version 0.3.1, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.4.2, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -19,6 +19,7 @@ at the end.
 | Sky units | wad = 10^18 (DAI and USDS amounts), ray = 10^27 (rates and accumulators), rad = 10^45 (the Vat's ceilings; R09 reports them in wad). Savings rates are per second, in ray: 5% a year is about 1.000000001547 × 10^27. |
 | Market keys | `aave_core`, `aave_prime`, `sparklend`; `comet_usdc`, `comet_weth`, `comet_usdt`, `comet_wsteth`, `comet_usds` (from `config/markets.yaml`). |
 | Prices (chunk 5) | Floats (`float64`): exchange prices have at most eight decimals and on-chain prices are ratios, and none is ever summed. R11 keeps the integer each price came from in `raw`, as a decimal string. |
+| Wei amounts in R13 | `decimal(38, 0)` columns (value sent, fees per gas): exact, and numeric in DuckDB, pandas and Arrow. All fit, since no amount of ether exceeds 10^27 wei. |
 | Missing values | Null. In R05, R07, R09 and R11 a read that failed is null and named in `failed_reads` (or `failed`). |
 
 Column names follow the protocols' own names where they exist (for example `normalized_income`), so
@@ -570,6 +571,51 @@ v2 and v3 pools found, and the wrappers (wrapper → the reference it wraps).
 | `registered_block`, `deploy_block` | int64 | The block of the pool's registration event; the first block it is read at (no earlier than the query contract) |
 | `max_share`, `kept` | float64, bool | As in `price_pools.parquet`, against the deepest pool of the asset on any venue (Uniswap v3, Curve or Balancer) |
 
+### `registry/uniswap_v4_pools.parquet` (0.3.3)
+
+Written by `ch1runs uniswap-v4-sources`; R11's Uniswap v4 table reads only the kept rows. One row per
+candidate: a Uniswap v4 pool without a hook holding an asset and one of its references (ether, native or
+WETH, standing for the reference WETH or ETH) · key (`pool`, `asset`, `ref_key`). Manifest `params`:
+`start_block`, `end_block`, the SHA-256 of `config/prices.yaml`, `price_pools.parquet` and
+`balancer_pools.parquet`, the sample hours, the contracts and their first blocks with code, why the venue was
+left out (no code by the end of the index; else null), the number of pools of the study's tokens found, the
+candidates left out for their hook, by asset, and `search_reused_from` (from 0.4.1: when the pools and changes of
+liquidity were taken from an earlier search over the same window, config and assets, the time of that search;
+else null).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `pool`, `venue` | string | The pool id (bytes32: the hash of the pool's key); `uniswap_v4` |
+| `asset`, `asset_key`, `ref`, `ref_key` | string | The asset priced and the reference token (address and config key); for a pool of native ether, `ETH` and Curve's `0xeee…e`, priced as WETH |
+| `currency0`, `currency1` | string | The pool's two currencies, in v4's order (native ether is address 0, so always `currency0`) |
+| `fee`, `tick_spacing`, `hooks` | int32, int32, string | The pool's key: LP fee (millionths), tick spacing and hook (address 0: none) |
+| `asset_decimals`, `ref_decimals` | int32 | Token decimals |
+| `initialized_block`, `deploy_block` | int64 | The block of the pool's `Initialize` event; the first block it is read at (no earlier than StateView) |
+| `liquidity_events` | int64 | Its `ModifyLiquidity` events up to the end of the index |
+| `max_share`, `kept` | float64, bool | As in `price_pools.parquet`, against the deepest pool of the asset on any venue (Uniswap v3 and v4, Curve or Balancer); every pool of an asset with hours declared without a market is kept (0.3.3) |
+
+### `source/uniswap_v4_logs/kind=…/month=YYYY-MM/part-0.parquet` (0.4.2)
+
+The PoolManager's logs that `uniswap-v4-sources` read, as returned (the columns of `source/logs`): `kind=initialize`
+holds the `Initialize` events of pools of the study's tokens, `kind=modify_liquidity` the `ModifyLiquidity` events
+of the candidates' pools; one file a month of the hour index, and `month=before-index` for blocks before it, if
+any. Kept so that a search stopped part way carries on where it stopped. Manifest `params`: `from_block`,
+`to_block`, `address` (the PoolManager), `filters_sha256` (the eth_getLogs topic filters, each with its first
+block), `kind`, `month`, `requests`, `rpc_host`.
+
+### `registry/uniswap_v4_liquidity.parquet` (0.3.3)
+
+Every change of liquidity (`ModifyLiquidity`) of the candidates' pools, up to the end of the index, from which
+R11's Uniswap v4 table rebuilds each pool's positions at every hour · key (`pool`, `block_number`,
+`log_index`). Manifest `params`: as `uniswap_v4_pools.parquet`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `pool` | string | The pool id |
+| `block_number`, `log_index` | int64, int32 | Where the event is |
+| `tick_lower`, `tick_upper` | int32 | The position's price range |
+| `liquidity_delta` | string | Liquidity added (positive) or removed (negative), an int256 as text; zero for a poke that collects fees |
+
 ## R11: on-chain prices
 
 ### `raw/R11_onchain_prices/month=YYYY-MM/part-0.parquet`
@@ -617,6 +663,23 @@ R11's Balancer table: one row per kept Balancer candidate and boundary from its 
 Manifest `params`: as R11's, with `failed_rows` counting rows with a failed read and `reverted_rows` rows
 whose quote the pool refused.
 
+### `raw/R11_uniswap_v4_prices/month=YYYY-MM/part-0.parquet` (0.3.3)
+
+R11's Uniswap v4 table: one row per kept v4 candidate and boundary from its `deploy_block` · key
+(`snapshot_utc`, `source`, `asset`, `ref_key`). R11's columns, read as follows.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `kind`, `venue`, `source` | string | | `pool`; `uniswap_v4`; the pool id |
+| `fee` | int32 | millionths | The LP fee from StateView's `getSlot0`, 500 = 0.05% |
+| `value` | float64 | reference per asset | The pool's marginal price, from its `sqrtPriceX96`; null when `getSlot0` gave none |
+| `raw` | string | integer | `sqrtPriceX96` |
+| `depth_asset`, `depth_ref` | float64 | whole tokens | What the pool's positions hold at that price: each range's liquidity from the `ModifyLiquidity` events up to B(T), turned into tokens with Uniswap's TickMath and SqrtPriceMath (rounded down); uncollected fees left out. Null when the positions do not add up |
+| `failed_reads` | string | | `price` (`getSlot0`), `liquidity` (`getLiquidity`; the depths then stand unchecked), `positions` (the ranges around the current tick do not add up to the pool's in-range liquidity: events missing; no depths) |
+
+Manifest `params`: as R11's (`failed_rows`); `sources_sha256` covers the pools' changes of liquidity up to
+the month's last boundary.
+
 ### `raw/R11_chainlink_answers/feed=<key>/month=YYYY-MM/part-0.parquet`
 
 One row per `AnswerUpdated` log of the feed's aggregators · key (`block_number`, `log_index`).
@@ -631,6 +694,63 @@ One row per `AnswerUpdated` log of the feed's aggregators · key (`block_number`
 | `answer_value` | float64 | quote per base | `answer` ÷ 10^`decimals` (dollars for the USD feeds) |
 | `updated_at` | int64 | unix seconds | The round's timestamp |
 
+## R13: transaction metadata (chunk 6, 0.4.0)
+
+### `source/bigquery_tx_meta/month=YYYY-MM/part-0.parquet`
+
+BigQuery's answer to the month's R13 query, as returned (the SQL is `SQL` in `src/ch1runs/tx_meta.py`) · one
+row per transaction · key `transaction_hash`. Columns as the query names them: `block_number`,
+`transaction_hash`, `transaction_index`, `from_address`, `to_address`, `selector`, `block_timestamp`
+(timestamp[us, UTC]); `value`, `gas`, `max_fee_per_gas`, `max_priority_fee_per_gas`, `transaction_type`,
+`status`, `gas_used`, `effective_gas_price`, `base_fee_per_gas` as text (whole numbers, so that no type
+rounds them); `in_transactions` and `in_receipts` (bool: BigQuery had the transaction's row, its receipt);
+`lending_logs` (list of `log_index`, `address`: every log of a lending contract in it, the shared Compound
+v3 configurator's about any market included); `copies` (int64: rows the joins gave the transaction before
+one was kept; more than one means the dataset holds it twice, and R13 reads it from the endpoint).
+
+`job.json` sits beside a month's answer only while a job that ran has not had its rows stored (the download
+failed, or the run was stopped): the next `tx-meta` fetches that job's rows instead of querying again.
+
+Manifest `params`: `month`, `dataset`, `sql_sha256`, `first_block`, `last_block`, `log_addresses_sha256`,
+`call_addresses_sha256`, `n_log_addresses`, `estimate_bytes` (the dry run), `job` (`job_id`, `location`,
+`bytes_processed`, `bytes_billed`, `cache_hit`, `started_utc`, `ended_utc`, `slot_ms`),
+`usd_at_list_price`, and `recovered` (true when the rows were fetched from a job that had run before).
+
+### `raw/R13_tx_meta/month=YYYY-MM/part-0.parquet`
+
+One row per transaction in which a lending contract of the study emitted a log, or that was sent to one ·
+key `transaction_hash` · sorted by block and transaction index.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `block_number`, `block_timestamp` | int64, timestamp[s, UTC] | | The block and its time |
+| `transaction_index` | int32 | | Position in the block |
+| `transaction_hash` | string | | |
+| `from_address` | string | | The sender: the account that signed it (for an ERC-4337 account, the bundler; for a relayed call, the relayer) |
+| `to_address` | string | | The account called; null for a contract creation |
+| `selector` | string | | First four bytes of the input: the function called on `to_address`; null if the input is shorter |
+| `value_wei` | decimal(38, 0) | wei | Ether sent with it |
+| `gas_limit`, `gas_used` | int64 | gas | |
+| `max_fee_per_gas`, `max_priority_fee_per_gas` | decimal(38, 0) | wei per gas | Fee caps (transaction type 2 on); null for types 0 and 1 |
+| `effective_gas_price` | decimal(38, 0) | wei per gas | Price paid per unit of gas (the design's gas price): the base fee plus the tip |
+| `base_fee_per_gas` | decimal(38, 0) | wei per gas | The block's base fee; the tip is `effective_gas_price` − `base_fee_per_gas` |
+| `status` | int8 | | 1 succeeded, 0 failed (reverted; it then emitted no logs) |
+| `transaction_type` | int8 | | 0 legacy, 1 access list, 2 EIP-1559, 3 blob, 4 set code (EIP-7702) |
+| `lending_logs` | list of struct (`log_index` int32, `address` string) | | The lending contracts' logs in it, from BigQuery, the stored logs and the receipts read from the endpoint together; the configurator's events about Compound v3 markets outside the study left out. A log missing from the stored logs fails `qa tx`; one missing from BigQuery counts against its 0.1% a day. Empty for a call that emitted none |
+| `markets` | list of string | | Market keys of those logs and of `to_address` |
+| `source` | string | | `bigquery`; `rpc` for a transaction read from the endpoint because BigQuery lacked it, its receipt, its block or a field R13 needs, or held it twice (`copies` above 1) |
+
+Join to R02, R03, R04 and R06 on `transaction_hash` (and to a log on `block_number` and `log_index`).
+
+Manifest `params`: `month`, `first_block`, `last_block`, `query_sha256` (the stored answer's SHA-256),
+`stored_logs_sha256`, `rules`, `sample`; and what the build found: `transactions`, `from_bigquery`,
+`from_endpoint`, `failed`, `without_lending_logs`, `other_markets_configurator` (transactions dropped),
+`configurator_receipts_read` (transactions whose configurator logs were classified by their receipt's
+topics), `logs_stored`, `logs_bigquery`, `missing_in_bigquery` and `missing_in_stored_logs` (each a `count`
+and the `first` 20: block, log index, transaction, address), `days`, `days_beyond_tolerance` (more than 0.1%
+apart), `day_differences`, `sample_pool` and `sampled` (the transactions compared field by field with the
+endpoint) and `rpc_host`.
+
 ## Manifests
 
 Every `x.parquet` has `x.parquet.json`:
@@ -642,7 +762,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer table), its scheme and host; R10 records the URL it downloaded |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R13), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
@@ -652,7 +772,10 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 ## QA reports
 
 `reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
-`chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`: checks with pass or fail and
-summary tables.
+`chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`, `chunk6_tx_meta.md|json`: checks
+with pass or fail and summary tables.
+`reports/bigquery/probe.md|json`: what `bq-probe` found (the dataset's tables and columns, a dry run, a tiny
+query). `reports/bigquery/jobs.jsonl`: every BigQuery job run, one JSON line each (job id, bytes billed, cost
+at list price).
 `reports/qa/decode/<market>/<month>.json` and `reports/qa/decode_comet/<market>/<month>.json`: unknown
 topics and decoding errors by contract and topic.

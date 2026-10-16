@@ -1,7 +1,7 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5 led to
-the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5, and R13
+of chunk 6, led to the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
 change what the design says about data collection should be entered in its deviations log before the
 design is registered (gate G0); the first table is written in the log's own columns for that purpose.
 
@@ -20,12 +20,17 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 10 Oct 2026 | Data collection, part 1: R8 | DSR changes come from the Pot's anonymous LogNote records, and every change in R8 is checked against the contract at its block | The Pot predates named events; LogNote is what it emits |
 | 10 Oct 2026 | Data collection, part 1: R9 | R9 also covers the D3M that supplies USDS to Aave Prime, the Liquidity Layer's aToken balances in any Aave-family market (not only SparkLend), and the savings rates every hour | The intermediated share (secondary heterogeneity) is needed in every pool; hourly rates check R8 |
 | 11 Oct 2026 | Data collection, part 1: R11 | DEX prices are read from pool state at B(T) every hour (Uniswap v3 `slot0`, the marginal price; Curve `get_dy` for a small amount), not computed from swap logs; PT prices likewise come from each Pendle market's implied rate after its last swap, read with `eth_call` | A price at every boundary, also in hours without a swap, at the same block as every other state variable, for a few bundles of reads an hour instead of every swap in every pool. Depegs within an hour are timed in chunk 9 from 5-minute reads of the shock hours |
-| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools that hold both of their tokens (each side at least 0.01% of the pool's value at its own price) and at least $10,000, the one that held the most, in dollars, 24 hours earlier (amended 12 Oct 2026, 0.3.1). Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry and, from 0.3.2, Balancer's two Vaults) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day. A pool emptied on one side, or left at the edge of its price range, quotes a price no trade could get, and a dust pool's price goes stale |
+| 11 Oct 2026 | Data collection, part 1: R11 | Each asset's DEX price comes from one pool each hour: among the pools that hold both of their tokens (each side at least 0.01% of the pool's value at its own price) and at least $10,000, the one that held the most, in dollars, 24 hours earlier (amended 12 Oct 2026, 0.3.1). Pools are found on-chain (Uniswap v3 factory, Curve MetaRegistry and, from 0.3.2, Balancer's two Vaults; from 0.3.3, Uniswap v4's PoolManager) against each asset's reference tokens and kept if they ever held 5% of the deepest pool's value | The design names no pool. A rule fixed in advance and ranked on the day before cannot follow the shock: a pool that sellers drain, or that liquidity providers leave, during a run stays the price source for that day. A pool emptied on one side, or left at the edge of its price range, quotes a price no trade could get, and a dust pool's price goes stale |
 | 11 Oct 2026 | Data collection, part 1: R11 | Exchange rates are read for every rate-bearing asset in the markets (13 tokens through their own getter, 5 through Aave's ratio adapters), not only wstETH, weETH, rsETH and sUSDe; Chainlink answers are kept for nine core feeds (ETH, BTC, USDC, USDT, DAI, LINK and stETH in dollars; stETH in ether; WBTC in bitcoin) | Every staking and yield token that backs debt needs its fundamental value. The protocols' own oracle prices are already in R5 and R7 every hour; the feeds kept date the reference prices |
 | 11 Oct 2026 | Data collection, part 1: R10, R11 | Prices start on 1 September 2023, a month before the hourly state | D5's 24-hour windows need prices before the first hour of R5 |
 | 15 Oct 2026 | Data collection, part 1: R11 | Balancer v2 and v3 pools are added as DEX price sources, in a table of their own (R11's Balancer table), and compete with the Uniswap v3 and Curve pools under the rule above. Pools are found from the Vaults' registration events and priced with Balancer's own swap queries at B(T); a reference token held through an ERC-4626 wrapper (Aave's waEthWETH) counts at the wrapper's exchange rate | Staking tokens with $100m to $1bn supplied (osETH for most of the window, ezETH from May to November 2025, rsETH from July 2026) had no eligible Uniswap or Curve pool, and Balancer, where they had large pools, was not searched. A separate table leaves the 37 months of R11 as they were read |
+| 16 Oct 2026 | Data collection, part 1: R11 | Uniswap v4 pools without a hook are added as DEX price sources, in a table of their own (R11's Uniswap v4 table), under the same rule. The price is the pool's marginal price; its depths are what its liquidity positions hold at that price, rebuilt from its `ModifyLiquidity` events with Uniswap's integer maths and checked every hour against its in-range liquidity; native ether counts as the reference WETH or ETH | With Balancer read, ezETH (from 3 November 2025) and rsETH (from late June 2026) still lacked a market price for thousands of material hours, and by 2026 their largest pools were on v4. v4 holds all pools' tokens in one contract, so a pool's balances cannot be read; its positions give the same quantity as a v3 pool's balances, less uncollected fees |
+| 16 Oct 2026 | Checks: prices | Hours declared without a market (`no_market` in `config/prices.yaml`: asset, days, reason) are not counted against the coverage gate where the data confirm them: no exchange configured, and every pool of the asset read in full, its reference priced, and under $10,000 or one-sided. A declared material hour the data cannot confirm fails a check of its own | Some assets had no market at all for months (ezETH after the Balancer v2 exploit drained its only eligible pool). The gate exists to catch data faults, and an hour with no market is a fact about the market to be handled in D5, not a fault; a declaration rather than an automatic exemption makes each such span a documented, checked claim, so a venue left unsearched cannot pass as no market unnoticed |
 | 15 Oct 2026 | Checks: prices | Market-price coverage of assets with $25m or more supplied counts only the hours in which the asset is material ($25m or more supplied at the last midnight, all markets together): at least 99% of them, or all but 24 | A market price matters in the hours an asset carries weight in the panel; counting every hour failed assets for months in which they held a few million dollars (eBTC from July 2026) |
 | 11 Oct 2026 | Checks: prices | "No gap over an hour" gates the two series that turn other exchange prices into dollars (Coinbase USDT-USD, Binance BTCUSDT), except during an outage of the whole venue of at most 24 hours, over which the conversion rate is carried (12 hours at most); ETH, WBTC, USDC and USDT must have a dollar price at every hour by any route; other pairs' gaps are reported. "Binance and Coinbase within 0.5%" must hold in 99.9% of the hours outside named episodes, each episode padded by 24 hours after its end. Added: every asset with $25m or more supplied must agree with its other market quotes (10%) and stay within a factor of two of the protocols' oracle; nearer distances from the oracle are reported, not gated (amended 12 Oct 2026) | Coinbase publishes no candle for a minute without trades, and had two outages in the window; a single bad print on one venue should show in the report without stopping the pipeline. Oracles lag depegs and some go stale, so the gate on data errors compares markets with each other, and the oracle only for gross errors |
+
+| 16 Oct 2026 | Data collection, part 1: R13 | R13 holds every transaction in which a lending contract of the study (every address in the registries of chunks 2 and 4: pools, configurators, providers, oracles, rate strategies, aTokens, debt tokens, Compound v3 markets) emitted a log, or that was sent to one, so failed direct calls are in with status 0. Source: Google's BigQuery dataset, one query a month, with transactions BigQuery lacks read from the endpoint and 12 a month checked against it field by field. Columns added: block, time, transaction index, value, gas limit, fee caps, base fee, transaction type, the lending logs in it and their markets; "gas price" is the effective gas price | "A transaction touching a lending contract" made exact: logs give every successful one, the target the failed direct calls (failed calls through routers are in the traces, R14). The design names RPC receipts and BigQuery; about 4.3 million transactions are too many to read one by one from a rate-limited endpoint (some 9 million calls), so BigQuery is the source and the endpoint the check. The added columns cost little (about $1 over the window): the sender serves the attribution rules, the type R15 (type 4 marks EIP-7702 delegation), and the fee columns are the design's gas price with its parts. Aave and SparkLend count from January 2023, when their stored logs start (Aave Core's contracts were deployed in late December 2022, before any reserve was listed) |
+| 16 Oct 2026 | Checks: coverage | The coverage check against BigQuery is made when R13 is built (chunk 6), not with D1, and log by log as well as by day: every lending log in BigQuery (or in a receipt read from the endpoint) must be in the stored logs, with no tolerance; daily counts must agree within 0.1%, as registered | The comparison uses the query R13 runs anyway, so it costs nothing more, and a missing withdrawal is an error however busy its day; checking before D1 is built means a month the endpoint read incompletely is fetched again before anything is derived from it |
 
 ## Further choices (no change to the design)
 
@@ -166,11 +171,12 @@ discount and never used in its place. Only a yield token with a configured under
 like) falls back to rate × the underlying's price when it has no pool. Aave's adapter ratios are in the
 adapter's own base (ether-like for most; R11 leaves `ref_key` null for them).
 
-**Prices: venues searched.** Uniswap v3, the pools in Curve's MetaRegistry and, from 0.3.2, every Balancer v2
-and v3 pool. Uniswap v4 (all pools in one contract since January 2025, readable through its state library),
-Fluid and other venues are not searched, so an asset whose liquidity sits only there has no DEX price; `qa
+**Prices: venues searched.** Uniswap v3, the pools in Curve's MetaRegistry, from 0.3.2 every Balancer v2 and
+v3 pool, and from 0.3.3 every Uniswap v4 pool without a hook. Uniswap v4 pools with a hook, Fluid, Maverick,
+Ekubo and other venues are not searched, so an asset whose liquidity sits only there has no DEX price; `qa
 prices` fails if an asset lacks a market price in more than 1% (and more than 24) of the hours in which the
-oracle prices it and $25m or more of it is supplied (see Open questions for what D5 does in such hours).
+oracle prices it and $25m or more of it is supplied, unless the hours are declared without a market and the
+data confirm it (below; see Open questions for what D5 does in such hours).
 
 **Prices: Balancer's quotes (0.3.2).** Balancer has many pool types (weighted, stable, composable, boosted,
 and others with their own maths), so its pools are priced with its own swap simulation rather than from
@@ -210,10 +216,95 @@ price for up to a day, since pools are ranked on the day before. The hours fall 
 `stream_elixir_2025_11`, which the agreement checks leave out, so the report's list of hours furthest from
 the oracle is where such prices would show.
 
+**Prices: Uniswap v4's depths (0.3.3).** The PoolManager keeps the tokens of every v4 pool in one balance, so
+a pool's holdings have to be rebuilt. A pool's liquidity in each price range is the sum of its
+`ModifyLiquidity` events (every change of liquidity emits one), and what a range holds at the pool's price
+follows from Uniswap's formulas: token 0 above the price, token 1 below it, both within it. The amounts are
+computed with Uniswap's own integer maths (TickMath's sqrt prices and SqrtPriceMath's amounts, ported exactly
+and rounded down, as the pool would pay a position out), so they are what the positions could withdraw:
+a v3 pool's balance less its uncollected fees, which are not liquidity and are small. Two simpler measures
+were rejected. Virtual reserves, the in-range liquidity valued as if it spread over every price, need no
+events but overstate a concentrated pool many times over (a range of ±1% around the price holds about 1/200
+of its virtual reserves), so v4 pools would rank above v3 pools holding far more. A band of ticks around the
+price, read from the pool's tick bitmap every hour, would cost hundreds of reads a pool an hour and measure
+something else. Because the ranges around the current tick must add up exactly to the liquidity the pool
+reports (`getLiquidity`), a missing event for a range around the price shows at once: the search stops if it
+happens at a sampled block, and an hourly read whose positions do not add up keeps its price but has no depths
+(`positions`). A missing event for a range away from the price would not show there, so the search also reads,
+at the end of the index, every word of each pool's tick bitmap and the liquidity of each initialised tick, and
+stops unless they match the rebuilt positions exactly. And `uniswap-v4-prices` refuses a month that ends after
+the last block whose events are stored (an index extended without searching again).
+
+**Prices: Uniswap v4 pools with a hook are left out (0.3.3).** A hook is a contract the pool calls around swaps
+and changes of liquidity. With the right permissions it can take or add tokens in a swap, change the fee, or
+hold the pool's liquidity elsewhere and bring it in only for a trade, so a hooked pool's holdings need not be
+its positions, and its price may follow rules of the hook's. Hooked pools of an asset and its reference are
+counted by asset in `uniswap-v4-sources`' summary and manifest, so if an asset's liquidity turns out to sit
+in hooked pools it shows there. Both v4 pools that prompted the venue (ezETH/ETH, fee 0.65%, and rsETH/ETH,
+fee 0.05%) have no hook: their ids are the hashes of hookless keys.
+
+**Prices: ether in v4 (0.3.3).** v4 pools hold native ether rather than WETH, and an asset's references in
+`config/prices.yaml` name WETH (and, for staking tokens, ETH for Curve's native-ether pools). In v4, ether in
+either form counts as whichever of the two the asset lists; the candidate names what the pool holds (ETH,
+which `prices_usd` prices as WETH, redeemable one for one). Without this, a BTC wrapper or a governance token
+priced against WETH would miss every v4 ether pool. A pool that holds native ether on the asset's side (ETH
+against USDC) is not a candidate for WETH, which is priced on exchanges.
+
+**Prices: hours declared without a market (0.3.3).** An asset can have no market price for months because
+no venue has a pool of $10,000 holding both of its tokens: ezETH after the Balancer v2 exploit of 3 November
+2025, which left its only eligible pool, Balancer's ezETH/WETH, below $10,000 (the largest ezETH pool on
+Uniswap v3, Curve or Balancer then held $2,500 to $5,600). Such hours are a fact about the market, for D5 to
+handle, not a fault in the data, which is what the coverage gate is for. They are declared in
+`config/prices.yaml` (`no_market`: the asset, whole days and the reason) and taken out of the gate only
+where the data confirm them, hour by hour: no exchange price is configured for the asset, and every pool of
+it read that hour was read in full, had a dollar price for its reference, and held less than $10,000 or only
+one of its tokens. A declared material hour that cannot be confirmed fails a check of its own; a declared
+hour in which a pool did qualify is simply priced. Judging every pool every hour needs every pool read: the
+keep rule samples once a quarter, so a pool under 5% of the asset's deepest at each sample is never read,
+though it might hold $10,000 between samples. Every pool found for a declared asset is therefore kept,
+whatever its share (that adds a few pools to the hourly reads), and an hour is confirmed only if the asset has
+no route to a price other than its pools (an exchange, a rate times its underlying, a peg, a Pendle market),
+every pool found for it is kept, and each kept pool that existed was read that hour (a month read before the
+pool was kept is not). A pool whose read failed counts as not judged unless one of its sides is known to be
+empty. Uniswap v4 pools with a hook are not read; the report gives their number for each declared asset.
+Confirmed hours also leave the base of the coverage gate, so its 1% allowance applies to the hours expected to
+have a price. A declaration, rather than exempting every such hour automatically, keeps each span a stated
+claim that can be checked: with v4 unsearched, rsETH's hours from June 2026 would have looked like hours
+without a market too. ezETH is declared from 3 November 2025 to 23
+April 2026, when Uniswap v4's ezETH/ETH pool was initialised (block 24,940,179); whether that pool, or
+rsETH's, held $10,000 from then on is for the run to show.
+
 **Prices: a price at the boundary.** The exchange price at T is the close of the minute that ends at T, or
 of the latest minute in the hour before T, never a later one; on-chain prices are read at B(T), like all
 state. Named stress episodes (`config/episodes.yaml`, 14 from April 2024 to April 2026) only leave hours
 out of the agreement checks: no price is changed or dropped because of them.
+
+**BigQuery: what a query costs.** Google's dataset is partitioned by month and not clustered, so a query
+pays for every column it names over every month it touches, however few rows it keeps; one careless query
+over the whole of `transactions` would scan tens of TiB. Every query is therefore dry-run first (free) and
+refused above 200 GiB; a command adds up its estimates and stops above $40 before running anything; each
+job carries `maximum_bytes_billed`, so BigQuery fails it rather than bill more; and every job is logged
+(`reports/bigquery/jobs.jsonl`). The R13 query reads each table once (the month's logs of the lending
+contracts are joined to all of the month's transactions in one pass), and never the logs' topics, the
+costliest column. Answers are stored as returned, so R13 can be rebuilt, and checked again, without paying
+twice; a job is logged as soon as it finishes, and if its rows fail to download the next run fetches them
+from the finished job (BigQuery keeps them for about a day) rather than running it again. Whole numbers come
+back as text and must be written as whole numbers: a decimal point or an exponent, the mark of a column of a
+type that rounds, stops the build, and `bq-probe` checks the columns' types before anything is billed.
+
+**R13 and the shared Compound v3 configurator.** The configurator emits events about every Compound v3
+market. Chunk 4 keeps those about the study's markets by their first indexed argument, but the R13 query
+cannot see topics without reading the costliest column, so it returns all of the configurator's logs. For
+each transaction in which BigQuery has a configurator log that the stored logs lack (a few a month), the
+receipt is read from the endpoint and its topics decide: an event about one of the study's markets is a log
+chunk 4 missed, and fails `qa tx`; any other belongs to another market and is dropped, with any transaction
+left without a lending log.
+
+**R13: why not HyperSync or the endpoint alone.** Envio's HyperSync serves the same fields free, and was
+considered; BigQuery is what the design names, is documented and citable, keeps every answer's provenance in
+a job record, and covers the traces R14 needs later. The endpoint alone would need some 9 million calls.
+The cost (an estimated $10 to $25 for R13) buys a second, independent copy of every lending log: the
+comparison with the logs read from the endpoint is the design's coverage check.
 
 ## Known gaps in the data
 
@@ -234,7 +325,19 @@ out of the agreement checks: no price is changed or dropped because of them.
   back "execution reverted". 0.2.4 records them as `ap:reverted` (listed in the manifest of `month=2025-08`
   and in the chunk 4 report).
 
+* **ezETH's market price, 3 November 2025 to 23 April 2026** (declared in `config/prices.yaml`). No pool of
+  ezETH on the venues searched held $10,000 on both sides after the Balancer v2 exploit (above); no exchange
+  the study reads lists ezETH. The hours have Aave's oracle price and its exchange rate, not a market price.
+
 ## Open questions
+
+* **Rebuilding R13 without a Google Cloud account.** Anyone can rebuild the other tables with an archive
+  endpoint alone; R13 needs a Google Cloud project (and pays beyond the free tier). The stored answers and
+  R13 itself will be deposited, so the analysis is reproducible from them; a rebuild from the endpoint alone
+  would need some 9 million calls and is not written. To revisit if a reviewer asks.
+* **R12 and R14 from BigQuery (chunk 6, later).** Transfers out of withdrawers' wallets (R12) can come from
+  BigQuery's `token_transfers` or from logs with a topic filter, and failed withdrawals through routers (R14)
+  need `traces`, a large table: both are to be dry-run, with the same guards, before choosing.
 
 * **Compound v3 utilisation above 100% (chunk 9).** Comet lends out its reserves, so borrows can exceed
   supply: R07 has utilisation above 100% in 2 (USDT) to 94 (wstETH) hours per market, and the reserves
@@ -256,13 +359,15 @@ out of the agreement checks: no price is changed or dropped because of them.
   from OSF. To decide after the full run, when the sizes are known.
 * **Staking tokens whose liquidity left the venues searched (chunk 5).** By 2026 the Uniswap v3 and Curve
   pools found for ezETH and osETH hold a few thousand dollars at most, and rsETH's last deep pool (against
-  wstETH) emptied in the summer. Balancer was added in 0.3.2 as a separate table (decided 12 Oct 2026). If
-  the run shows material hours still without a market price, the next candidate is Uniswap v4, added the
-  same way; otherwise D5's treatment of such hours (next item) applies.
+  wstETH) emptied in the summer. Balancer was added in 0.3.2 as a separate table (decided 12 Oct 2026); its
+  run covered osETH and eBTC but left ezETH (from 3 November 2025) and rsETH (from late June 2026) without a
+  market price in material hours, so Uniswap v4 was added the same way in 0.3.3. What remains is declared
+  without a market where the data confirm it (ezETH until v4's pool), and D5's treatment applies (next item).
 * **Hours without a market price (chunk 9).** The design falls back to Aave's oracle for PTs. For another
   asset with no exchange price, no DEX pool and no rate in some hour, D5 can either use the oracle (keeping
   the asset in S1 without a market discount) or leave the hour's return missing. To settle when D5 is built,
-  once `qa prices` has shown how many such hours there are and for which assets.
+  once `qa prices` has shown how many such hours there are and for which assets; the hours declared without a
+  market (`no_market`) are listed in its report.
 * **Exchange prices in the deposit (R10).** Binance's public data and Coinbase's market data are free to
   download, but their terms of use may not allow redistribution. The code rebuilds R10 from the sources,
   and the manifests record each Binance file's SHA-256; whether R10 itself is deposited is to check against

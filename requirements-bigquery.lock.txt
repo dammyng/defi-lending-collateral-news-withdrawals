@@ -1,0 +1,27 @@
+# Google's BigQuery client for chunk 6 (`ch1runs bq-probe`, `ch1runs tx-meta`), on top of requirements.lock.txt.
+# Exact versions used to develop and test it (Python 3.11, 16 Oct 2026); all have wheels for macOS (arm64) and Linux.
+# Install with: .venv/bin/pip install -r requirements-bigquery.lock.txt
+cffi==2.1.1
+charset-normalizer==3.5.2
+cryptography==50.0.2
+google-api-core==2.42.0
+google-auth==2.62.0
+google-cloud-bigquery==3.46.2
+google-cloud-bigquery-storage==2.43.0
+google-cloud-core==2.8.0
+google-crc32c==1.9.0
+google-resumable-media==2.11.0
+googleapis-common-protos==1.75.5
+grpcio==1.84.0
+grpcio-status==1.84.0
+opentelemetry-api==1.45.1
+packaging==26.3
+proto-plus==1.29.0
+protobuf==7.36.2
+pyasn1==0.6.4
+pyasn1_modules==0.4.2
+pycparser==3.11
+python-dateutil==2.9.0.post0
+requests==2.34.2
+six==1.17.0
+urllib3==2.8.0

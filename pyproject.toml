@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ch1runs"
-version = "0.3.2"
+version = "0.4.2"
 description = "Data pipeline for Chapter 1: liquidity buffers and run incentives in decentralised lending."
 readme = "README.md"
 license = { text = "MIT" }
@@ -30,6 +30,8 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest>=8"]
 analysis = ["duckdb>=1.0"]
+# Chunk 6: Google BigQuery (exact versions in requirements-bigquery.lock.txt)
+bigquery = ["google-cloud-bigquery>=3.40", "google-cloud-bigquery-storage>=2.30"]
 
 [project.scripts]
 ch1runs = "ch1runs.cli:main"

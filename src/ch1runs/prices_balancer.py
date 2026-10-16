@@ -55,6 +55,7 @@ from ch1runs.prices_onchain import (
     _table,
     _uint,
     candidate_id,
+    declared_assets,
     deploy_blocks,
     pool_values,
     two_sided_value,
@@ -482,9 +483,10 @@ def build_balancer_sources(settings, client, store, hour_index, *, force: bool =
             v, top = mine.get(candidate_id(c), 0.0), deepest[c["asset"]]
             if top > 0:
                 best[candidate_id(c)] = max(best[candidate_id(c)], v / top)
+    declared = declared_assets(p)  # their every pool is kept (qa prices judges each in every hour)
     for c in cands:
         c["max_share"] = best.get(candidate_id(c), 0.0)
-        c["kept"] = c["max_share"] >= p.keep_share
+        c["kept"] = c["max_share"] >= p.keep_share or c["asset"] in declared
     for venue, what in ((V2, "BalancerQueries.querySwap"), (V3, "the v3 Router's querySwapSingleTokenExactIn")):
         # every quote failed, and not because the pools refused it (paused, beyond their limits)
         if unanswered[venue] and not quoted[venue]:

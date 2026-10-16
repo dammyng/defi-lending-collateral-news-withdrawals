@@ -1,13 +1,15 @@
 """Load the study and market configuration (config/*.yaml) and the environment.
 
-Secrets never live in the YAML files: the RPC endpoint comes from ETH_RPC_URL,
-read from the environment or from a `.env` file at the repository root.
+Secrets never live in the YAML files: the RPC endpoint comes from ETH_RPC_URL, and the Google Cloud
+project that BigQuery bills from GOOGLE_CLOUD_PROJECT, read from the environment or from a `.env` file
+at the repository root.
 """
 
 from __future__ import annotations
 
 import datetime as dt
 import os
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -167,6 +169,24 @@ class BalancerConfig:
 
 
 @dataclass(frozen=True)
+class UniswapV4Config:
+    """Uniswap v4's PoolManager (pools are found from its events) and its StateView lens (the hourly reads)."""
+
+    pool_manager: str
+    state_view: str
+
+
+@dataclass(frozen=True)
+class NoMarket:
+    """Hours declared without a market price for an asset, with the reason: [start, end) in UTC, whole days."""
+
+    asset: str  # its key in config/prices.yaml
+    start: dt.datetime
+    end: dt.datetime
+    reason: str
+
+
+@dataclass(frozen=True)
 class PricesConfig:
     start: dt.date
     binance_url: str
@@ -184,6 +204,8 @@ class PricesConfig:
     assets: dict[str, PriceAsset]
     chainlink: tuple[ChainlinkFeed, ...]
     balancer: BalancerConfig | None = None
+    uniswap_v4: UniswapV4Config | None = None
+    no_market: tuple[NoMarket, ...] = ()
 
     def pair(self, venue: str, symbol: str) -> ExchangePair:
         for p in self.pairs:
@@ -202,6 +224,18 @@ class PricesConfig:
     def asset_at(self, address: str) -> PriceAsset | None:
         address = address.lower()
         return next((a for a in self.assets.values() if a.address == address), None)
+
+
+@dataclass(frozen=True)
+class BigQueryConfig:
+    """Google's public Ethereum dataset on BigQuery (chunk 6) and the limits on what its queries may cost."""
+
+    dataset: str                # project.dataset, e.g. bigquery-public-data.goog_blockchain_ethereum_mainnet_us
+    location: str               # where its jobs run (the dataset's location)
+    price_usd_per_tib: float    # on-demand list price, for the estimates printed before anything runs
+    max_gib_per_query: float    # a query estimated above this is not run, and no job may bill more
+    max_usd_per_command: float  # a command whose queries add up to more stops before running any
+    project: str | None = None  # the Google Cloud project billed, from GOOGLE_CLOUD_PROJECT (never in the YAML)
 
 
 @dataclass(frozen=True)
@@ -225,6 +259,7 @@ class Settings:
     sky: SkyConfig | None = None
     prices: PricesConfig | None = None
     episodes: tuple[Episode, ...] = ()
+    bigquery: BigQueryConfig | None = None
 
     @property
     def index_start(self) -> dt.date:
@@ -327,6 +362,28 @@ def _load_prices(raw: dict[str, Any]) -> PricesConfig:
             raise SystemExit("config/prices.yaml: dex.balancer needs both v3_vault and v3_router, or neither")
         balancer = BalancerConfig(*(norm_address(bal[k]) if bal.get(k) else None
                                     for k in ("v2_vault", "v2_queries", "v3_vault", "v3_router")))
+    v4 = dex.get("uniswap_v4")
+    uniswap_v4 = None
+    if v4:
+        missing = [k for k in ("pool_manager", "state_view") if not v4.get(k)]
+        if missing:
+            raise SystemExit(f"config/prices.yaml: dex.uniswap_v4 lacks {', '.join(missing)}")
+        uniswap_v4 = UniswapV4Config(norm_address(v4["pool_manager"]), norm_address(v4["state_view"]))
+    no_market: list[NoMarket] = []
+    for key, spans in (raw.get("no_market") or {}).items():
+        key = str(key)
+        if key not in assets:
+            raise SystemExit(f"config/prices.yaml: no_market names {key!r}, which is not an asset")
+        for span in spans or ():
+            first, last = parse_date(span["from"]), parse_date(span["to"])
+            if last < first:
+                raise SystemExit(f"config/prices.yaml: a no_market span of {key} ends before it starts")
+            reason = " ".join(str(span.get("reason") or "").split())
+            if not reason:
+                raise SystemExit(f"config/prices.yaml: a no_market span of {key} gives no reason")
+            no_market.append(NoMarket(key, dt.datetime(first.year, first.month, first.day, tzinfo=dt.UTC),
+                                      dt.datetime(last.year, last.month, last.day, tzinfo=dt.UTC)
+                                      + dt.timedelta(days=1), reason))
     return PricesConfig(
         start=parse_date(raw["start"]),
         binance_url=str((ex.get("binance") or {}).get("base_url", "https://data.binance.vision")).rstrip("/"),
@@ -345,7 +402,31 @@ def _load_prices(raw: dict[str, Any]) -> PricesConfig:
         chainlink=tuple(ChainlinkFeed(str(k), norm_address(v["proxy"]), str(v["description"]))
                         for k, v in (raw.get("chainlink") or {}).items()),
         balancer=balancer,
+        uniswap_v4=uniswap_v4,
+        no_market=tuple(sorted(no_market, key=lambda n: (n.asset, n.start))),
     )
+
+
+DATASET_PATTERN = re.compile(r"^[a-z][a-z0-9-]{4,61}[a-z0-9]\.[A-Za-z0-9_]{1,1024}$")
+
+
+def _load_bigquery(raw: dict[str, Any] | None) -> BigQueryConfig | None:
+    """The `bigquery:` section of config/study.yaml; the billed project comes from GOOGLE_CLOUD_PROJECT."""
+    if not raw:
+        return None
+    missing = [k for k in ("dataset", "location", "price_usd_per_tib", "max_gib_per_query", "max_usd_per_command")
+               if raw.get(k) in (None, "")]
+    if missing:
+        raise SystemExit(f"config/study.yaml: bigquery lacks {', '.join(missing)}")
+    dataset = str(raw["dataset"]).strip()
+    if not DATASET_PATTERN.match(dataset):  # it is written into the SQL, so only a plain project.dataset will do
+        raise SystemExit(f"config/study.yaml: bigquery.dataset {dataset!r} is not of the form project.dataset")
+    numbers = {k: float(raw[k]) for k in ("price_usd_per_tib", "max_gib_per_query", "max_usd_per_command")}
+    bad = [k for k, v in numbers.items() if not v > 0]
+    if bad:
+        raise SystemExit(f"config/study.yaml: bigquery.{bad[0]} must be above zero")
+    return BigQueryConfig(dataset=dataset, location=str(raw["location"]).strip(), **numbers,
+                          project=(os.environ.get("GOOGLE_CLOUD_PROJECT") or "").strip() or None)
 
 
 def _load_episodes(raw: dict[str, Any]) -> tuple[Episode, ...]:
@@ -457,4 +538,5 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         sky=sky,
         prices=prices,
         episodes=episodes,
+        bigquery=_load_bigquery(study.get("bigquery")),
     )

@@ -49,6 +49,7 @@ def test_cli_info_offline(settings, capsys):
     assert out["sky_vaults"] == ["DIRECT-SPARK-DAI", "DIRECT-SPK-AAVE-LIDO-USDS", "ALLOCATOR-SPARK-A"]
     assert out["prices"]["start"] == "2023-09-01" and out["prices"]["assets"] == 63
     assert out["prices"]["episodes"] == 14
+    assert out["bigquery"]["dataset"] == "bigquery-public-data.goog_blockchain_ethereum_mainnet_us"
 
 
 def test_parser_lists_every_command():
@@ -56,4 +57,17 @@ def test_parser_lists_every_command():
     assert set(choices) == {"info", "smoke", "hours", "registry", "logs", "decode", "state", "comet-registry",
                             "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "cex-prices",
                             "price-sources", "onchain-prices", "balancer-sources", "balancer-prices",
-                            "chainlink-logs", "qa", "checksums"}
+                            "uniswap-v4-sources", "uniswap-v4-prices", "chainlink-logs", "bq-probe", "tx-meta", "qa",
+                            "checksums"}
+
+
+def test_a_used_up_allowance_ends_the_command_cleanly(settings, monkeypatch, caplog):
+    from ch1runs import cli
+    from ch1runs.rpc import AllowanceExhausted
+
+    def out_of_credits(settings, args):
+        raise AllowanceExhausted("HTTP 402: You have reached your daily credit limit.", code=402)
+
+    monkeypatch.setattr(cli, "cmd_info", out_of_credits)
+    assert main(["--config-dir", str(REPO / "config"), "info", "--offline"]) == 75
+    assert "allowance is used up" in caplog.text and "carries on from there" in caplog.text

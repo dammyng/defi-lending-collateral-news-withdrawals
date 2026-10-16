@@ -23,9 +23,17 @@ Set `CH1RUNS_DATA_DIR` in `.env` to keep the data elsewhere (recommended: outsid
     registry/price_assets.parquet, registry/price_pools.parquet,
     registry/pendle_markets.parquet,
     registry/chainlink_aggregators.parquet                         what R11 reads (chunk 5)
+    registry/balancer_pools.parquet,
+    registry/uniswap_v4_pools.parquet,
+    registry/uniswap_v4_liquidity.parquet                          Balancer and Uniswap v4 pools, v4 liquidity changes
+    source/uniswap_v4_logs/kind=<k>/month=<YYYY-MM>/...            the v4 PoolManager's raw logs, kept a month at a time
     raw/R10_cex_prices/venue=<v>/symbol=<s>/month=<YYYY-MM>/...    Binance and Coinbase minute prices
     raw/R11_onchain_prices/month=<YYYY-MM>/...                     DEX prices, exchange rates and PT prices, hourly
+    raw/R11_balancer_prices/, raw/R11_uniswap_v4_prices/
+                                       (month=<YYYY-MM>/...)       Balancer and Uniswap v4 prices, hourly
     raw/R11_chainlink_answers/feed=<f>/month=<YYYY-MM>/...         every answer of the core Chainlink feeds
+    source/bigquery_tx_meta/month=<YYYY-MM>/...                    BigQuery's answers, as returned (chunk 6)
+    raw/R13_tx_meta/month=<YYYY-MM>/...                            transaction metadata (chunk 6)
 
 Every `*.parquet` has a `*.parquet.json` manifest (rows, SHA-256, code version, parameters, inputs).
 `ch1runs checksums` writes `CHECKSUMS.sha256` for a deposit. Column definitions: ../docs/data_dictionary.md.

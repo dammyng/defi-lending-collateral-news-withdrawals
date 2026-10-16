@@ -16,6 +16,8 @@
 #   Balancer contracts:  https://github.com/balancer/balancer-deployments (opened 12 Oct 2026): BalancerQueries
 #                        (v2/tasks/20220721-balancer-queries), the v3 Vault (v3/tasks/20241204-v3-vault) and the
 #                        first v3 Router (v3/deprecated/20241205-v3-router: superseded, "still safe" to use)
+#   Uniswap v4:          https://developers.uniswap.org/docs/protocols/v4/deployments (opened 16 Oct 2026); the
+#                        events and StateView's functions from github.com/Uniswap/v4-core and v4-periphery
 #   Chainlink feeds:    https://data.chain.link (Ethereum mainnet); each proxy's description() is checked on-chain
 
 # First month of prices: one month before state_start, so 24-hour windows exist at the start of the pilot.
@@ -88,6 +90,15 @@ dex:
     v2_queries: "0xE39B5e3B6D74016b2F6A9673D7d7493B6DF549d5"
     v3_vault: "0xbA1333333333a1BA1108E8412f11850A5C319bA9"
     v3_router: "0x5C6fb490BDFD3246EB0bB062c168DeCAF4bD9FDd"
+  # Uniswap v4 (0.3.3), read into a table of its own (raw/R11_uniswap_v4_prices). Pools are found from the
+  # PoolManager's Initialize events; pools with a hook are left out. The PoolManager holds every pool's tokens
+  # together, so a pool's depths are what its positions hold at its price, rebuilt from its ModifyLiquidity
+  # events and checked every hour against its in-range liquidity; price, tick, fee and that liquidity are read
+  # through the StateView lens. v4's ether pools hold native ether, which counts as the reference WETH or ETH.
+  # Kept by the rule above, against the deepest pool of the asset on any venue.
+  uniswap_v4:
+    pool_manager: "0x000000000004444c5dc75cB358380D2e3dE08A90"
+    state_view: "0x7fFE42C4a5DEeA5b0feC41C94C136Cf115597227"
 
 # Aave Core's oracle: for staking tokens without a simple rate getter, the exchange rate is the one
 # Aave's price adapter uses (`getRatio()` of getSourceOfAsset(asset)).
@@ -210,3 +221,20 @@ chainlink:
   steth_usd: {proxy: "0xCfE54B5cD566aB89272946F602D76Ea879CAb4a8", description: "STETH / USD"}
   steth_eth: {proxy: "0x86392dC19c0b719886221c78AB11eb8Cf5c52812", description: "STETH / ETH"}
   wbtc_btc: {proxy: "0xfdFD9C85aD200c506Cf9e21F1FD8dd01932FBB23", description: "WBTC / BTC"}
+
+# Hours declared without a market price (0.3.3): spans in which no venue read here (Binance, Coinbase, and
+# Uniswap v3 and v4, Curve and Balancer pools) offered one, each found in the data and explained; whole days,
+# `from` and `to` included. Every pool found for such an asset is kept and read every hour, whatever its
+# share, and `qa prices` leaves a declared hour out of its coverage check only where the data confirm it: the
+# asset has no route to a price but its pools, and every pool found for it was read in full that hour, had a
+# dollar price for its reference, and held less than $10,000 or only one of its tokens. The report lists
+# every span with the largest pool in it. What D5 does in these hours is settled in chunk 9.
+no_market:
+  ezETH:
+    - from: 2025-11-03
+      to: 2026-04-23
+      reason: >-
+        The Balancer v2 exploit of 3 November 2025 left ezETH's only pool of $10,000 or more, Balancer's
+        ezETH/WETH pool, below that. In these hours the largest ezETH pool on Uniswap v3, Curve or Balancer held
+        $2,500 to $5,600 (QA of 15 October 2026), and Uniswap v4's ezETH/ETH pool was initialised only at 04:48
+        UTC on 23 April 2026. No exchange the study reads lists ezETH.

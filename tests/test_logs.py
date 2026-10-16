@@ -77,3 +77,24 @@ def test_topic_filters_reach_the_provider_and_are_checked():
     careless.logs = client.logs
     with pytest.raises(AssertionError, match="outside the query"):
         LogFetcher(careless, LogsConfig()).fetch([A], 1, 1_000, topics=[TRANSFER])
+
+
+def test_a_long_fetch_reports_how_far_it_has_got(monkeypatch, caplog):
+    import logging
+
+    from ch1runs import logs as logs_module
+    from ch1runs.config import LogsConfig
+
+    class Endpoint:
+        host = "fake"
+
+        def get_logs(self, addresses, from_block, to_block, topics=None):
+            return []
+
+    monkeypatch.setattr(logs_module, "PROGRESS_SECONDS", 0)
+    fetcher = logs_module.LogFetcher(Endpoint(), LogsConfig(initial_block_range=100, max_block_range=100),
+                                     label="test events")
+    with caplog.at_level(logging.INFO, logger="ch1runs.logs"):
+        fetcher.fetch_table(["0x" + "11" * 20], 1, 300)
+    lines = [r.getMessage() for r in caplog.records if r.getMessage().startswith("test events")]
+    assert lines and "up to block 100 of 1 to 300 (33%)" in lines[0]

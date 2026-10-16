@@ -820,6 +820,93 @@ def _material_hours(by_day: dict[tuple[str, int], float], asset: str, times: np.
     return supplied[at] >= MATERIAL_USD
 
 
+def _declared(settings, key: str, times: np.ndarray) -> np.ndarray:
+    """Boundaries that config/prices.yaml declares without a market price for the asset (`no_market`)."""
+    mask = np.zeros(len(times), dtype=bool)
+    for span in settings.prices.no_market:
+        if span.asset == key:
+            mask |= (times >= to_unix(span.start)) & (times < to_unix(span.end))
+    return mask
+
+
+def _other_routes(cfg, row: dict[str, Any]) -> list[str]:
+    """Ways other than a pool by which an asset gets a market price (prices_usd): an hour without a price for such
+    an asset may be a failed rate read or an unpriced underlying, so it cannot be confirmed without a market."""
+    out = [f"{v} pair" for v in ("binance", "coinbase") if cfg is not None and getattr(cfg, v)]
+    if (cfg.underlying if cfg else None) or row.get("underlying"):
+        out.append("rate x underlying")
+    if (cfg.peg if cfg else None) or row.get("peg"):
+        out.append("peg")
+    if row.get("class") == "pt":
+        out.append("Pendle market")
+    return out
+
+
+def _readable(pool: dict[str, Any]) -> bool:
+    """A pool candidate the hourly reads can price: any but a Curve pool whose quote function was never found."""
+    return pool["venue"] != "curve" or bool(pool.get("dy_call"))
+
+
+def _unread_hours(usd, pools: list[dict[str, Any]], blocks_at: np.ndarray) -> np.ndarray:
+    """Hours in which a kept pool candidate that existed by then (its deploy block at or before B(T)) has no row:
+    a month read before the pool was kept, or not read at all."""
+    out = np.zeros(len(blocks_at), dtype=bool)
+    for r in pools:
+        if r["kept"]:
+            first = int(np.searchsorted(blocks_at, r["deploy_block"]))
+            seen = usd.rows_seen(r["pool"], r["asset"], r["ref_key"])
+            out[first:] |= True if seen is None else ~seen[first:]
+    return out
+
+
+def _no_market_rows(settings, usd, key: str, times: np.ndarray, in_play: np.ndarray, priced: np.ndarray,
+                    confirmed: np.ndarray, hooked: int) -> list[dict[str, Any]]:
+    """Each span declared without a market for the asset: its hours, those in which the asset is material, priced
+    and confirmed (or not) without a market, the largest pool holding both of its tokens in the confirmed hours,
+    and the asset's Uniswap v4 pools with a hook (not read)."""
+    largest = usd.largest_pool_usd(key)
+    rows = []
+    for span in settings.prices.no_market:
+        if span.asset != key:
+            continue
+        sel = (times >= to_unix(span.start)) & (times < to_unix(span.end))
+        ok = sel & confirmed & ~np.isnan(largest)
+        k = int(np.argmax(np.where(ok, largest, -np.inf))) if ok.any() else None
+        rows.append({"asset": key, "from": span.start.date().isoformat(),
+                     "to": (span.end - dt.timedelta(days=1)).date().isoformat(), "hours": int(sel.sum()),
+                     "material_hours": int((sel & in_play).sum()), "priced": int((sel & in_play & priced).sum()),
+                     "confirmed_without_market": int((sel & in_play & confirmed).sum()),
+                     "not_confirmed": int((sel & in_play & ~priced & ~confirmed).sum()),
+                     "largest_pool_usd": f"{largest[k]:,.0f}" if k is not None else "none holding both tokens",
+                     "largest_pool_hour": iso(int(times[k])) if k is not None else "",
+                     "hooked_v4_pools_not_read": hooked, "reason": span.reason})
+    return rows
+
+
+UNPRICED_SPANS = 10  # longest spans listed an asset
+
+
+def _unpriced_spans(usd, key: str, times: np.ndarray, hours: np.ndarray) -> list[dict[str, Any]]:
+    """The longest runs of consecutive boundaries in `hours` (material, without a market price and not confirmed
+    without a market), each with the largest pool holding both of the asset's tokens in it and the hours in
+    which a pool could not be judged: the evidence for a declaration, or for a venue still missing."""
+    idx = np.flatnonzero(hours)
+    if not len(idx):
+        return []
+    largest, unassessed = usd.largest_pool_usd(key), usd.unassessed(key)
+    breaks = np.flatnonzero(np.diff(idx) > 1)
+    runs = list(zip(np.r_[0, breaks + 1], np.r_[breaks, len(idx) - 1], strict=True))
+    runs.sort(key=lambda r: -(r[1] - r[0]))
+    out = []
+    for lo, hi in sorted(runs[:UNPRICED_SPANS]):
+        sel = idx[lo : hi + 1]
+        values = largest[sel][~np.isnan(largest[sel])]
+        out.append({"asset": key, "from": iso(int(times[sel[0]])), "to": iso(int(times[sel[-1]])),
+                    "hours": len(sel), "largest_pool_usd": f"{values.max():,.0f}" if len(values) else "none",
+                    "hours_a_pool_was_not_judged": int(unassessed[sel].sum())})
+    return out
+
+
 def _r11_failures(store, table: str) -> tuple[list[dict], list[dict]]:
     """Per month, the rows of R11 with a failed read; and the sources that failed most often."""
     import pyarrow.compute as pc
@@ -878,8 +965,9 @@ def qa_prices(settings, store, hour_index) -> bool:
     """Exchange prices (R10) and on-chain prices (R11): gaps, agreement between venues and with the oracles,
     coverage of every asset, failed reads and the Chainlink answers."""
     from ch1runs.prices_balancer import BALANCER_FILE, R11_BALANCER
-    from ch1runs.prices_onchain import ASSETS_FILE, CHAINLINK_FILE, R11, R11_CHAINLINK
-    from ch1runs.prices_usd import UsdPrices, comet_oracle, oracle_usd
+    from ch1runs.prices_onchain import ASSETS_FILE, CHAINLINK_FILE, POOLS_FILE, R11, R11_CHAINLINK
+    from ch1runs.prices_uniswap_v4 import R11_UNISWAP_V4, V4_POOLS_FILE
+    from ch1runs.prices_usd import MIN_POOL_USD, UsdPrices, comet_oracle, oracle_usd
 
     if settings.prices is None:
         raise SystemExit("config/prices.yaml is missing")
@@ -974,7 +1062,26 @@ def qa_prices(settings, store, hour_index) -> bool:
     supplied = _max_by_asset(by_day)
     universe = store.read(store.file(*ASSETS_FILE)).to_pylist()
     rows, gross, gross_minor, biased, uncovered, unconfigured, worst_rows = [], [], [], [], [], [], []
-    split, split_minor, dex_rows = [], [], []
+    split, split_minor, dex_rows, no_market_rows, not_confirmed, unpriced_rows = [], [], [], [], [], []
+    confirmed_hours = 0
+    # hours declared without a market: every pool found for the asset, kept or not, and B(T) of every hour
+    pools_of: dict[str, list[dict]] = defaultdict(list)
+    hooked: dict[str, int] = {}
+    blocks_at = np.zeros(0, dtype=np.int64)
+    unsearched: list[str] = []  # venues configured whose pools have not been searched: nothing can be confirmed
+    if settings.prices.no_market:
+        registries = [POOLS_FILE] + ([BALANCER_FILE] if settings.prices.balancer else []) \
+            + ([V4_POOLS_FILE] if settings.prices.uniswap_v4 else [])
+        for f in registries:
+            if store.file(*f).is_file():
+                for r in store.read(store.file(*f)).to_pylist():
+                    pools_of[r["asset"]].append(r)
+            else:
+                unsearched.append(f[1])
+        if settings.prices.uniswap_v4 and store.file(*V4_POOLS_FILE).is_file():
+            v4_params = store.manifest(store.file(*V4_POOLS_FILE)).get("params", {})
+            hooked = v4_params.get("hooked_candidates_left_out") or {}
+        blocks_at = np.array([hour_index.block_before(int(t)) for t in times], dtype=np.int64)
     for a in universe:
         material = supplied.get(a["asset"], 0.0) >= MATERIAL_USD
         if a["class"] is None:
@@ -989,6 +1096,31 @@ def qa_prices(settings, store, hour_index) -> bool:
         # the gate counts the hours in which the asset is material, as the panel will
         in_play = listed & _material_hours(by_day, a["asset"], times)
         coverage_material = float(np.mean(priced[in_play])) if in_play.any() else 1.0
+        # hours declared without a market: confirmed where the asset has no other route to a price, every pool
+        # found for it is kept, and each kept pool that existed was read and judged that hour
+        declared = _declared(settings, a["key"], times)
+        confirmed = np.zeros(len(times), dtype=bool)
+        if declared.any():
+            routes = _other_routes(settings.prices.assets.get(a["key"]), a)
+            found = pools_of.get(a["asset"], [])
+            unkept = [r for r in found if not r["kept"] and _readable(r)]
+            unjudged, unread = usd.unassessed(a["key"]), _unread_hours(usd, found, blocks_at)
+            if not (routes or unkept or unsearched):
+                confirmed = declared & ~priced & ~unjudged & ~unread
+            no_market_rows += _no_market_rows(settings, usd, a["key"], times, in_play, priced, confirmed,
+                                              int(hooked.get(a["key"], 0)))
+            lacking = in_play & declared & ~priced & ~confirmed
+            if lacking.any():
+                why = (f"priced by other routes ({', '.join(routes)}), so an hour without a price is not one without "
+                       "a market" if routes else
+                       f"not every venue has been searched ({', '.join(unsearched)} missing)" if unsearched else
+                       f"{len(unkept)} of the pools found for it are not kept: run the searches (price-sources, "
+                       "balancer-sources, uniswap-v4-sources) and the hourly reads again" if unkept else
+                       f"{int((lacking & unjudged).sum())} with a pool not judged (a failed read, or a reference "
+                       f"without a dollar price), {int((lacking & unread).sum())} with a kept pool not read")
+                not_confirmed.append(f"{a['key']} ({int(lacking.sum())} hours, first {iso(int(times[lacking][0]))}: "
+                                     f"{why})")
+            confirmed_hours += int((in_play & confirmed).sum())
         stats = _deviation_stats(price, ref, usable, times, ORACLE_TOLERANCE)
         methods = Counter(m for m in method[priced]) if priced.any() else Counter()
         markets = _market_split(usd, a["key"], price, method, usable)
@@ -996,6 +1128,7 @@ def qa_prices(settings, store, hour_index) -> bool:
                      "max_supplied_usd_m": round(supplied.get(a["asset"], 0) / 1e6), "priced_share": f"{coverage:.1%}",
                      "material_hours": int(in_play.sum()),
                      "priced_share_material_hours": f"{coverage_material:.1%}" if in_play.any() else "",
+                     "declared_without_market": int((in_play & confirmed).sum()),
                      "methods": ", ".join(f"{k} {v}" for k, v in methods.most_common()),
                      **{k: v for k, v in stats.items() if not k.startswith("_")},
                      "hours_with_2_quotes": markets["hours"], "apart_from_other_markets": markets["share_text"]})
@@ -1014,9 +1147,14 @@ def qa_prices(settings, store, hour_index) -> bool:
                                    "method": method[j]})
         if material and stats["hours"] and a["class"] in ("exchange", "stable") and stats["_median"] > ORACLE_TOLERANCE:
             biased.append(a["key"])
-        unpriced = int((in_play & ~priced).sum())
-        if material and unpriced > max((1 - COVERAGE_SHARE) * in_play.sum(), COVERAGE_GRACE_HOURS):
-            uncovered.append(f"{a['key']} ({coverage_material:.1%} of {int(in_play.sum())} hours)")
+        base = int((in_play & ~confirmed).sum())  # material hours, less those confirmed without a market
+        unpriced = int((in_play & ~priced & ~confirmed).sum())
+        if material and unpriced:
+            unpriced_rows += _unpriced_spans(usd, a["key"], times, in_play & ~priced & ~confirmed)
+        if material and unpriced > max((1 - COVERAGE_SHARE) * base, COVERAGE_GRACE_HOURS):
+            uncovered.append(f"{a['key']} ({1 - unpriced / base:.1%} of {base} hours"
+                             + (f", besides {int((in_play & confirmed).sum())} confirmed without a market"
+                                if confirmed.any() else "") + ")")
     rows.sort(key=lambda r: -r["max_supplied_usd_m"])
     checks += [
         {"check": f"every asset with at least ${MATERIAL_USD / 1e6:.0f}m ever supplied has an entry in "
@@ -1024,8 +1162,15 @@ def qa_prices(settings, store, hour_index) -> bool:
          "detail": ", ".join(unconfigured) or "all configured"},
         {"check": f"those assets have a market price in at least {COVERAGE_SHARE:.0%} of the hours in which the oracle "
                   f"prices them and at least ${MATERIAL_USD / 1e6:.0f}m of them is supplied (all markets together, "
-                  f"at the last midnight), or in all but {COVERAGE_GRACE_HOURS} of them", "pass": not uncovered,
+                  f"at the last midnight), or in all but {COVERAGE_GRACE_HOURS} of them; hours declared without a "
+                  "market and confirmed by the data are left out", "pass": not uncovered,
          "detail": "; ".join(uncovered) or "all covered"},
+        {"check": "hours declared without a market (config/prices.yaml, no_market) are confirmed by the data where the "
+                  "asset is material: it has no route to a price but its pools, every pool found for it is kept, and "
+                  "each that existed was read in full that hour, had a dollar price for its reference and held less "
+                  f"than ${MIN_POOL_USD:,.0f} or only one of its tokens", "pass": not not_confirmed,
+         "detail": "; ".join(not_confirmed) or (f"{confirmed_hours} material hours confirmed, listed below"
+                                                if no_market_rows else "none declared")},
         {"check": f"no such asset's market price is {MARKET_TOLERANCE:.0%} or more from the median of its market "
                   f"quotes (exchanges and pools) in more than {GROSS_SHARE:.1%} of the hours outside named episodes "
                   "with two quotes or more (a stale or broken pool)", "pass": not split,
@@ -1040,6 +1185,10 @@ def qa_prices(settings, store, hour_index) -> bool:
                   f"{ORACLE_TOLERANCE:.0%}", "pass": not biased, "detail": ", ".join(biased) or "all"},
     ]
     tables["Market price against the oracle and against the other markets, hours outside named episodes"] = rows
+    tables["Hours declared without a market (config/prices.yaml, no_market), and the largest pool holding both of "
+           "its tokens in the confirmed hours"] = no_market_rows
+    tables[f"Material hours without a market price, other than those confirmed without a market: the "
+           f"{UNPRICED_SPANS} longest spans an asset, with the largest pool holding both of its tokens"] = unpriced_rows
     tables["DEX price sources: the pools that set each asset's price"] = dex_rows
     tables[f"Hours furthest from the oracle (up to {WORST_HOURS} an asset, assets with any hour beyond "
            f"{GROSS_ERROR:.0%})"] = worst_rows
@@ -1050,14 +1199,18 @@ def qa_prices(settings, store, hour_index) -> bool:
     if settings.prices.balancer is not None:
         tables_read.append((R11_BALANCER, "R11's Balancer table", "balancer-prices",
                             " (quotes the pool refused, named ':reverted', are not failed reads)"))
+    if settings.prices.uniswap_v4 is not None:
+        tables_read.append((R11_UNISWAP_V4, "R11's Uniswap v4 table", "uniswap-v4-prices",
+                            " (a pool whose positions do not add up to its in-range liquidity counts as one)"))
+    registries = {R11_BALANCER: (BALANCER_FILE, "balancer"), R11_UNISWAP_V4: (V4_POOLS_FILE, "uniswap-v4")}
     for table, name, command, note in tables_read:
         have = {p.parent.name.split("=")[1] for p in store.files(table)}
         missing = [m for m in months if m not in have and to_unix(month_start(m)) <= hour_index.last_unix]
         month_rows, failing_sources = _r11_failures(store, table)
         heavy = [r for r in month_rows if r["_share"] > FAILED_ROWS_SHARE]
         hint = f" (first {missing[0]}; run `ch1runs {command}`)" if missing else ""
-        if missing and table == R11_BALANCER and not store.file(*BALANCER_FILE).is_file():
-            hint = " (run `ch1runs balancer-sources`, then `ch1runs balancer-prices`)"
+        if missing and table in registries and not store.file(*registries[table][0]).is_file():
+            hint = f" (run `ch1runs {registries[table][1]}-sources`, then `ch1runs {command}`)"
         checks.append({"check": f"{name} has every month", "pass": not missing,
                        "detail": f"{len(missing)} missing" + hint})
         checks.append({"check": f"no month of {name} has more than {FAILED_ROWS_SHARE:.0%} of its rows with a failed "

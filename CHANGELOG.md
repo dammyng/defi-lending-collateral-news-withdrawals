@@ -3,9 +3,137 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.4.2, 16 Oct 2026
+
+A Uniswap v4 search stopped part way, for whatever reason, carries on where it stopped.
+
+- `uniswap-v4-sources` read the PoolManager's events (hours of `eth_getLogs` on a hosted endpoint) and kept them
+  in memory until the end, so a run stopped part way (Ctrl-C, the computer sleeping, a lost connection, a crash,
+  Infura's daily credit limit) started again from nothing; a search that needs more than a day's credits could
+  never finish. It now reads them a month at a time and keeps each month as it is read, in
+  `source/uniswap_v4_logs/kind=…/month=…/`, and a new run reads only the months not kept (`--force` reads them
+  all again). A dry run keeps the months it reads too. At most the month being read when the run stopped is
+  read again.
+- An endpoint whose allowance is used up (HTTP 402, as Infura answers at its daily credit limit, or an error that
+  says so, like Alchemy's monthly capacity) stops the command at once with exit status 75 and a message saying
+  that the same command carries on after the reset. Before, such answers were retried with backoff, and an
+  `eth_getLogs` refused that way was taken for a range too wide and split, for up to an hour, before failing with
+  a misleading message; and the reads that record a failure and carry on (Multicall's, the hourly state's, the
+  prices') would have stored every read after the allowance ran out as failed. The error now passes through
+  them all (it is not an `RpcError`). A per-second throttle (HTTP 429) is still retried.
+- An `eth_getLogs` range the endpoint does not answer within the timeout (90 s) is halved at once, as a range
+  refused for being too wide is. Before, it was sent up to eight more times first, each waiting the full timeout,
+  so one range too slow for the endpoint could cost a quarter of an hour before it was split. One block for one
+  address, which cannot be split, and a connection that cannot be made are retried as before.
+- 136 tests.
+
+## 0.4.1, 16 Oct 2026
+
+Uniswap v4's search: a guard, a reuse and progress lines.
+
+- `uniswap-v4-sources` refused nothing when `balancer-sources` had not run since `price-sources` last did (or
+  ran with another `config/prices.yaml`), and then judged the pools to keep against out-of-date Balancer pools:
+  it now stops and says to run `balancer-sources` (then `balancer-prices`) first. Found on the first run of
+  0.3.3, in which `balancer-sources` had not been rerun after the edit of `config/prices.yaml`.
+- A search whose window, `config/prices.yaml` and assets are those of the last one reuses its pools and changes of
+  liquidity (read from the chain up to the same block, and checked then: they cannot have changed) and decides
+  again only which pools to keep, so running it again after `price-sources` or `balancer-sources` takes minutes
+  instead of the hour or more that reading the PoolManager's events takes. `--force` reads everything again. The
+  pools file records `search_reused_from`.
+- A long `eth_getLogs` fetch says how far it has got every two minutes (block, share of the range, logs and
+  requests so far), and the v4 search names its steps; before, it was silent for the hour of its events.
+- 129 tests.
+
+## 0.4.0, 16 Oct 2026
+
+Chunk 6 begins: transaction metadata (R13) from Google's BigQuery dataset. Written and tested offline; not
+yet run.
+
+- `ch1runs tx-meta` builds R13: one row per transaction in which a lending contract of the study emitted a
+  log, or that was sent to one (failed direct calls included, with status 0), with sender, target, method
+  selector, value, gas limit, fee caps, status, gas used, effective gas price, the block's base fee, the
+  transaction type, the lending logs in it and their markets. The lending contracts are every address whose
+  logs chunks 2 and 4 store, from the month each protocol's logs start (Aave and SparkLend from January 2023,
+  Compound v3 from August 2022). One query a month on `bigquery-public-data.goog_blockchain_ethereum_mainnet_us`
+  reads each table once, filtered on its monthly partition; its answer is stored as returned in
+  `source/bigquery_tx_meta/` (job id and bytes billed in the manifest), so R13 can be rebuilt without paying
+  again (`--force`; `--requery` queries again).
+- Checks while building: BigQuery's lending logs against the stored logs, one by one (the design's coverage
+  check, made here rather than with D1); transactions BigQuery lacks, or lacks the receipt, block or any field
+  of, or holds twice, read from the endpoint (`source = rpc`; more than 2% of a month stops the build); 12
+  transactions a month, chosen by hash, read from the endpoint and compared field by field (a disagreement
+  stops the build). The shared Compound v3 configurator's logs that the stored logs lack are classified by
+  their receipts' topics: an event about a study market is a log chunk 4 missed; others are other markets'
+  and are left out. Whole numbers written with a decimal point or an exponent stop the build.
+- What queries cost is known before anything is billed (`bq.py`): every query is dry-run (free) and refused
+  above `bigquery.max_gib_per_query` (200 GiB); a command whose queries add up to more than
+  `bigquery.max_usd_per_command` ($40, or `--max-usd`) stops before running any; each job carries
+  `maximum_bytes_billed`; every job is logged in `reports/bigquery/jobs.jsonl` as soon as it finishes, and a job
+  whose rows failed to download is fetched on the next run (free, while BigQuery keeps its rows, about a day; a
+  failed fetch stops the run rather than pay twice); Ctrl-C cancels a running job, and a job that had finished
+  anyway is recorded. `tx-meta --dry-run` prints every month's estimate, and the months to be fetched free.
+- `ch1runs bq-probe`: credentials and project, the dataset's tables (partitioned on `block_timestamp`) and
+  columns (each column the query reads must exist, and whole numbers must be in types that do not round), a
+  dry run of one month, and one tiny query (10 MB billed) that the endpoint confirms; report in
+  `reports/bigquery/probe.md`.
+- `ch1runs qa tx` (and `qa all`): R13 present and current for every month with stored logs; every
+  transaction of those logs in it, once; no lending log missing from the stored logs; daily counts within
+  0.1% of BigQuery's; the sample read in full every month; status, gas and EIP-1559 fee rules on every row.
+- Settings: `bigquery:` in `config/study.yaml`; `GOOGLE_CLOUD_PROJECT` in `.env` (see `.env.example`). The
+  client library is optional: `requirements-bigquery.lock.txt` (google-cloud-bigquery 3.46.2 and
+  google-cloud-bigquery-storage 2.43.0, with their dependencies); `pip install -e '.[bigquery]'` also works.
+- Two rounds of independent review before release found that months before `history_start` would have stopped
+  the run (Aave Core's contracts date from December 2022, its stored logs from January 2023), that a configurator
+  event chunk 4 missed could pass unseen, that a billed job's rows could be lost or paid for twice, and that two
+  checks could never fail; all are fixed and tested.
+- Docs: README (provenance now names BigQuery for R13; set-up steps), docs/pipeline.md (chunk 6),
+  docs/data_dictionary.md (R13 and BigQuery's answers), docs/decisions.md (two rows for the deviations log;
+  cost guards, the configurator, why BigQuery). 127 tests (one needs the BigQuery client and is skipped
+  without it).
+
+## 0.3.3, 16 Oct 2026
+
+Uniswap v4, and hours declared without a market. Written and tested offline; not yet run.
+
+- With Balancer read (0.3.2, run on 15 Oct 2026), `qa prices` failed on coverage alone: ezETH had no market
+  price in 34% of its 15,504 material hours (from 3 Nov 2025, when the Balancer v2 exploit left its only
+  eligible pool below $10,000, to June 2026) and rsETH in 14.5% of its 16,272 (from 24 June 2026, after the
+  exploit of Kelp's bridge). By October 2026 the largest pools of both were on Uniswap v4, not yet searched.
+- Uniswap v4 pools are a fourth DEX venue, in a table of their own (`raw/R11_uniswap_v4_prices`).
+  `ch1runs uniswap-v4-sources` finds every pool of an asset and one of its references from the PoolManager's
+  `Initialize` events, leaves out (and counts) pools with a hook, stores every change of liquidity of the
+  candidates' pools (`ModifyLiquidity`, in `registry/uniswap_v4_liquidity.parquet`) and keeps them by the
+  rule of `price-sources`, against the deepest pool on any venue; `--dry-run` reports what would change.
+  v4's ether pools hold native ether, which counts as the reference WETH or ETH. `ch1runs uniswap-v4-prices`
+  reads each pool's price, tick, LP fee and in-range liquidity through Uniswap's StateView lens. The
+  PoolManager holds every pool's tokens together, so the depths are what the pool's positions hold at its
+  price, with Uniswap's own integer maths (TickMath and SqrtPriceMath, ported exactly); the positions around
+  the current tick must add up to the pool's in-range liquidity every hour (`positions` in `failed_reads`
+  otherwise). The search stops if they do not at a sampled block, or if every range does not match the pool's
+  ticks at the end of the index (its whole tick bitmap and each initialised tick); `uniswap-v4-prices`
+  refuses a month later than the events stored.
+- Hours declared without a market: `no_market` in `config/prices.yaml` names an asset, whole days and why.
+  The three searches keep every pool found for such an asset, whatever its share, so that each is read every
+  hour. `qa prices` leaves a declared hour out of the coverage check (and out of its base) only where the data
+  confirm it: no route to a price but pools; every pool found kept, and each read in full that hour, its
+  reference priced, and under $10,000 or one-sided. It fails a check on any declared material hour it cannot
+  confirm, and lists each span with the largest pool in its confirmed hours. ezETH is declared from 3 Nov 2025 to 23 Apr 2026, when its v4 pool was initialised.
+  The report also lists the material hours still without a market price, in their longest spans with the
+  largest pool in each.
+- `prices_usd` reads the v4 table, and tells for each asset and hour whether a pool could not be judged (a
+  failed read, a reference without a dollar price) and the dollar value of the largest pool holding both of
+  its tokens.
+- Any edit of `config/prices.yaml` makes `price-sources` and `balancer-sources` search again; months are
+  read again only if their pools change.
+- The test world has Uniswap v4 pools: native ether and WETH, a hooked pool, an unfunded one, one initialised
+  mid-window, liquidity taken out mid-window, a price exactly on a tick after a fall, and changes of liquidity
+  missing in range and out of it. 110 offline tests (an independent review of 0.3.3's first draft found the
+  gaps in the confirmation of declared hours and in the positions check that this version closes).
+
 ## 0.3.2, 15 Oct 2026
 
-Balancer, and the coverage check on the hours that matter. Written and tested offline; not yet run.
+Balancer, and the coverage check on the hours that matter. Run on 15 Oct 2026: osETH and eBTC were then
+covered, and `qa prices` failed on ezETH's and rsETH's coverage alone (0.3.3).
 
 - Balancer v2 and v3 pools are a third DEX venue, in a table of their own (`raw/R11_balancer_prices`), so
   the 37 months of R11 are not read again. `ch1runs balancer-sources` finds every pool from the two Vaults'

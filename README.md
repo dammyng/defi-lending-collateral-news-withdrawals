@@ -1,15 +1,18 @@
 # Liquidity buffers and run incentives in decentralised lending: data pipeline (Chapter 1)
 
 This repository rebuilds, from public Ethereum data, every input to Chapter 1 of the thesis, following
-*Experimental design v2* (5 October 2026). Nothing is taken from third-party databases: each table is
-read from the chain, stored as Parquet with a manifest, and checked before the next step uses it.
+*Experimental design v2* (5 October 2026). Each table is read from the chain, stored as Parquet with a
+manifest, and checked before the next step uses it. The one exception, as the design planned, is the
+transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
+checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.3.2 (15 October 2026).** Chunks 1 to 5 of 12 are written and pass 96 offline tests
-(a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX pools and exchange files; no
-network). Chunks 1 to 4 have been run against Ethereum up to September 2026 (from January 2023; chunk 4
-from August 2022) and pass their checks; chunk 5 (prices) has been run, and 0.3.2 adds Balancer's pools
-and settles its checks.
-Chunks 6 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+**Status, version 0.4.2 (16 October 2026).** Chunks 1 to 5 of 12, and the first table of chunk 6, are
+written and pass 136 offline tests (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX
+pools, exchange files and a fake BigQuery; no network). Chunks 1 to 4 have been run against Ethereum up to
+September 2026 (from January 2023; chunk 4 from August 2022) and pass their checks; chunk 5 (prices) has
+been run, with Balancer's pools from 0.3.2, and 0.3.3 adds Uniswap v4's pools and hours declared without a
+market. 0.4.0 adds R13, transaction metadata from BigQuery. The rest of chunk 6 and chunks 7 to 12 are
+planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -17,8 +20,9 @@ Chunks 6 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 | 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
 | 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass |
-| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run; Balancer added in 0.3.2, to be run |
-| 6 to 12 | Transactions and labels, ledger, panels, checks, analysis | R12 to R19, D1 to D9 | Planned |
+| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
+| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); then token transfers, wallet labels, governance and incidents | R12, R13, R15, R18, R19 | R13 written (0.4.0), to be run; the rest planned |
+| 7 to 12 | Ledger, panels, checks, analysis | R14, R16, R17, D1 to D9 | Planned |
 
 ## Contents
 
@@ -39,7 +43,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 96 offline tests, a few seconds, no network
+make test         # 136 offline tests, about half a minute, no network (one skipped without the BigQuery client)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -50,6 +54,8 @@ make chunk3
 make chunk4
 make chunk5
 ```
+
+Chunk 6 (R13) also needs Google BigQuery: see [BigQuery](#bigquery-chunk-6) below.
 
 `make setup` needs `python3.11` on the path (`brew install python@3.11` on a Mac; on Debian or Ubuntu
 also the `python3.11-venv` package). With
@@ -75,11 +81,12 @@ ch1-liquidity-runs/
 ├── CHANGELOG.md            changes by version
 ├── pyproject.toml          package metadata; test and lint settings
 ├── requirements.lock.txt   exact package versions used to test the code
+├── requirements-bigquery.lock.txt  the BigQuery client for chunk 6 (exact versions)
 ├── requirements-dev.txt    test and lint tools
 ├── Makefile                setup, test, smoke, trial, chunk1-5, qa, checksums
 ├── .env.example            template for the endpoint and paths (.env itself is never committed)
 ├── config/
-│   ├── study.yaml          windows, extraction dates, grid, RPC limits
+│   ├── study.yaml          windows, extraction dates, grid, RPC limits, BigQuery dataset and cost limits
 │   ├── markets.yaml        market and Sky addresses, with sources and the dates checked
 │   ├── prices.yaml         assets to price, exchange pairs, reference tokens, DEX and oracle addresses
 │   └── episodes.yaml       named stress episodes, left out of the price agreement checks
@@ -98,12 +105,22 @@ output is edited by hand, and no code reads from `reports/`.
 
 ## Data availability and provenance
 
-**Source.** All data but the exchange prices come from Ethereum mainnet (chain id 1), read through the
-JSON-RPC interface of an archive node: event logs (`eth_getLogs`), block headers (`eth_getBlockByNumber`)
+**Source.** All data but the exchange prices and R13 come from Ethereum mainnet (chain id 1), read through
+the JSON-RPC interface of an archive node: event logs (`eth_getLogs`), block headers (`eth_getBlockByNumber`)
 and contract state at past blocks (`eth_call`, bundled through Multicall3 at
-`0xcA11bde05977b3631167028862bE2a173976CA11`). These are public records. Anyone can rebuild every table
+`0xcA11bde05977b3631167028862bE2a173976CA11`). These are public records. Anyone can rebuild these tables
 with this code and any archive endpoint (an own node or a hosted provider); no account, licence or
 payment is needed beyond access to an endpoint.
+
+**Transaction metadata (R13)** comes from Google's public Ethereum dataset on BigQuery
+(`bigquery-public-data.goog_blockchain_ethereum_mainnet_us`, Google's Blockchain Analytics;
+[tables](https://docs.cloud.google.com/blockchain-analytics/docs/schema)), the source the design names:
+sender, target, method, fees, status and gas of the 4 to 5 million transactions that touched the lending
+contracts. Reading them one by one from an endpoint would take some 9 million calls. BigQuery's answer is
+stored as returned (`source/bigquery_tx_meta/`), with the query's text, job id and bytes billed in its
+manifest, and checked when R13 is built: every lending log against the logs read from the chain (chunks 2
+and 4), and every field of 12 transactions a month against the endpoint. Rebuilding R13 needs a Google
+Cloud project, billed for the queries beyond the free tier (see [BigQuery](#bigquery-chunk-6)).
 
 **Exchange prices (R10)** come from Binance's public data
 ([data.binance.vision](https://github.com/binance/binance-public-data): monthly 1-minute files, each
@@ -132,8 +149,9 @@ else (reserves, tokens, rate strategies, oracles, collateral, deployment blocks)
 known signature are kept and counted, never dropped.
 
 **Which endpoint was used** is recorded in the manifest of every file read from it (R01, the raw and
-registry logs, the registries, R05, R07 to R09, R11 and its Balancer table), as scheme and host only; keys are never written to
-disk outside `.env`. R10's manifests record the file or request downloaded.
+registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R13), as scheme
+and host only; keys are never written to disk outside `.env`. R10's manifests record the file or request
+downloaded; BigQuery's answers record the dataset, the query's SHA-256 and the job.
 
 **Data deposit.** Extracted data are not in this repository: they are large and the code rebuilds them.
 At gate G1 (data freeze v2.0) the frozen tables, their manifests, `CHECKSUMS.sha256` and the QA reports
@@ -143,7 +161,8 @@ to be redistributed is to check before then (docs/decisions.md, Open questions);
 ## Computational requirements
 
 **Software.** Python 3.11 or later (tested with 3.11.15) and the packages pinned in
-`requirements.lock.txt`; GNU make is optional. macOS or Linux; on Windows use WSL.
+`requirements.lock.txt`; for chunk 6, Google's BigQuery client in `requirements-bigquery.lock.txt` and the
+gcloud CLI (for credentials). GNU make is optional. macOS or Linux; on Windows use WSL.
 
 **Endpoint.** An archive Ethereum endpoint that supports `eth_getLogs` with topic filters; `eth_call` and
 `eth_getCode` at past blocks; `eth_getBlockByNumber` with the `finalized` tag; and JSON-RPC batches. From
@@ -160,7 +179,13 @@ prints PASS or FAIL.
 | 2 | about 10,000 to 40,000 | `eth_getLogs`, depending on the provider's range and result caps; plus about 1,000 registry calls |
 | 3 | about 250,000 to 300,000 | `eth_call`, each a Multicall3 bundle of up to 150 contract reads |
 | 4 | about 120,000 | about 5,000 to 10,000 `eth_getLogs` (Compound v3 and the savings rates) and 1,000 registry calls; about 80,000 `eth_call` for R07 (three bundles an hour for all five markets) and 26,000 for R09 (one an hour) |
-| 5 | about 250,000 to 400,000 | `eth_call` for R11: about 5 to 10 bundles of 60 reads an hour over 27,000 hours, depending on how many pools are kept (`price-sources` prints the count), and 1 to 5 more an hour for Balancer's pools (`balancer-sources` prints how many it kept); a few thousand `eth_getCode` and `eth_getLogs` to date sources, find Balancer's pools (about 700 requests over the two Vaults' histories) and fetch Chainlink answers. Plus about 850 Binance files (about 2 GB) and about 20,000 Coinbase requests (some 1.5 hours at 4 a second), which do not use the endpoint |
+| 5 | about 250,000 to 400,000 | `eth_call` for R11: about 5 to 10 bundles of 60 reads an hour over 27,000 hours, depending on how many pools are kept (`price-sources` prints the count), and 1 to 5 more an hour for Balancer's pools and Uniswap v4's (`balancer-sources` and `uniswap-v4-sources` print how many they kept; two reads a v4 pool an hour); a few thousand `eth_getCode` and `eth_getLogs` to date sources, find Balancer's pools (about 700 requests over the two Vaults' histories), find Uniswap v4's pools and their changes of liquidity (about 1,000 to 2,000 requests from January 2025) and fetch Chainlink answers. Plus about 850 Binance files (about 2 GB) and about 20,000 Coinbase requests (some 1.5 hours at 4 a second), which do not use the endpoint |
+
+Chunk 6's R13 runs one BigQuery query a month (about 50) and about 2,000 endpoint calls (a sample of 12
+transactions a month, three calls each, and any transaction BigQuery lacks). The queries scan whole monthly
+partitions of the columns they read, the calldata column above all: an estimated 2 to 4 TiB in all, about
+$10 to $25 at $6.25 per TiB before the free TiB a month. `ch1runs tx-meta --dry-run` gives the exact
+figure, free, before anything is billed.
 
 `RPC_MAX_RPS` (in `.env`) caps the rate in calls per second, counting each call inside a batch, because
 providers meter them one by one. At the default of 10, chunks 1 to 3 need roughly 12 to 16 hours of
@@ -172,7 +197,10 @@ chunk 4 adds about 1 GB) and about 2 GB more for chunk 5. Keep `CH1RUNS_DATA_DIR
 8 GB of memory is enough: the largest object is one month of one market's logs.
 
 **Interruptions.** Every command can be stopped and restarted. Each output file is written atomically
-with its manifest, and months whose manifest matches the request are skipped.
+with its manifest, and months whose manifest matches the request are skipped; `uniswap-v4-sources` keeps the
+events it reads a month at a time too (from 0.4.2). If the endpoint's daily or monthly allowance runs out
+(Infura answers HTTP 402), the command stops at once with exit status 75, rather than retrying for nothing, and
+the same command carries on where it stopped once the allowance resets.
 
 ## Running the chunks
 
@@ -180,7 +208,7 @@ with its manifest, and months whose manifest matches the request are skipped.
 uncommitted changes, so commit each version before running it:
 
 ```bash
-git add -A && git commit -m "ch1runs 0.3.2"
+git add -A && git commit -m "ch1runs 0.4.0"
 ```
 
 **2. Configure.** Copy `.env.example` to `.env`, set `ETH_RPC_URL`, and set `CH1RUNS_DATA_DIR` to a
@@ -209,16 +237,18 @@ make chunk3   # ch1runs state; ch1runs qa state
 make chunk4   # ch1runs hours; qa hours; comet-registry; comet-logs; comet-decode; comet-state;
               # sky-rates; sky-state; qa comet; qa sky
 make chunk5   # ch1runs cex-prices; price-sources; onchain-prices; balancer-sources; balancer-prices;
-              # chainlink-logs; qa prices
+              # uniswap-v4-sources; uniswap-v4-prices; chainlink-logs; qa prices
 ```
 
 Chunk 5 needs the hour index and the registries of chunks 2 and 4 (they name the assets to price), and its
 checks compare market prices with R05 and R07. `cex-prices` uses no endpoint and can run first, on its
-own; `price-sources` prints how many pools it kept, which sets the cost of `onchain-prices`, and
-`balancer-sources` (which needs `price-sources` first) does the same for `balancer-prices`. Both searches
-have a `--dry-run` that reports how the pools kept would change, and what that costs, without writing
-anything. A month whose only change is its pools is updated in place: rows of pools no longer kept are
-removed and only the pools added are read.
+own; `price-sources` prints how many pools it kept, which sets the cost of `onchain-prices`;
+`balancer-sources` (which needs `price-sources` first) does the same for `balancer-prices`, and
+`uniswap-v4-sources` (which needs both, run since `price-sources` last ran) for `uniswap-v4-prices`. Each search has a `--dry-run` that reports
+how the pools kept would change, and what that costs, without writing anything. A month whose only change is
+its pools is updated in place: rows of pools no longer kept are removed and only the pools added are read.
+Any edit of `config/prices.yaml` makes the three searches run again (no month is read again unless its pools
+change).
 
 Chunk 4 needs the hour index from 1 August 2022 (`extraction.comet_history_start`): `make chunk4` runs
 `ch1runs hours` first, which adds the five months of 2022 to an existing index and skips the rest; the
@@ -234,12 +264,48 @@ ch1runs comet-logs --market comet_usdc --start-month 2022-08                # on
 ch1runs -v state                                                            # more detail in the log
 ```
 
+### BigQuery (chunk 6)
+
+R13 queries Google's public dataset from a Google Cloud project of yours, which is billed for the bytes the
+queries scan (on demand: $6.25 per TiB, the first TiB each month free). Once:
+
+1. In the [Cloud console](https://console.cloud.google.com/), create a project, link a billing account to it,
+   and note its id. BigQuery's API is on in new projects. Optionally, under Billing → Budgets & alerts, set
+   a budget alert (it warns; it does not stop spending).
+2. Install the gcloud CLI (`brew install --cask gcloud-cli` on a Mac), then
+   `gcloud auth application-default login` and
+   `gcloud auth application-default set-quota-project <project id>`. The credentials stay in gcloud's own
+   folder, never in this repository.
+3. Add `GOOGLE_CLOUD_PROJECT=<project id>` to `.env`, and install the client:
+   `.venv/bin/pip install -r requirements-bigquery.lock.txt`.
+
+Then:
+
+```bash
+ch1runs bq-probe          # credentials, the dataset's columns and types, a dry run of one month; one 10 MB query
+ch1runs tx-meta --dry-run # what every month's query would scan and cost (free; nothing written)
+ch1runs tx-meta           # R13: queries, then checks against the stored logs and the endpoint
+ch1runs qa tx             # chunk 6's checks for R13
+```
+
+Three guards keep the cost known: every query is dry-run first (free) and not run above
+`bigquery.max_gib_per_query` (200 GiB); a command stops before running anything if its queries add up to
+more than `bigquery.max_usd_per_command` ($40, or `--max-usd`); and each job is capped at its estimate plus
+10% (at least 100 MB more, never above the per-query limit), so BigQuery refuses rather than bills more. Every
+job is logged in `reports/bigquery/jobs.jsonl` as soon as it finishes; if its rows then fail to download, the
+next run fetches them from the finished job, free, as long as BigQuery still keeps them (about a day; after
+that the month is queried again), and stops rather than pay twice if the fetch itself fails. Answers are stored, so rerunning costs
+nothing: `tx-meta --force` rebuilds R13 from them. A month is queried again only with `--requery`, or when its
+query changes (an edit of the SQL, the dataset, the month's blocks or its contracts). `bq-probe` needs the
+hour index and the registries of chunks 2 and 4 (to know a month's blocks and contracts).
+
 **After changing `extraction.end`** (for the prospective run in week 26), run `ch1runs hours`, then
 `ch1runs registry` and `ch1runs comet-registry`, then the other steps: the registries must cover the
 longer window, and the later steps stop with a message if they do not. Months already extracted are kept.
-For chunk 5, run `ch1runs price-sources` and `balancer-sources`, then `onchain-prices`, `balancer-prices`
-and `chainlink-logs` with `--start-month` set to the first new month, or over every month to bring the
-months built already to the new pools in place (docs/pipeline.md, chunk 5).
+For chunk 5, run `ch1runs price-sources`, `balancer-sources` and `uniswap-v4-sources`, then
+`onchain-prices`, `balancer-prices`, `uniswap-v4-prices` and `chainlink-logs` with `--start-month` set to the
+first new month, or over every month to bring the months built already to the new pools in place
+(docs/pipeline.md, chunk 5).
 
 ## Outputs
 
@@ -272,8 +338,13 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | R10 exchange prices | `raw/R10_cex_prices/venue=…/symbol=…/month=…/` | pair × minute | 5 |
 | Price sources | `registry/price_assets.parquet`, `price_pools.parquet`, `pendle_markets.parquet`, `chainlink_aggregators.parquet` | asset; pool candidate; PT; feed phase | 5 |
 | R11 on-chain prices | `raw/R11_onchain_prices/month=…/` | source × hour start | 5 |
+| Balancer and Uniswap v4 pools | `registry/balancer_pools.parquet`, `uniswap_v4_pools.parquet`, `uniswap_v4_liquidity.parquet` | pool candidate; change of liquidity | 5 |
+| Uniswap v4 raw logs | `source/uniswap_v4_logs/kind=…/month=…/` | log, as returned (kept as the search reads them) | 5 |
 | R11 Balancer prices | `raw/R11_balancer_prices/month=…/` | pool candidate × hour start | 5 |
+| R11 Uniswap v4 prices | `raw/R11_uniswap_v4_prices/month=…/` | pool candidate × hour start | 5 |
 | R11 Chainlink answers | `raw/R11_chainlink_answers/feed=…/month=…/` | answer | 5 |
+| BigQuery's answers | `source/bigquery_tx_meta/month=…/` | transaction, as returned | 6 |
+| R13 transaction metadata | `raw/R13_tx_meta/month=…/` | transaction | 6 |
 
 Example query with DuckDB (`pip install duckdb`; replace `data/` with your `CH1RUNS_DATA_DIR`):
 
@@ -286,9 +357,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|all` reads the data, never changes it, and writes
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|all` reads the data, never changes it, and writes
 `reports/qa/<check>.md` (to read) and `.json` (for scripts). The command exits with status 1 if any check
-fails; `qa all` skips the checks of chunks 4 and 5 until they have data.
+fails; `qa all` skips the checks of chunks 4 to 6 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -298,10 +369,11 @@ fails; `qa all` skips the checks of chunks 4 and 5 until they have data.
 | 4, Compound v3 | as chunk 2 for the logs (the gap rule gating only continuously busy markets); every collateral in the events read hourly; every read succeeds; one row per market and hour; utilisation, reserves and both rates equal what the contract's own formulas give (exactly); indexes never fall; collateral rows only ever added |
 | 4, Sky | every rate change confirmed by the contract; every daily move since August 2022 and every hourly move since October 2023 matched by a logged change; vault and balance reads succeed; the D3M hub uses the configured pools; each vault type's debt sits in its configured vault |
 | 5 | a price at every hour in the series that turn prices into dollars (venue outages of up to a day excepted), and a dollar price for ETH, WBTC, USDC and USDT at every hour; Binance and Coinbase within 0.5% in 99.9% of hours outside named episodes; every asset with $25m supplied configured, priced in 99% of the hours in which it is material (all but a day at least), within 10% of its other market quotes and within a factor of two of the oracle in all but 0.1% of hours; exchange-traded assets and stablecoins within 1% of the oracle at the median; every month of R11 and of its Balancer table present with at most 5% failed reads, and a Balancer quote from each venue every month; every Chainlink feed answering at least every 25 hours |
+| 6, R13 | every month with stored lending logs has R13, built from the stored logs as they are now; every transaction of those logs in R13, once; no lending log in BigQuery (or in a receipt read from the endpoint) missing from the stored logs; daily counts of lending logs within 0.1% of BigQuery's (the design's coverage check); 12 transactions a month agreeing with the endpoint in every field; transactions with lending logs succeeded; gas used within the limit; the effective gas price equal to the base fee plus the tip EIP-1559 allows |
 
-These checks gate the next chunk. The reconciliation checks in the design (supply, indexes, spare cash,
-coverage against BigQuery, published figures) need later chunks and are listed in
-[docs/pipeline.md](docs/pipeline.md).
+These checks gate the next chunk. The other reconciliation checks in the design (supply, indexes, spare
+cash, published figures) need later chunks and are listed in [docs/pipeline.md](docs/pipeline.md); the
+coverage check against BigQuery is made, log by log, with R13.
 
 ## Reproducibility and blinding
 
@@ -316,9 +388,9 @@ coverage against BigQuery, published figures) need later chunks and are listed i
 * **Provenance.** Every Parquet file has a manifest (`<file>.json`) with its row count, SHA-256, the
   package version and git commit, the parameters used, and the SHA-256 of every input file. A file
   without a matching manifest is treated as missing and rebuilt.
-* **Pinned environment.** `requirements.lock.txt` fixes every runtime package version, and
-  `requirements-dev.txt` the test and lint tools.
-* **Blinding.** No command in chunks 1 to 5 relates withdrawals to shocks. Confirmatory outcomes stay
+* **Pinned environment.** `requirements.lock.txt` fixes every runtime package version,
+  `requirements-bigquery.lock.txt` the BigQuery client's, and `requirements-dev.txt` the test and lint tools.
+* **Blinding.** No command in chunks 1 to 6 relates withdrawals to shocks. Confirmatory outcomes stay
   unexamined until the design and code are registered (gate G2); the trial uses the pilot window.
 
 Choices that differ from, or add to, the design document are explained in
@@ -330,7 +402,7 @@ Choices that differ from, or add to, the design document are explained in
    holder in `LICENSE`, and the contact below.
 2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
 3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.3.2`). Never upload `.env`; `.gitignore` already excludes it,
+   zip of a tagged release (`git tag v0.4.0`). Never upload `.env`; `.gitignore` already excludes it,
    along with `data/` and `reports/`.
 4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
    version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a

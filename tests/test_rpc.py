@@ -3,11 +3,13 @@ import time
 import pytest
 
 from ch1runs.rpc import (
+    AllowanceExhausted,
     ArchiveStateMissing,
     ExecutionReverted,
     HistoryUnavailable,
     LogRangeTooLarge,
     RateLimiter,
+    RpcClient,
     TransientRpcError,
     classify,
     redact,
@@ -201,3 +203,126 @@ def test_logging_never_shows_request_urls():
 
     setup_logging()
     assert logging.getLogger("httpx").getEffectiveLevel() >= logging.WARNING
+
+
+def test_an_allowance_used_up_stops_at_once():
+    """Infura's daily credit limit (HTTP 402) and the like stop the run; a per-second throttle is still retried."""
+    for error in ({"code": -32005, "message": "You have reached your daily credit limit."},
+                  {"code": 429, "message": "Monthly capacity limit exceeded. Visit the dashboard to upgrade your "
+                                           "scaling policy for continued service."},
+                  {"code": 402, "message": "Payment required"}):
+        for method in ("eth_getLogs", "eth_call", "batch"):
+            assert isinstance(classify(error, method), AllowanceExhausted)
+    for error in ({"code": 429, "message": "Too Many Requests"},
+                  {"code": 429, "message": "Your app has exceeded its compute units per second capacity"}):
+        assert isinstance(classify(error, "eth_getLogs"), TransientRpcError)
+
+
+def test_http_402_is_not_retried(monkeypatch):
+    class Reply:
+        status_code = 402
+        text = "You have reached your daily credit limit."
+
+        def json(self):
+            return {"jsonrpc": "2.0", "id": 1, "error": {"code": -32005, "message": self.text}}
+
+    client = RpcClient("http://fake.invalid", max_rps=1000)
+    posts = []
+    monkeypatch.setattr(client._http, "post", lambda url, content: posts.append(content) or Reply())
+    with pytest.raises(AllowanceExhausted, match="daily credit limit"):
+        client.get_logs(["0x" + "11" * 20], 1, 2)  # not taken for a range too wide
+    assert len(posts) == 1
+
+
+def test_http_429_is_retried_unless_it_says_the_allowance_is_used_up(monkeypatch):
+    class Reply:
+        def __init__(self, status, message):
+            self.status_code, self.text = status, message
+
+        def json(self):
+            if self.status_code == 200:
+                return {"jsonrpc": "2.0", "id": 1, "result": "0x1"}
+            return {"jsonrpc": "2.0", "id": 1, "error": {"code": 429, "message": self.text}}
+
+    client = RpcClient("http://fake.invalid", max_rps=1000)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    replies = [Reply(429, "Your app has exceeded its compute units per second capacity"), Reply(200, "")]
+    monkeypatch.setattr(client._http, "post", lambda url, content: replies.pop(0))
+    assert client.call("eth_chainId", []) == "0x1"  # a throttle: sent again
+
+    replies = [Reply(429, "Monthly capacity limit exceeded. Visit the dashboard to upgrade your scaling policy.")]
+    with pytest.raises(AllowanceExhausted, match="Monthly capacity"):
+        client.call("eth_chainId", [])
+    assert not replies
+
+
+def test_a_used_up_allowance_is_never_recorded_as_a_failed_read(monkeypatch):
+    """Multicall splits a chunk that fails and records the calls that still fail on their own; a used-up allowance
+    must pass through that (and any `except RpcError` or `except Exception`) and stop the run instead."""
+    from ch1runs.multicall import Call, run_multicall
+    from ch1runs.registry import _call_address
+
+    assert not issubclass(AllowanceExhausted, Exception)
+
+    class Spent:
+        sent = 0
+
+        def eth_call_many(self, requests):
+            self.sent += 1
+            raise AllowanceExhausted("HTTP 402: You have reached your daily credit limit.", code=402)
+
+        def eth_call(self, to, data, block):
+            self.sent += 1
+            raise AllowanceExhausted("HTTP 402: You have reached your daily credit limit.", code=402)
+
+    client = Spent()
+    calls = [Call("0x" + "11" * 20, b"\x01", i) for i in range(8)]
+    with pytest.raises(AllowanceExhausted):
+        run_multicall(client, "0x" + "ca" * 20, calls, 17_000_000, 2)
+    assert client.sent == 1  # not split into ever smaller pieces
+    with pytest.raises(AllowanceExhausted):
+        _call_address(client, "0x" + "11" * 20, "getPriceOracle()", 17_000_000)
+
+    # A batch answer whose only error is attached to no request (some endpoints answer so) stops it too.
+    class Reply:
+        status_code = 200
+        text = ""
+
+        def json(self):
+            return [{"jsonrpc": "2.0", "id": None,
+                     "error": {"code": -32005, "message": "daily request count exceeded, request rate limited"}}]
+
+    rpc = RpcClient("http://fake.invalid", max_rps=1000)
+    monkeypatch.setattr(rpc._http, "post", lambda url, content: Reply())
+    with pytest.raises(AllowanceExhausted):
+        rpc.batch([("eth_chainId", []), ("eth_blockNumber", [])])
+
+
+def test_a_log_query_that_times_out_is_split_not_sent_again(monkeypatch):
+    """A read timeout on a range that can be split costs one try; one that cannot be split, a connection that
+    cannot be made, and calls other than eth_getLogs are retried as before."""
+    import httpx
+
+    one, two = "0x" + "11" * 20, "0x" + "22" * 20
+    client = RpcClient("http://fake.invalid", max_rps=1000, max_retries=3)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    posts = []
+
+    def failing(error):
+        def post(url, content):
+            posts.append(content)
+            raise error("no answer")
+        return post
+
+    def tries(error, request, expected):
+        posts.clear()
+        monkeypatch.setattr(client._http, "post", failing(error))
+        with pytest.raises(expected):
+            request()
+        return len(posts)
+
+    assert tries(httpx.ReadTimeout, lambda: client.get_logs([one], 1, 20_000), LogRangeTooLarge) == 1
+    assert tries(httpx.ReadTimeout, lambda: client.get_logs([one, two], 7, 7), LogRangeTooLarge) == 1
+    assert tries(httpx.ReadTimeout, lambda: client.get_logs([one], 7, 7), LogRangeTooLarge) == 4
+    assert tries(httpx.ConnectTimeout, lambda: client.get_logs([one], 1, 20_000), LogRangeTooLarge) == 4
+    assert tries(httpx.ReadTimeout, lambda: client.eth_call(one, "0x", 7), TransientRpcError) == 4

@@ -3,8 +3,9 @@
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
 (D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
-their checks; chunk 5 has been run (versions 0.3.0 and 0.3.1), and 0.3.2 adds Balancer's pools and settles
-its checks. The rest are planned and will be added in order.
+their checks; chunk 5 has been run (versions 0.3.0 to 0.3.2, Balancer's pools from 0.3.2), and 0.3.3 adds
+Uniswap v4's pools and hours declared without a market. 0.4.0 starts chunk 6 with R13, transaction metadata
+from BigQuery. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -12,8 +13,8 @@ its checks. The rest are planned and will be added in order.
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
-| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run; Balancer added in 0.3.2, to be run |
-| 6 | Token transfers, transaction metadata, wallet labels, governance and incident list; optional Morpho borrows | R12, R13, R15, R18, R19 | W3 to W6 | Planned |
+| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
+| 6 | Transaction metadata (0.4.0); token transfers, wallet labels, governance and incident list; optional Morpho borrows | R13; R12, R15, R18, R19 | W3 to W6 | R13 written, to be run; the rest planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
@@ -23,7 +24,8 @@ its checks. The rest are planned and will be added in order.
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
-needs only chunk 1; 7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
+needs chunks 2 and 4 (R13 covers the contracts of their registries and is checked against their stored logs);
+7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
 Gates bind: no pilot before G1, no confirmatory run before G2. Chunk 11's analysis code is written and
@@ -96,7 +98,9 @@ missed.
 **Raw logs** (`ch1runs logs`). For each market and month, one `eth_getLogs` filter over every address
 valid by the month's last block. Block ranges adapt to the provider: a refused range is halved or cut to
 the range the provider suggests, a sparse one is widened, and a single block that is still too large is
-split by address. Logs are stored as returned (block number, transaction index and log index as
+split by address. A range the provider does not answer within the timeout (90 s) counts as refused and is
+halved at once (from 0.4.2; before, it was sent up to eight more times first, which could take a quarter of an
+hour a range). Logs are stored as returned (block number, transaction index and log index as
 integers, hex lower-cased; a log flagged as removed stops the run), sorted by block and log index, and
 checked for duplicates and for logs outside the query.
 
@@ -233,8 +237,10 @@ the six commands above in order, then both checks.
 
 **Modules.** `http.py` (downloads: rate limit, retries, a clear 404), `prices_cex.py` (R10),
 `prices_onchain.py` (price sources and R11), `prices_balancer.py` (Balancer's pools and R11's Balancer
-table, 0.3.2), `prices_usd.py` (dollar prices by asset and hour, for the checks now and for D5 in chunk 9). Settings: `config/prices.yaml` (what is priced, and from where) and
-`config/episodes.yaml` (14 named stress episodes, left out of the agreement checks).
+table, 0.3.2), `prices_uniswap_v4.py` (Uniswap v4's pools and R11's Uniswap v4 table, 0.3.3), `prices_usd.py`
+(dollar prices by asset and hour, for the checks now and for D5 in chunk 9). Settings: `config/prices.yaml`
+(what is priced, and from where; hours declared without a market) and `config/episodes.yaml` (14 named stress
+episodes, left out of the agreement checks).
 
 **Window.** From 1 September 2023 (`start` in `config/prices.yaml`), a month before the hourly state, so
 that 24-hour windows exist from the first hour of R05; to the end of the extraction window.
@@ -351,11 +357,60 @@ the Uniswap and Curve pools under the rule of the dollar prices (below).
   one that refuses the call itself (`NotStaticCall`, queries switched off), is a failed read. Each month's
   manifest counts both.
 
+**Uniswap v4 pools** (`ch1runs uniswap-v4-sources`, then `ch1runs uniswap-v4-prices`; 0.3.3). With Balancer
+read, two staking tokens still lacked a market price for months while they were supplied in size: ezETH
+from the Balancer v2 exploit of 3 November 2025, which left its only eligible pool below $10,000, and rsETH
+from late June 2026, after the exploit of Kelp's bridge in April. By October 2026 their largest pools were on
+Uniswap v4, which was not searched (DexScreener: ezETH/ETH, initialised on 23 April 2026, and rsETH/ETH, from
+mid-May 2026, both without a hook).
+v4 pools are read into a table of their own, `raw/R11_uniswap_v4_prices/month=…/`, and compete under the
+same rule.
+
+* v4 keeps every pool in one contract, the PoolManager: a pool is an id (the hash of its
+  key: the two currencies, fee, tick spacing and hook), and the PoolManager holds the tokens of all pools
+  together, so a pool's balances cannot be read. Its depths are therefore what its liquidity positions hold
+  at its price, which is what a v3 pool's balances are, less its uncollected fees.
+* Discovery: every pool initialised (`Initialize` events) with an asset and one of its references, up to
+  the end of the index. Pools with a hook are counted and left out: a hook can take or add tokens in a swap
+  or a change of liquidity, or keep the pool's liquidity elsewhere, so a hooked pool's holdings need not be
+  its positions. v4's ether pools hold native ether (currency 0) rather than WETH, so ether in either form
+  counts as the reference WETH or ETH, whichever the asset lists; the candidate names what the pool holds
+  (ETH, priced as WETH). Every change of liquidity of the candidates' pools (`ModifyLiquidity`: range and
+  amount of liquidity) is stored in `registry/uniswap_v4_liquidity.parquet`. Candidates are kept by the rule
+  of `price-sources`, against the deepest pool of their asset on any venue (R11's and Balancer's kept pools
+  are read again at the same blocks), in `registry/uniswap_v4_pools.parquet`. The search stops if the
+  positions rebuilt from the events do not add up to a pool's own in-range liquidity at a sampled block, or do
+  not match its ticks at the end of the index (every word of its tick bitmap, and each initialised tick's
+  liquidityGross and liquidityNet): the endpoint's logs were incomplete. It also stops if StateView answers
+  for none of the candidates. `uniswap-v4-prices` refuses a month that ends after the last block whose
+  events are stored.
+* Reading the events takes hours on a hosted endpoint (the PoolManager is one of the busiest contracts, and
+  Infura charges 255 credits an `eth_getLogs`, against 3 million a day on its free plan). From 0.4.2 they are
+  read a month at a time and each month is kept, as it is read, in `source/uniswap_v4_logs/kind=…/month=…/`
+  (blocks before the hour index, if any, in one piece of their own), so a run stopped part way, for whatever
+  reason (Ctrl-C, sleep, a lost connection, the endpoint's daily allowance), reads only the months not kept;
+  a month is read again only if its blocks, the contract or the filters change (a new candidate pool, say).
+  From 0.4.1 the search says how far it has got every two minutes. A search whose window,
+  `config/prices.yaml` and assets are those of the last one reuses that search's pools and changes of
+  liquidity (read from the chain up to the same block, and checked then) and decides again only which pools to
+  keep, so running it again after `price-sources` or `balancer-sources` takes minutes; `--force` reads
+  everything again, every month included (the remedy when the checks find events missing: months already kept
+  are otherwise reused, gaps and all). It refuses Balancer's pools if `balancer-sources` has not run since `price-sources` last
+  did, or ran with another `config/prices.yaml`, since the pools kept are judged against them.
+* Hourly reads, at B(T), through Uniswap's StateView lens: each pool's sqrt price, tick and
+  LP fee (`getSlot0`) and its in-range liquidity (`getLiquidity`). The price is the pool's marginal price, as
+  for Uniswap v3; `fee` is the LP fee (millionths). The depths are the amounts the positions hold at that
+  price: the liquidity of each range, summed from the events up to B(T), turned into the two tokens with
+  Uniswap's own integer maths (TickMath and SqrtPriceMath, ported exactly and rounded down): token 0 for a
+  range above the price, token 1 below it, both within it. The ranges around the current tick must add up
+  to the pool's in-range liquidity; where they do not, the depths are left empty and the read is named
+  `positions` in `failed_reads`.
+
 **Chainlink answers** (`ch1runs chainlink-logs`). Every `AnswerUpdated` log of each feed's aggregators,
 by feed and month. Output: `raw/R11_chainlink_answers/feed=…/month=…/`.
 
 **Dollar prices** (`prices_usd.UsdPrices`). For each asset and boundary, in this order: its exchange price
-(Binance, else Coinbase, in dollars); its DEX price, from one pool (Uniswap v3, Curve or Balancer), × the
+(Binance, else Coinbase, in dollars); its DEX price, from one pool (Uniswap v3 or v4, Curve or Balancer), × the
 reference token's dollar price;
 for a PT, its price × its market asset's dollar price; for a yield token, its exchange rate × its
 underlying's dollar price; for a pegged token, its peg's price. The exchange price at T is the close of the
@@ -390,7 +445,19 @@ and BTC.b priced at 10^-36 or 10^41 dollars.
   an entry in the config, and a market price in at least 99% of the hours in which the oracle prices it and
   $25m or more of it is supplied (at the last midnight), or in all of them but a day (24 hours). Until 0.3.1
   every hour the oracle priced counted, so an asset failed on months in which it was too small to matter
-  (eBTC, unpriced from July 2026 with $5m to $7m supplied);
+  (eBTC, unpriced from July 2026 with $5m to $7m supplied). Hours declared without a market and confirmed
+  by the data (next) are not counted against the asset;
+* hours declared without a market (`no_market` in `config/prices.yaml`: an asset, whole days, and why) are
+  confirmed by the data wherever the asset is material: it has no route to a price but its pools (no
+  exchange pair, rate times underlying, peg or Pendle market), every pool found for it is kept (the three
+  searches keep every pool of a declared asset, whatever its share), and each kept pool that existed was read
+  in full that hour, had a dollar price for its reference, and held less than $10,000 or only one of its
+  tokens (a pool whose read failed counts as judged only if one of its sides is known to be empty). A declared
+  hour that cannot be confirmed fails the check. Confirmed hours also leave the base of the coverage check. Each span is listed with its hours (material, priced, confirmed,
+  not confirmed), the largest pool holding both tokens in its confirmed hours and the asset's Uniswap v4
+  pools with a hook (not read); the material hours still
+  without a market price are listed in their longest spans (ten an asset) with the largest pool in each, the
+  evidence for a declaration or for a venue still missing (0.3.3);
 * none of those is 10% or more from the median of its market quotes (its exchange prices and the pools
   that may set its price) in more than 0.1% of the hours outside named episodes that have two quotes or
   more (a stale or broken pool);
@@ -400,9 +467,9 @@ and BTC.b priced at 10^-36 or 10^41 dollars.
   rate-based price after April 2026) and some go stale (GNO, MKR), so a market price far from the oracle
   is not by itself a data error;
 * those that trade on exchanges or are stablecoins: median distance from the oracle under 1%;
-* R11 and its Balancer table have every month, and no month of either has more than 5% of its rows with a
-  failed read (the sources that failed most are listed; a quote a Balancer pool refused is not a failed
-  read);
+* R11 and its Balancer and Uniswap v4 tables have every month, and no month of any has more than 5% of its
+  rows with a failed read (the sources that failed most are listed; a quote a Balancer pool refused is not a
+  failed read; a v4 pool whose positions do not add up to its in-range liquidity is);
 * every month, each Balancer venue gives a quote in some hour, unless every quote it lacks while a pool holds
   both of its tokens was refused by the pool itself: quotes that all fail for the call itself (an endpoint
   that does not make v3 queries static, queries switched off) are failed reads, but a venue's rows can be
@@ -414,30 +481,137 @@ Compound v3's (R07, turned into dollars through the market's base asset and Aave
 Distances are absolute differences of log prices. Each named episode is padded by 24 hours after its end.
 
 **Command.** `make chunk5` runs `cex-prices`, `price-sources`, `onchain-prices`, `balancer-sources`,
-`balancer-prices` and `chainlink-logs` in that order, then `qa prices`. `cex-prices` needs no endpoint; the
-others need the hour index and the registries of chunks 2 and 4, and `balancer-sources` needs the pools that
-`price-sources` kept (it stops if `config/prices.yaml` changed since `price-sources` ran).
+`balancer-prices`, `uniswap-v4-sources`, `uniswap-v4-prices` and `chainlink-logs` in that order, then `qa
+prices`. `cex-prices` needs no endpoint; the others need the hour index and the registries of chunks 2 and 4.
+`balancer-sources` needs the pools that `price-sources` kept, and `uniswap-v4-sources` those of both (each
+stops if `config/prices.yaml` changed since `price-sources` ran: any edit of the file, even of `no_market`,
+makes `price-sources` and `balancer-sources` search again, though no month is read again unless its pools
+change).
 
 **Extending the window** (the prospective run). `price-sources` then samples the longer window, and a pool
 may cross the 5% threshold that did not before, or fall below it. Months built already are then updated in
 place (only the pools added are read) when only their pools change. To keep them exactly as they are
-instead, run `onchain-prices`, `balancer-prices` and `chainlink-logs` with `--start-month` set to the first
-new month: each month's manifest records the sources it was read with. Run `price-sources --dry-run` and
-`balancer-sources --dry-run` first to see what would change.
+instead, run `onchain-prices`, `balancer-prices`, `uniswap-v4-prices` and `chainlink-logs` with
+`--start-month` set to the first new month: each month's manifest records the sources it was read with (for
+v4, the changes of liquidity up to its last hour too). Run `price-sources --dry-run`, `balancer-sources
+--dry-run` and `uniswap-v4-sources --dry-run` first to see what would change.
 
-**Not in this chunk.** Uniswap v4, Fluid and other venues; the 5-minute reads of the shock hours that time
-depegs within the hour (chunk 9). See docs/decisions.md.
+**Not in this chunk.** Uniswap v4 pools with a hook; Fluid, Maverick, Ekubo and other venues; the 5-minute
+reads of the shock hours that time depegs within the hour (chunk 9). See docs/decisions.md.
 
-## Chunks 6 to 12 (planned)
+## Chunk 6: transaction metadata (R13; 0.4.0)
 
-* **6. Transactions and labels.** Token transfers out of withdrawers' wallets (R12) and transaction
-  metadata (R13) from receipts or BigQuery; wallet labels with validity intervals (R15: contract or not,
-  Safe, ERC-4337, EIP-7702 delegation, vaults, treasuries, exchanges, D3M, Liquidity Layer); governance
-  payloads and the incident list (R18); optional Morpho Blue borrows (R19) for the pure-supplier check.
+**Modules.** `bq.py` (BigQuery: the client, the cost guards and the job log), `tx_meta.py` (R13 and
+`bq-probe`), `qa_tx.py` (its checks). Settings: `bigquery:` in `config/study.yaml` (dataset, location, list
+price and cost limits); the Google Cloud project billed comes from `GOOGLE_CLOUD_PROJECT` in `.env`.
+
+**What R13 holds.** One row per transaction in which a lending contract of the study emitted a log, or that
+was sent to one. The lending contracts are the addresses whose logs chunks 2 and 4 store: every address of
+the Aave Core, Aave Prime and SparkLend registries (pools, configurators, providers, oracles, rate
+strategies, aTokens and debt tokens) and each Compound v3 market, with the configurator they share, from the
+month each protocol's logs start (Aave and SparkLend from `history_start`, January 2023, although Aave Core's
+contracts were deployed in December 2022; Compound v3 from `comet_history_start`, August 2022). Calls
+sent to them that failed, and so emitted nothing, are therefore in, with status 0; failed calls made through
+a router or a wallet contract leave a trace only in the traces, which R14 reads later. Each row has the
+sender, the target, the method selector (first four bytes of the input), the value sent, the gas limit and
+fee caps, the status, the gas used, the effective gas price (the design's gas price), the block's base fee,
+the transaction type, the lending contracts' logs in it (log index and address) and the markets they belong
+to. About 4.3 million transactions touched the pools of R02 and R06 from August 2022 to September 2026
+(1.5 million with a withdrawal); aToken transfers between wallets add some more.
+
+**Source.** Google's public Ethereum dataset on BigQuery (`bigquery.dataset`; Google's Blockchain Analytics),
+as the design planned: one query a month (the SQL is in `tx_meta.py`). Its tables are partitioned by month on
+`block_timestamp` and not clustered, so every table is filtered on that column (and on the month's blocks
+from R01, the same range the stored logs cover), and each table is read once: the month's logs of the
+lending contracts, grouped by transaction; the month's transactions, joined to them in full (so that a
+transaction BigQuery has logs for but no row is seen), plus those sent to a lending contract; their receipts
+and blocks. Numbers come back as text, so that no type BigQuery uses can round them (a number written with a
+decimal point or an exponent stops the build), and each transaction comes back once, with the number of rows
+the joins gave it (`copies`: more than one means the dataset holds it twice). The answer is stored as
+returned in `source/bigquery_tx_meta/month=…/`, its manifest recording the dataset, the SQL's SHA-256, the
+blocks, the contracts' list's SHA-256 and the job (id, bytes processed and billed). A month is queried again
+only if one of those changes (any edit of the SQL, even of a comment, the dataset, the month's blocks or its
+list of contracts) or with `--requery`.
+
+**Cost.** BigQuery bills every column a query names over every partition it touches, whatever it keeps;
+the calldata (`input`, read for the selector) is the largest. The whole window is estimated at 2 to 4 TiB,
+about $10 to $25 at the October 2026 list price of $6.25 per TiB (the first TiB each month free). Three
+guards (`bq.py`): every query is dry-run first, free, and is not run if the estimate exceeds
+`max_gib_per_query` (200 GiB); a command adds up its months' estimates before running any and stops above
+`max_usd_per_command` ($40; `--max-usd` overrides it); and each job is sent with `maximum_bytes_billed` at
+its estimate plus 10% (and at least 100 MB more, for BigQuery's minimum of 10 MB a table; never above
+`max_gib_per_query`), so BigQuery fails it rather than bill more. Every job is appended to
+`reports/bigquery/jobs.jsonl`, with its bytes billed and cost at list price, as soon as it finishes and
+before its rows are downloaded, and its id is kept beside the month's answer (`job.json`) until the rows are
+stored: if the download fails, or the run is stopped, the next run fetches the finished job's rows (BigQuery
+keeps them for about a day; after that the month is queried again) instead of paying for the query again, and
+a fetch that fails for another reason stops the run, keeping the record. Ctrl-C while a job runs cancels it (a
+job that had finished all the same is recorded, so its rows can be fetched). `--dry-run` lists the months
+whose rows will be fetched free, apart from the estimates.
+
+**Building R13 from the answer** (free: no query). For each month:
+
+1. *Logs, one by one.* BigQuery's lending logs are compared with the stored logs of chunks 2 and 4, by block
+   and log index. A log BigQuery has and the stored logs lack means the endpoint missed it; one the stored
+   logs have and BigQuery lacks is BigQuery's gap. Both are counted and the first 20 of each named in the
+   manifest, with daily counts on both sides. The shared Compound v3 configurator emits events about every
+   Compound v3 market; chunk 4 keeps those about the study's markets by their first topic, which the query
+   cannot read without scanning every log's topics (the costliest column). So the receipts of the
+   transactions in which BigQuery has a configurator log that the stored logs lack (a few a month) are read
+   from the endpoint, and the topics decide: an event about one of the study's markets is a log the stored
+   logs miss; any other is another market's, and is dropped, with any transaction left without a lending log
+   (another market's governance). Direct calls to the configurator are not taken to touch a market.
+2. *Gaps filled from the endpoint.* A transaction of the stored logs that BigQuery lacks, or whose
+   transaction, receipt, block or any field R13 needs it lacks, or that it holds twice, is read from the
+   endpoint (`eth_getTransactionByHash`, `eth_getTransactionReceipt`, `eth_getBlockByNumber`) and marked
+   `source = rpc`. More than 2% of a month's transactions (and over 100) stops the build: a gap that wide is a
+   problem with the dataset.
+3. *A sample checked against the endpoint.* Twelve transactions a month, chosen by the hash of month and
+   transaction (the same on every run), are read from the endpoint, and every field must equal BigQuery's,
+   and every lending log BigQuery gives must be in the receipt; any disagreement stops the build and nothing
+   is written for the month. The receipts read are a third copy of the logs: a lending log in one that the
+   stored logs lack is counted as missing from them.
+4. Each transaction's lending logs are the union of the three copies (less the configurator's other logs).
+
+`tx-meta --force` rebuilds R13 from the stored answers; a month is rebuilt anyway when its stored logs
+change (after `logs --force`, say), with no query.
+
+**Commands.** `ch1runs bq-probe` (it needs the hour index and the registries of chunks 2 and 4, to know a
+month's blocks and contracts) checks the credentials and the project, lists the four tables with their
+partitioning and columns, checks that each is partitioned on `block_timestamp`, that every column the query
+reads exists and that whole numbers are held in types that do not round them (integer, numeric or text, not
+float), dry-runs one month's query (the last, or `--month`), and runs one tiny query (block 17,000,000's time
+and base fee, billed at BigQuery's 10 MB minimum) whose answer the endpoint must confirm; the report is in
+`reports/bigquery/probe.md`.
+`ch1runs tx-meta --dry-run` estimates every month (free, nothing written); `ch1runs tx-meta` runs them
+(`--start-month`, `--end-month` for part of the window); `ch1runs qa tx` checks R13.
+
+**Checks** (`ch1runs qa tx`): every month with stored lending logs has R13, built from the stored logs as
+they are now; every transaction of those logs is in R13, once; no lending log found in BigQuery or in a
+receipt is missing from the stored logs (no tolerance: a missing withdrawal is an error however busy the
+day); daily counts of lending logs match BigQuery within 0.1% (the design's coverage check; BigQuery's own
+gaps count against it); every month's sample was read in full; and three rules every
+transaction obeys: one with lending logs succeeded, gas used is within the gas limit, and the effective gas
+price is at least the base fee and, for transactions with fee caps (type 2 on), equals the base fee plus
+min(priority cap, fee cap − base fee). The report lists the months (transactions, from the endpoint,
+failed, logs on each side, gaps either way, GiB billed), the days whose counts differ and the logs missing
+on either side.
+
+**Set-up.** A Google Cloud project with billing; the gcloud CLI and Application Default Credentials
+(`gcloud auth application-default login`); `GOOGLE_CLOUD_PROJECT` in `.env`; the client library
+(`pip install -r requirements-bigquery.lock.txt`). README, "BigQuery (chunk 6)", gives the steps.
+
+## Chunks 6 (the rest) to 12 (planned)
+
+* **6. Transfers and labels.** Token transfers out of withdrawers' wallets within an hour of a withdrawal,
+  and USDC and USDT mints and burns (R12), from BigQuery's token transfers or logs, with the same guards;
+  wallet labels with validity intervals (R15: contract or not, Safe, ERC-4337, EIP-7702 delegation, vaults,
+  treasuries, exchanges, D3M, Liquidity Layer); governance payloads and the incident list (R18); optional
+  Morpho Blue borrows (R19) for the pure-supplier check.
 * **7. Ledger (D1).** Scaled balance changes by owner with the attribution rules (routers pass
-  withdrawals back to their sender; transfers between wallets are not withdrawals; liquidations,
-  repayments with aTokens and treasury mints are their own channels); supply reconciliation and the
-  coverage check against BigQuery; the hand audit of 100 routed withdrawals.
+  withdrawals back to their sender, from R13; transfers between wallets are not withdrawals; liquidations,
+  repayments with aTokens and treasury mints are their own channels); supply reconciliation (the coverage
+  check against BigQuery is made with R13); the hand audit of 100 routed withdrawals.
 * **8. Positions and wallet status (D2, D3).** Spells of constant position per wallet and reserve;
   pure-supplier status across the three protocols; the 50-hour pure-supplier check by `eth_call`.
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
@@ -452,13 +626,13 @@ depegs within the hour (chunk 9). See docs/decisions.md.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.3.2)
+## Module map (version 0.4.0)
 
 | Module | Role |
 | --- | --- |
 | `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml` and `.env` into frozen settings |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
-| `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call) |
+| `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call); an endpoint whose allowance is used up (HTTP 402) stops the command with exit status 75, never recorded as a failed read |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
 | `timeindex.py` | R01 and `HourIndex` (block ↔ hour) |
 | `abi.py` | Event and function signatures, log decoding, call encoding |
@@ -476,6 +650,10 @@ depegs within the hour (chunk 9). See docs/decisions.md.
 | `prices_cex.py` | R10: Binance monthly files (checked against their SHA-256) and Coinbase candles |
 | `prices_onchain.py` | Price sources (pools, rate getters, Pendle markets, Chainlink aggregators), R11 and the Chainlink answers |
 | `prices_balancer.py` | Balancer v2 and v3 pools (discovery and keep rule) and R11's Balancer table |
+| `prices_uniswap_v4.py` | Uniswap v4 pools (discovery, changes of liquidity, keep rule; Uniswap's tick maths) and R11's Uniswap v4 table |
 | `prices_usd.py` | Dollar prices by asset and hour from R10 and R11; the protocols' oracle prices from R05 and R07 |
+| `bq.py` | Google BigQuery: the client (dry runs, capped jobs, downloads through the Storage Read API), the cost guards and the job log |
+| `tx_meta.py` | R13: the monthly query, its stored answer, the comparison with the stored logs, gaps filled and a sample checked from the endpoint; `bq-probe` |
 | `qa.py` | Checks and reports for chunks 1 to 5 |
+| `qa_tx.py` | Checks and report for R13 (chunk 6) |
 | `cli.py` | The `ch1runs` command |

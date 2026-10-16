@@ -10,6 +10,7 @@ import time
 
 from ch1runs import __version__
 from ch1runs.config import Settings, load_settings
+from ch1runs.rpc import AllowanceExhausted
 from ch1runs.util import iter_months, parse_date, setup_logging
 
 log = logging.getLogger("ch1runs")
@@ -89,7 +90,10 @@ def cmd_info(settings: Settings, args) -> int:
             "raw/R06_comet_logs", "raw/R06_comet_config_logs", "raw/R07_comet_hourly_state",
             "raw/R07_comet_collateral_hourly", "raw/R08_sky_rate_changes", "raw/R09_sky_hourly",
             "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances", "raw/R10_cex_prices",
-            "raw/R11_onchain_prices", "raw/R11_balancer_prices", "raw/R11_chainlink_answers")},
+            "raw/R11_onchain_prices", "raw/R11_balancer_prices", "raw/R11_uniswap_v4_prices",
+            "raw/R11_chainlink_answers", "source/bigquery_tx_meta", "raw/R13_tx_meta")},
+        "bigquery": {"dataset": settings.bigquery.dataset, "project": settings.bigquery.project or
+                     "GOOGLE_CLOUD_PROJECT not set"} if settings.bigquery else None,
     }
     if settings.rpc.url and not args.offline:
         with _client(settings) as client:
@@ -246,6 +250,11 @@ def _price_probes(settings: Settings, client) -> list[tuple[str, bool, str]]:
             empty = [n for n, a in names.items() if client.get_code(a, head) in (None, "", "0x")]
             out.append(("Balancer contracts", not empty, "no code at " + ", ".join(empty) if empty
                         else f"{', '.join(names)}: all have code"))
+        if p.uniswap_v4:
+            names = {"PoolManager": p.uniswap_v4.pool_manager, "StateView": p.uniswap_v4.state_view}
+            empty = [n for n, a in names.items() if client.get_code(a, head) in (None, "", "0x")]
+            out.append(("Uniswap v4 contracts", not empty, "no code at " + ", ".join(empty) if empty
+                        else f"{', '.join(names)}: both have code"))
     except Exception as exc:
         failed("on-chain price sources", exc)
     return out
@@ -509,6 +518,34 @@ def cmd_balancer_prices(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_uniswap_v4_sources(settings: Settings, args) -> int:
+    from ch1runs.prices_uniswap_v4 import build_uniswap_v4_sources
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    with _client(settings) as client:
+        _print(build_uniswap_v4_sources(settings, client, store, HourIndex.from_store(store), force=args.force,
+                                        dry_run=args.dry_run))
+    return 0
+
+
+def cmd_uniswap_v4_prices(settings: Settings, args) -> int:
+    from ch1runs.prices_uniswap_v4 import UniswapV4PriceReader, build_uniswap_v4_month
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.prices.start if settings.prices else None, "prices start")
+    out = []
+    with _client(settings) as client:
+        reader = UniswapV4PriceReader.from_store(settings, client, store)
+        for month in _price_months(settings, args):
+            out.append(build_uniswap_v4_month(settings, client, store, hour_index, month, force=args.force,
+                                              reader=reader))
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
 def cmd_chainlink_logs(settings: Settings, args) -> int:
     from ch1runs.prices_onchain import build_chainlink_month
     from ch1runs.timeindex import HourIndex
@@ -522,6 +559,63 @@ def cmd_chainlink_logs(settings: Settings, args) -> int:
             for month in _price_months(settings, args):
                 out.append(build_chainlink_month(settings, client, store, hour_index, feed, month, force=args.force))
     _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
+def _lending_registries(settings: Settings, store):
+    """The Aave-family registry (chunk 2) and the Compound v3 registry (chunk 4), each None if not configured."""
+    from ch1runs.comet import CometRegistry
+    from ch1runs.registry import Registry
+
+    return (Registry.from_store(store) if settings.markets else None,
+            CometRegistry.from_store(store) if settings.comets else None)
+
+
+def cmd_bq_probe(settings: Settings, args) -> int:
+    """Chunk 6: Google credentials, the dataset's columns and a dry run (free), and one tiny query (10 MB)."""
+    from ch1runs.bq import BigQueryRunner
+    from ch1runs.timeindex import HourIndex
+    from ch1runs.tx_meta import probe, probe_markdown
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    registry, comets = _lending_registries(settings, store)
+    runner = BigQueryRunner.from_settings(settings)
+    month = args.month or settings.extraction_end.strftime("%Y-%m")
+    client = _client(settings) if settings.rpc.url else None
+    try:
+        ok, report = probe(settings, store, runner, client, hour_index, registry, comets, month)
+    finally:
+        if client is not None:
+            client.close()
+    out = settings.reports_dir / "bigquery"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "probe.json").write_text(json.dumps({"pass": ok, **report}, indent=2, default=str))
+    text = probe_markdown(ok, report)
+    (out / "probe.md").write_text(text)
+    print("\n".join(line for line in text.splitlines() if line.startswith(("PASS", "FAIL", "INFO"))))
+    print(f"{'Ready' if ok else 'Not ready'}: see {out / 'probe.md'}")
+    return 0 if ok else 1
+
+
+def cmd_tx_meta(settings: Settings, args) -> int:
+    from ch1runs.bq import LazyRunner
+    from ch1runs.timeindex import HourIndex
+    from ch1runs.tx_meta import build_tx_meta
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.index_start, "the start of the hour index in config/study.yaml")
+    registry, comets = _lending_registries(settings, store)
+    months = _months(settings.index_start, settings.extraction_end, args.start_month, args.end_month)
+    runner = LazyRunner(settings)
+    if args.dry_run:
+        _print(build_tx_meta(settings, store, runner, None, hour_index, registry, comets, months, dry_run=True,
+                             requery=args.requery))
+        return 0
+    with _client(settings) as client:
+        _print(build_tx_meta(settings, store, runner, client, hour_index, registry, comets, months, force=args.force,
+                             requery=args.requery, max_usd=args.max_usd))
     return 0
 
 
@@ -559,6 +653,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 5 (prices) not run yet: its checks are skipped")
         else:
             ok &= qa.qa_prices(settings, store, HourIndex.from_store(store))
+    if args.which in ("tx", "all"):
+        from ch1runs.qa_tx import qa_tx
+        from ch1runs.tx_meta import R13
+
+        if args.which == "all" and not store.files(R13):
+            print("chunk 6 (transaction metadata) not run yet: its checks are skipped")
+        else:
+            ok &= qa_tx(settings, store)
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -572,7 +674,7 @@ def cmd_checksums(settings: Settings, args) -> int:
 # ---------------------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 5).")
+    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 6).")
     p.add_argument("--version", action="version", version=f"ch1runs {__version__}")
     p.add_argument("-v", "--verbose", action="count", default=0)
     p.add_argument("--config-dir", help="folder with study.yaml and markets.yaml (default: ./config)")
@@ -653,8 +755,17 @@ def build_parser() -> argparse.ArgumentParser:
                    help="search, then only report how the pools kept would change and the months to read again")
     s.set_defaults(func=cmd_balancer_sources)
 
+    s = sub.add_parser("uniswap-v4-sources",
+                       help="chunk 5: find Uniswap v4 pools and their changes of liquidity (after balancer-sources)")
+    s.add_argument("--force", action="store_true", help="search again even if nothing changed")
+    s.add_argument("--dry-run", action="store_true",
+                   help="search, then only report how the pools kept would change and the months to read again")
+    s.set_defaults(func=cmd_uniswap_v4_sources)
+
     for name, func, helptext in (("onchain-prices", cmd_onchain_prices, "chunk 5: hourly on-chain prices R11"),
                                  ("balancer-prices", cmd_balancer_prices, "chunk 5: hourly Balancer prices (R11)"),
+                                 ("uniswap-v4-prices", cmd_uniswap_v4_prices,
+                                  "chunk 5: hourly Uniswap v4 prices (R11)"),
                                  ("chainlink-logs", cmd_chainlink_logs, "chunk 5: every Chainlink answer R11")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("--start-month", help="first month, YYYY-MM")
@@ -662,8 +773,24 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
         s.set_defaults(func=func)
 
+    s = sub.add_parser("bq-probe", help="chunk 6: check Google BigQuery access, the dataset's columns and one month's "
+                                        "dry run (free; one tiny query is billed at the 10 MB minimum)")
+    s.add_argument("--month", help="month to dry-run, YYYY-MM (default: the last month of the window)")
+    s.set_defaults(func=cmd_bq_probe)
+
+    s = sub.add_parser("tx-meta", help="chunk 6: transaction metadata R13 from BigQuery, checked against the endpoint")
+    s.add_argument("--start-month", help="first month, YYYY-MM")
+    s.add_argument("--end-month", help="last month, YYYY-MM")
+    s.add_argument("--dry-run", action="store_true",
+                   help="only estimate what the queries would scan and cost (free), write nothing")
+    s.add_argument("--max-usd", type=float, help="stop before running anything if the queries would cost more "
+                                                 "(default: bigquery.max_usd_per_command)")
+    s.add_argument("--force", action="store_true", help="rebuild R13 from the stored answers (no query, free)")
+    s.add_argument("--requery", action="store_true", help="query BigQuery again even for months answered (billed)")
+    s.set_defaults(func=cmd_tx_meta)
+
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
-    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "all"])
+    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")
@@ -682,6 +809,11 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         log.warning("interrupted; completed months are kept and will be skipped next time")
         return 130
+    except AllowanceExhausted as exc:
+        log.error("the endpoint refused the request because its allowance is used up (%s). Everything saved so far "
+                  "is kept: run the same command again once the allowance resets (Infura's resets daily), and it "
+                  "carries on from there.", exc)
+        return 75
 
 
 if __name__ == "__main__":  # pragma: no cover

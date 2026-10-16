@@ -1,6 +1,7 @@
-"""The simulated world of chunk 5's tests: two days in January 2024 on a fake chain, with Uniswap v3, Curve and
-Balancer v2 and v3 pools, rate getters, Aave's adapter, a Pendle market and a Chainlink feed (all at their real
-addresses), plus exchange minutes and oracle prices written straight into R10 and R05."""
+"""The simulated world of chunk 5's tests: two days in January 2024 on a fake chain, with Uniswap v3 and v4, Curve
+and Balancer v2 and v3 pools, rate getters, Aave's adapter, a Pendle market and a Chainlink feed (all at their real
+addresses), plus exchange minutes and oracle prices written straight into R10 and R05. (Uniswap v4 came later; the
+tests put it in January 2024 too.)"""
 
 import dataclasses
 import datetime as dt
@@ -9,6 +10,7 @@ import math
 import pyarrow as pa
 from eth_abi import decode as abi_decode
 from eth_abi import encode
+from eth_utils import keccak
 
 from ch1runs.abi import selector
 from ch1runs.prices_balancer import (
@@ -27,6 +29,13 @@ from ch1runs.prices_onchain import (
     build_chainlink_month,
     build_onchain_month,
     build_price_sources,
+)
+from ch1runs.prices_uniswap_v4 import (
+    INITIALIZE,
+    MODIFY_LIQUIDITY,
+    build_uniswap_v4_month,
+    build_uniswap_v4_sources,
+    sqrt_price_at_tick,
 )
 from ch1runs.state import TABLE as R05
 from ch1runs.timeindex import HourIndex, build_hour_blocks
@@ -87,6 +96,31 @@ BAL_FEES = {BAL2_RS: 4 * 10**14, BAL2_DUST: 3 * 10**15, BAL2_OTHER: 10**16, BAL2
             BAL2_CBW: 3 * 10**15, BAL3_RS: 10**14, BAL3_WST: 5 * 10**13, BAL3_USD: 2 * 10**13}
 DECIMALS = {WSTETH: 18, RSETH: 18, CBBTC: 8, WETH: 18, WBTC: 8, PT: 18, USDC: 6, USDT: 6, LUSD: 18, "ETH": 18,
             WAWETH: 18, XYZ: 18, WAUSDC: 6}
+# Uniswap v4, at its real addresses; a hook at a made-up one whose last bits allow beforeSwap only
+V4_MANAGER = "0x000000000004444c5dc75cb358380d2e3de08a90"
+V4_STATE_VIEW = "0x7ffe42c4a5deea5b0fec41c94c136cf115597227"
+V4_HOOK = "0x" + "f0" * 19 + "80"
+
+
+def v4_id(currency0: str, currency1: str, fee: int, spacing: int, hooks: str = "0x" + "00" * 20) -> str:
+    """A v4 pool's id: the hash of its key, as the PoolManager computes it."""
+    return "0x" + keccak(encode(["address", "address", "uint24", "int24", "address"],
+                                [currency0, currency1, fee, spacing, hooks])).hex()
+
+
+ETH0 = "0x" + "00" * 20  # native ether in v4
+V4_RS = v4_id(ETH0, RSETH, 500, 10)               # rsETH against native ether: kept
+V4_RS_EMPTY = v4_id(ETH0, RSETH, 3000, 60)        # initialised, never funded
+V4_RS_HOOKED = v4_id(ETH0, RSETH, 500, 10, V4_HOOK)  # a hook: left out
+V4_CB = v4_id(ETH0, CBBTC, 3000, 60)              # cbBTC lists WETH, not ETH: native ether stands for it; small
+V4_WST = v4_id(WSTETH, WETH, 100, 10)             # against the WETH token, from noon on 1 January: kept
+V4_USDC = v4_id(ETH0, USDC, 500, 10)              # two tokens of the study, but USDC is not priced against ether
+V4_XYZ = v4_id(ETH0, XYZ, 3000, 60)               # a token outside the study: never fetched
+# key (currency0, currency1, fee, spacing, hooks) and price (currency1 per currency0, in token units)
+V4_KEYS = {V4_RS: (ETH0, RSETH, 500, 10, ETH0, 1 / 1.037), V4_RS_EMPTY: (ETH0, RSETH, 3000, 60, ETH0, 1 / 1.04),
+           V4_RS_HOOKED: (ETH0, RSETH, 500, 10, V4_HOOK, 1 / 1.037), V4_CB: (ETH0, CBBTC, 3000, 60, ETH0, 1 / 21),
+           V4_WST: (WSTETH, WETH, 100, 10, ETH0, 1.1695), V4_USDC: (ETH0, USDC, 500, 10, ETH0, 2000.0),
+           V4_XYZ: (ETH0, XYZ, 3000, 60, ETH0, 0.5)}
 
 
 def pool_id(pool: str, nonce: int) -> str:
@@ -95,6 +129,21 @@ def pool_id(pool: str, nonce: int) -> str:
 
 def sqrt_x96(price_raw: float) -> int:
     return int(math.sqrt(price_raw) * 2**96)
+
+
+def tick_at(sqrt_price: int) -> int:
+    """The largest tick whose sqrt price is at most `sqrt_price` (TickMath.getTickAtSqrtPrice)."""
+    t = math.floor(math.log((sqrt_price / 2**96) ** 2) / math.log(1.0001))
+    while sqrt_price_at_tick(t + 1) <= sqrt_price:
+        t += 1
+    while sqrt_price_at_tick(t) > sqrt_price:
+        t -= 1
+    return t
+
+
+def v4_sqrt_price(pool: str) -> int:
+    c0, c1, _fee, _spacing, _hooks, price = V4_KEYS[pool]
+    return sqrt_x96(price * 10 ** DECIMALS.get(c1, 18) / 10 ** DECIMALS.get(c0, 18))
 
 
 def _arg(args: bytes, i: int) -> str:
@@ -210,6 +259,7 @@ def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1), flip
     reg(ETH_USD, selector("phaseAggregators(uint16)"),
         lambda a, b: encode(["address"], [AGG1 if int.from_bytes(a[:32], "big") == 1 else AGG2]))
     add_balancer(client, born)
+    client.v4_changes = add_uniswap_v4(client, born)
     for code in (ETH_USD, FACTORY, METAREG, AAVE_ORACLE, BAL_V2_VAULT, BAL_QUERIES, BAL_V3_VAULT, BAL_V3_ROUTER):
         client.code_from[code] = chain.first
     build_hour_blocks(s, client, store)
@@ -310,6 +360,88 @@ def add_balancer(client, born: int) -> None:
                                    "0x" + data.hex()))
 
 
+def add_uniswap_v4(client, born: int) -> list[tuple[str, int, int, int, int]]:
+    """Uniswap v4: the pools of V4_KEYS, and changes of liquidity (pool, block, lower tick, upper tick, delta). The
+    rsETH pool gets four ranges (one around its price, one above, one below and a wide one) and a poke that changes
+    nothing; half of the wide range is taken out at 12:00 on 2 January. The wstETH pool is initialised and funded
+    at noon on 1 January. StateView answers from the same changes (in-range liquidity, tick bitmap and ticks), so
+    rebuilt positions match the pools. Returns the changes, which a test may add to."""
+    chain, reg = client.chain, client.register
+
+    def block_at(t: int) -> int:
+        return next(n for n in range(chain.first, chain.head) if chain.timestamp(n) >= t)
+
+    noon = block_at(to_unix(utc(2024, 1, 1, 12)))
+    births = {V4_RS: born + 35, V4_RS_EMPTY: born + 36, V4_RS_HOOKED: born + 37, V4_CB: born + 38, V4_USDC: born + 39,
+              V4_XYZ: born + 39, V4_WST: noon}
+    cb = tick_at(v4_sqrt_price(V4_CB)) // 60 * 60
+    changes = [(V4_RS, born + 40, -1000, 1000, 2 * 10**22), (V4_RS, born + 41, -400, -300, 5 * 10**21),
+               (V4_RS, born + 42, 200, 400, 10**22), (V4_RS, born + 43, -2000, -1000, 10**22),
+               (V4_RS, born + 44, -400, -300, 0), (V4_CB, born + 45, cb - 600, cb + 600, 15 * 10**15),
+               (V4_RS_HOOKED, born + 46, -1000, 1000, 10**23), (V4_USDC, born + 47, -887270, 887270, 10**15),
+               (V4_WST, noon + 1, 1000, 2000, 10**23),
+               (V4_RS, block_at(to_unix(utc(2024, 1, 2, 12))), -1000, 1000, -(10**22))]
+    index: dict[int, int] = {}
+
+    def next_index(block: int) -> int:
+        index[block] = index.get(block, -1) + 1
+        return index[block]
+
+    for pool, block in births.items():
+        c0, c1, fee, spacing, hooks, _price = V4_KEYS[pool]
+        sqrt_p = v4_sqrt_price(pool)
+        client.logs.append(raw_log(block, next_index(block), V4_MANAGER, [INITIALIZE, pool, "0x" + word(c0), "0x" + word(c1)],
+                                   "0x" + encode(["uint24", "int24", "address", "uint160", "int24"],
+                                                 [fee, spacing, hooks, sqrt_p, tick_at(sqrt_p)]).hex()))
+    for pool, block, lower, upper, delta in changes:
+        client.logs.append(raw_log(block, next_index(block), V4_MANAGER,
+                                   [MODIFY_LIQUIDITY, pool, "0x" + word("0x" + "b7" * 20)],
+                                   "0x" + encode(["int24", "int24", "int256", "bytes32"],
+                                                 [lower, upper, delta, b"\x00" * 32]).hex()))
+
+    def slot0(args, block):
+        pool = "0x" + args[:32].hex()
+        if block < births[pool]:
+            return encode(["uint160", "int24", "uint24", "uint24"], [0, 0, 0, 0])
+        sqrt_p = v4_sqrt_price(pool)
+        return encode(["uint160", "int24", "uint24", "uint24"], [sqrt_p, tick_at(sqrt_p), 0, V4_KEYS[pool][2]])
+
+    def liquidity(args, block):
+        pool = "0x" + args[:32].hex()
+        tick = tick_at(v4_sqrt_price(pool))
+        return encode(["uint128"], [sum(d for p, b, lo, hi, d in changes if p == pool and b <= block and lo <= tick < hi)])
+
+    def ticks(pool: str, block: int) -> tuple[dict[int, int], dict[int, int]]:
+        """liquidityGross (initialised ticks only) and liquidityNet, as the pool keeps them."""
+        gross: dict[int, int] = {}
+        net: dict[int, int] = {}
+        for p, b, lo, hi, d in changes:
+            if p == pool and b <= block and d:
+                for t, sign in ((lo, 1), (hi, -1)):
+                    gross[t] = gross.get(t, 0) + d
+                    net[t] = net.get(t, 0) + sign * d
+        return {t: g for t, g in gross.items() if g}, net
+
+    def tick_bitmap(args, block):
+        pool, word = "0x" + args[:32].hex(), int.from_bytes(args[32:64], "big", signed=True)
+        spacing = V4_KEYS[pool][3]
+        bits = sum(1 << ((t // spacing) & 0xFF) for t in ticks(pool, block)[0] if (t // spacing) >> 8 == word)
+        return encode(["uint256"], [bits])
+
+    def tick_liquidity(args, block):
+        pool, tick = "0x" + args[:32].hex(), int.from_bytes(args[32:64], "big", signed=True)
+        gross, net = ticks(pool, block)
+        return encode(["uint128", "int128"], [gross.get(tick, 0), net.get(tick, 0) if tick in gross else 0])
+
+    reg(V4_STATE_VIEW, selector("getSlot0(bytes32)"), slot0)
+    reg(V4_STATE_VIEW, selector("getLiquidity(bytes32)"), liquidity)
+    reg(V4_STATE_VIEW, selector("getTickBitmap(bytes32,int16)"), tick_bitmap)
+    reg(V4_STATE_VIEW, selector("getTickLiquidity(bytes32,int24)"), tick_liquidity)
+    for code in (V4_MANAGER, V4_STATE_VIEW):
+        client.code_from[code] = chain.first
+    return changes
+
+
 def write_minutes(store, venue, symbol, start, stop, price, hole=None):
     times = [t for t in range(start, stop, 60) if not (hole and hole[0] <= t < hole[1])]
     store.write(r10_table({"venue": [venue] * len(times), "symbol": [symbol] * len(times),
@@ -344,9 +476,11 @@ def priced_world(settings, store, flip=False, balancer=True):
     s, client, hidx = make_world(settings, store, flip=flip)
     build_price_sources(s, client, store, hidx)
     build_onchain_month(s, client, store, hidx, "2024-01")
-    if balancer:
+    if balancer:  # Uniswap v4's pools are kept against Balancer's too
         build_balancer_sources(s, client, store, hidx)
         build_balancer_month(s, client, store, hidx, "2024-01")
+        build_uniswap_v4_sources(s, client, store, hidx)
+        build_uniswap_v4_month(s, client, store, hidx, "2024-01")
     build_chainlink_month(s, client, store, hidx, "eth_usd", "2024-01")
     start, stop = hidx.first_unix - 3600, hidx.last_unix + 60
     for venue, symbol, p in (("binance", "ETHUSDT", 2001.0), ("coinbase", "ETH-USD", 2000.0),

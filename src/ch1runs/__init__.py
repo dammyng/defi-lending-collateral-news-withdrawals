@@ -4,7 +4,8 @@ The package rebuilds every input from public data. Chunks 1 to 5 cover the
 hour index (R01), the lending event logs (R02 to R04) and the hourly contract
 state (R05) for Aave v3 Core, Aave v3 Prime and SparkLend; Compound v3 (R06,
 R07) and Sky's savings rates, vaults and balances (R08, R09); and exchange and
-on-chain prices (R10, R11).
+on-chain prices (R10, R11). Chunk 6 adds transaction metadata (R13) from
+Google's public BigQuery dataset, checked against the logs read from the chain.
 """
 
-__version__ = "0.3.2"
+__version__ = "0.4.2"
