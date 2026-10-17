@@ -335,13 +335,14 @@ comparison with the logs read from the endpoint is the design's coverage check.
   no exchange the study reads lists ezETH. The hours have Aave's oracle price and its exchange rate, not a
   market price. Only the hours to 11 June 2026 count for the coverage gate; after that ezETH was not among
   the material assets.
-* **rsETH's market price, 202 hours between 28 June and 23 September 2026** (declared in
-  `config/prices.yaml`: 28 to 29 June, 12 August, 20 August, 31 August to 14 September, 23 September). From
-  28 June the only rsETH pool holding more than 1 ETH was Uniswap v4's rsETH/ETH pool (0.05% fee, about 16 to
-  26 ETH), which set every rsETH price from then on. In 200 of these hours it held almost only rsETH (sellers
-  had taken its ether), in the other two it was one-sided the other way or under $10,000, and every pool
-  holding both tokens held under $2,800. In these hours the venues the study reads offered no two-sided
-  market in rsETH, and in most of them no bid at all: a fact about rsETH's market, for D5 to handle (chunk 9).
+* **rsETH's market price, 201 material hours between 28 June and 23 September 2026** (declared in
+  `config/prices.yaml`: 28 to 29 June, 12 August, 20 August, 31 August to 14 September, 23 September;
+  confirmed by `qa prices` on 17 October 2026, with every pool found for rsETH read). From 28 June the only
+  rsETH pool holding more than 1 ETH among those kept before the declaration was Uniswap v4's rsETH/ETH pool
+  (0.05% fee, about 16 to 26 ETH), which set every rsETH price from then on. In almost all of these hours it
+  held only rsETH (sellers had taken its ether), and no pool holding both tokens held $10,000 (at most
+  $5,869). In these hours the venues the study reads offered no two-sided market in rsETH, and in most of
+  them no bid at all: a fact about rsETH's market, for D5 to handle (chunk 9).
 
 ## Open questions
 
@@ -376,12 +377,23 @@ comparison with the logs read from the endpoint is the design's coverage check.
   wstETH) emptied in the summer. Balancer was added in 0.3.2 as a separate table (decided 12 Oct 2026); its
   run covered osETH and eBTC but left ezETH (from 3 November 2025) and rsETH (from late June 2026) without a
   market price in material hours, so Uniswap v4 was added the same way in 0.3.3. What remains is declared
-  without a market where the data confirm it (ezETH until v4's pool), and D5's treatment applies (next item).
+  without a market where the data confirm it (ezETH until its v4 pool began to set the price on 22 August
+  2026, and five stretches of rsETH's from 28 June 2026), and D5's treatment applies (next item).
 * **Hours without a market price (chunk 9).** The design falls back to Aave's oracle for PTs. For another
   asset with no exchange price, no DEX pool and no rate in some hour, D5 can either use the oracle (keeping
   the asset in S1 without a market discount) or leave the hour's return missing. To settle when D5 is built,
   once `qa prices` has shown how many such hours there are and for which assets; the hours declared without a
   market (`no_market`) are listed in its report.
+* **rsETH's discount after the exploit, and the episode's dates (before G2).** The design's episode of 18 and
+  19 April 2026 (`rseth_exploit_2026_04`) dates the run on Aave: WETH's spare cash fell from $689m to $1.5m in
+  two hours, Core's by $4bn in 29. rsETH's market price stayed below its oracle well after that: about 20%
+  below from 21 to 24 April, about 10% to 28 April (all 161 hours 10% or more apart outside named episodes
+  fall between 21 and 28 April), about 6% to 1 May, and within 1% from 2 May, with dips past 5% until 10 May
+  and past 2% until 14 May (from the data of 17 October 2026). `qa prices` lists such hours; it does not gate
+  them. Whether the discount becomes a stress episode of its own (20 April to 1 May, say), and for what (the
+  robustness check that drops each episode in turn, D9's episode blocks for H5, D5's hours in which the oracle
+  sits far above the market), is a design decision to take before G2, by a rule stated in the design rather
+  than read off this listing. Until then `config/episodes.yaml` keeps the design's dates.
 * **Exchange prices in the deposit (R10).** Binance's public data and Coinbase's market data are free to
   download, but their terms of use may not allow redistribution. The code rebuilds R10 from the sources,
   and the manifests record each Binance file's SHA-256; whether R10 itself is deposited is to check against

@@ -7,14 +7,20 @@ log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing th
 
 Chunk 5 run with Uniswap v4's pools (0.4.2, 16 to 17 Oct 2026). Every check of `qa prices` passed but the
 coverage gate, on ezETH (89.7% of its material hours priced, besides those declared) and rsETH (98.8%). In
-every such hour all of the asset's pools were read and judged, and none held $10,000 with both of its tokens.
+every such hour each pool read was judged, and none held $10,000 with both of its tokens.
 
 - `config/prices.yaml`: ezETH's span without a market now ends on 22 August 2026, not 23 April. The end had
   been set at the initialisation of its Uniswap v4 pool; the run shows the pool set no price until 13:00 UTC
-  on 22 August. rsETH is declared for five spans between 28 June and 23 September 2026 (202 hours), in which
-  its only pool of size, Uniswap v4's rsETH/ETH, held almost only rsETH (docs/decisions.md, Known gaps).
+  on 22 August. rsETH is declared for five spans between 28 June and 23 September 2026, in which its only
+  pool of size, Uniswap v4's rsETH/ETH, held almost only rsETH (docs/decisions.md, Known gaps).
 - Declaring rsETH keeps every pool found for it: about 58 more pools are read, in the months they existed
   (updated in place); nothing else is read again.
+- Run again on 17 Oct 2026: `qa prices` passes. 5,493 material hours are confirmed without a market (ezETH
+  5,292, rsETH 201), none declared fails to be confirmed, and every other asset is covered.
+- To correct at the next edit of `config/prices.yaml` (an edit makes the searches run again, so it waits):
+  rsETH's reason gives under $2,800 as the largest pool holding both tokens, from the pools kept before the
+  declaration; with every pool read, the report shows at most $5,869. Both are under the $10,000 that sets a
+  price, so no hour's confirmation depends on it.
 
 ## 0.4.2, 16 Oct 2026
 
