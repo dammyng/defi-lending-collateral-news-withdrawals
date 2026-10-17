@@ -270,9 +270,13 @@ empty. Uniswap v4 pools with a hook are not read; the report gives their number 
 Confirmed hours also leave the base of the coverage gate, so its 1% allowance applies to the hours expected to
 have a price. A declaration, rather than exempting every such hour automatically, keeps each span a stated
 claim that can be checked: with v4 unsearched, rsETH's hours from June 2026 would have looked like hours
-without a market too. ezETH is declared from 3 November 2025 to 23
-April 2026, when Uniswap v4's ezETH/ETH pool was initialised (block 24,940,179); whether that pool, or
-rsETH's, held $10,000 from then on is for the run to show.
+without a market too. ezETH was first declared to 23 April 2026, when Uniswap v4's ezETH/ETH pool was
+initialised (block 24,940,179), leaving it to the run to show whether that pool, or rsETH's, held $10,000
+from then on. The run with v4 (17 October 2026) showed that neither always did: ezETH's pool set no price
+until 13:00 UTC on 22 August 2026, and rsETH's only pool of size, emptied of ether by sellers, left it 202
+hours without a price between 28 June and 23 September 2026 (98.8% of its material hours priced, against
+the gate's 99%). Both are declared accordingly (Known gaps, below), each span ending on the last day the
+data show without a market.
 
 **Prices: a price at the boundary.** The exchange price at T is the close of the minute that ends at T, or
 of the latest minute in the hour before T, never a later one; on-chain prices are read at B(T), like all
@@ -325,9 +329,19 @@ comparison with the logs read from the endpoint is the design's coverage check.
   back "execution reverted". 0.2.4 records them as `ap:reverted` (listed in the manifest of `month=2025-08`
   and in the chunk 4 report).
 
-* **ezETH's market price, 3 November 2025 to 23 April 2026** (declared in `config/prices.yaml`). No pool of
-  ezETH on the venues searched held $10,000 on both sides after the Balancer v2 exploit (above); no exchange
-  the study reads lists ezETH. The hours have Aave's oracle price and its exchange rate, not a market price.
+* **ezETH's market price, 3 November 2025 to 22 August 2026** (declared in `config/prices.yaml`). No pool of
+  ezETH on the venues searched held $10,000 on both sides after the Balancer v2 exploit (above), but for one
+  hour that evening, until Uniswap v4's ezETH/ETH pool began to set the price at 13:00 UTC on 22 August 2026;
+  no exchange the study reads lists ezETH. The hours have Aave's oracle price and its exchange rate, not a
+  market price. Only the hours to 11 June 2026 count for the coverage gate; after that ezETH was not among
+  the material assets.
+* **rsETH's market price, 202 hours between 28 June and 23 September 2026** (declared in
+  `config/prices.yaml`: 28 to 29 June, 12 August, 20 August, 31 August to 14 September, 23 September). From
+  28 June the only rsETH pool holding more than 1 ETH was Uniswap v4's rsETH/ETH pool (0.05% fee, about 16 to
+  26 ETH), which set every rsETH price from then on. In 200 of these hours it held almost only rsETH (sellers
+  had taken its ether), in the other two it was one-sided the other way or under $10,000, and every pool
+  holding both tokens held under $2,800. In these hours the venues the study reads offered no two-sided
+  market in rsETH, and in most of them no bid at all: a fact about rsETH's market, for D5 to handle (chunk 9).
 
 ## Open questions
 

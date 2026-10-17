@@ -232,9 +232,24 @@ chainlink:
 no_market:
   ezETH:
     - from: 2025-11-03
-      to: 2026-04-23
+      to: 2026-08-22
       reason: >-
         The Balancer v2 exploit of 3 November 2025 left ezETH's only pool of $10,000 or more, Balancer's
-        ezETH/WETH pool, below that. In these hours the largest ezETH pool on Uniswap v3, Curve or Balancer held
-        $2,500 to $5,600 (QA of 15 October 2026), and Uniswap v4's ezETH/ETH pool was initialised only at 04:48
-        UTC on 23 April 2026. No exchange the study reads lists ezETH.
+        ezETH/WETH pool, below that. Apart from one hour that evening, no pool read here held $10,000 with both
+        of its tokens again until 13:00 UTC on 22 August 2026, when Uniswap v4's ezETH/ETH pool (0.65% fee,
+        initialised on 23 April 2026) began to set the price; in the hours without a price the largest ezETH
+        pool held at most $6,627 (QA of 17 October 2026). The study reads no exchange price for ezETH.
+  rsETH:
+    # one reason for every span (a YAML anchor): the same market, thin from late June 2026
+    - from: 2026-06-28
+      to: 2026-06-29
+      reason: &rseth_no_market >-
+        From 28 June 2026 the only rsETH pool read here holding more than 1 ETH was Uniswap v4's rsETH/ETH pool
+        (0.05% fee), worth about 16 to 26 ETH, and it set every price rsETH had from then on. In these hours it
+        held almost only one of its tokens, or under $10,000 (in 200 of the 202 hours only rsETH: sellers had
+        taken its ether), and every pool still holding both tokens held under $2,800, the largest a Uniswap v4
+        pool charging a 79% fee (QA of 17 October 2026). The study reads no exchange price for rsETH.
+    - {from: 2026-08-12, to: 2026-08-12, reason: *rseth_no_market}
+    - {from: 2026-08-20, to: 2026-08-20, reason: *rseth_no_market}
+    - {from: 2026-08-31, to: 2026-09-14, reason: *rseth_no_market}
+    - {from: 2026-09-23, to: 2026-09-23, reason: *rseth_no_market}

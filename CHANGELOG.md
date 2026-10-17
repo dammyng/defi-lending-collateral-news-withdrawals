@@ -3,6 +3,19 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## Configuration, 17 Oct 2026 (code 0.4.2)
+
+Chunk 5 run with Uniswap v4's pools (0.4.2, 16 to 17 Oct 2026). Every check of `qa prices` passed but the
+coverage gate, on ezETH (89.7% of its material hours priced, besides those declared) and rsETH (98.8%). In
+every such hour all of the asset's pools were read and judged, and none held $10,000 with both of its tokens.
+
+- `config/prices.yaml`: ezETH's span without a market now ends on 22 August 2026, not 23 April. The end had
+  been set at the initialisation of its Uniswap v4 pool; the run shows the pool set no price until 13:00 UTC
+  on 22 August. rsETH is declared for five spans between 28 June and 23 September 2026 (202 hours), in which
+  its only pool of size, Uniswap v4's rsETH/ETH, held almost only rsETH (docs/decisions.md, Known gaps).
+- Declaring rsETH keeps every pool found for it: about 58 more pools are read, in the months they existed
+  (updated in place); nothing else is read again.
+
 ## 0.4.2, 16 Oct 2026
 
 A Uniswap v4 search stopped part way, for whatever reason, carries on where it stopped.

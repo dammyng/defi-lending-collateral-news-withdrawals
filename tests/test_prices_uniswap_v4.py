@@ -453,8 +453,14 @@ def test_the_config_names_its_v4_contracts_and_checks_no_market_spans(settings):
     p = settings.prices
     assert (p.uniswap_v4.pool_manager, p.uniswap_v4.state_view) == (V4_MANAGER, V4_STATE_VIEW)
     (ez,) = [n for n in p.no_market if n.asset == "ezETH"]
-    assert ez.start == dt.datetime(2025, 11, 3, tzinfo=dt.UTC) and ez.end == dt.datetime(2026, 4, 24, tzinfo=dt.UTC)
+    assert ez.start == dt.datetime(2025, 11, 3, tzinfo=dt.UTC) and ez.end == dt.datetime(2026, 8, 23, tzinfo=dt.UTC)
     assert "Balancer v2 exploit" in ez.reason and "\n" not in ez.reason
+    # rsETH: five spans sharing one reason (a YAML anchor), each whole days with `to` included
+    rs = [n for n in p.no_market if n.asset == "rsETH"]
+    days = [(n.start.date().isoformat(), (n.end - dt.timedelta(days=1)).date().isoformat()) for n in rs]
+    assert days == [("2026-06-28", "2026-06-29"), ("2026-08-12", "2026-08-12"), ("2026-08-20", "2026-08-20"),
+                    ("2026-08-31", "2026-09-14"), ("2026-09-23", "2026-09-23")]
+    assert len({n.reason for n in rs}) == 1 and "rsETH/ETH" in rs[0].reason
     raw = {"start": "2023-09-01", "dex": {"uniswap_v3_factory": "0x" + "11" * 20},
            "assets": {"X": {"address": "0x" + "22" * 20, "class": "stable", "refs": []}}}
     assert _load_prices(raw).no_market == ()

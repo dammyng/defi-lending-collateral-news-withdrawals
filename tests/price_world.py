@@ -157,7 +157,8 @@ def make_world(settings, store, price_start: dt.date = dt.date(2024, 1, 1), flip
     one PT; the ETH / USD feed; and Balancer pools (`add_balancer`). With `flip`, a third wstETH/WETH pool, the
     deepest when the sources are sampled, that sits at Uniswap's lowest price with one side empty from 09:00 to
     19:00 on 1 January and holds about $4,000 from 19:00 to midnight."""
-    prices = dataclasses.replace(settings.prices, start=price_start,
+    # the study's own no-market declarations (config/prices.yaml) are left out: a test that needs one declares it
+    prices = dataclasses.replace(settings.prices, start=price_start, no_market=(),
                                  chainlink=tuple(f for f in settings.prices.chainlink if f.key == "eth_usd"))
     s = dataclasses.replace(settings, markets={}, comets={}, history_start=dt.date(2024, 1, 1),
                             comet_history_start=None, state_start=dt.date(2024, 1, 1),

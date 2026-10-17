@@ -10,8 +10,9 @@ checked there against the logs read from the chain, log by log, and against the 
 written and pass 136 offline tests (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX
 pools, exchange files and a fake BigQuery; no network). Chunks 1 to 4 have been run against Ethereum up to
 September 2026 (from January 2023; chunk 4 from August 2022) and pass their checks; chunk 5 (prices) has
-been run, with Balancer's pools from 0.3.2, and 0.3.3 adds Uniswap v4's pools and hours declared without a
-market. 0.4.0 adds R13, transaction metadata from BigQuery. The rest of chunk 6 and chunks 7 to 12 are
+been run with Balancer's and Uniswap v4's pools (17 October 2026) and passes every check but market-price
+coverage for ezETH and rsETH, whose hours without a market are now declared (to be run again). 0.4.0 adds
+R13, transaction metadata from BigQuery. The rest of chunk 6 and chunks 7 to 12 are
 planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
@@ -20,7 +21,7 @@ planned in [docs/pipeline.md](docs/pipeline.md).
 | 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
 | 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass |
-| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
+| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run with Balancer and Uniswap v4 (17 Oct 2026); checks pass but ezETH's and rsETH's coverage, now declared: to be run again |
 | 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); then token transfers, wallet labels, governance and incidents | R12, R13, R15, R18, R19 | R13 written (0.4.0), to be run; the rest planned |
 | 7 to 12 | Ledger, panels, checks, analysis | R14, R16, R17, D1 to D9 | Planned |
 
