@@ -153,10 +153,12 @@ class BigQueryRunner:
         return sorted(t.table_id for t in self._call(lambda: list(self.client.list_tables(dataset))))
 
     def describe(self, table: str) -> dict[str, Any]:
-        """A table's columns, partitioning, clustering, rows and size (metadata: free)."""
+        """A table's kind (TABLE, VIEW, ...), columns, partitioning, clustering, rows and size (metadata: free). A
+        view reports no partitioning, rows or size of its own: those of the tables under it are not shown."""
         t = self._call(lambda: self.client.get_table(table))
         part = t.time_partitioning
-        return {"columns": [{"name": f.name, "type": f.field_type, "mode": f.mode} for f in t.schema],
+        return {"kind": t.table_type, "columns": [{"name": f.name, "type": f.field_type, "mode": f.mode}
+                                                  for f in t.schema],
                 "partitioning": f"{part.type_} on {part.field}" if part else None,
                 "clustering": list(t.clustering_fields or []), "rows": t.num_rows, "bytes": t.num_bytes}
 

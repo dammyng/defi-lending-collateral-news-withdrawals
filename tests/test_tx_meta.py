@@ -36,6 +36,7 @@ from ch1runs.tx_meta import (
     REQUIRED,
     SAMPLE,
     SOURCE,
+    TABLES,
     _num,
     _rpc_row,
     build_tx_meta,
@@ -146,18 +147,26 @@ class FakeBigQuery:
         self.columns = {t: [*c, "extra"] for t, c in REQUIRED.items()}
         self.types: dict[tuple[str, str], str] = {}
         self.partitioning = "MONTH on block_timestamp"
+        self.kind = "TABLE"                   # Google's dataset holds views, which show no partitioning
+        self.prunes = True                    # a filter on block_timestamp keeps a scan to the month
 
     def tables(self, dataset):
         return sorted([*self.columns, "traces"])
 
     def describe(self, table):
         name = table.rsplit(".", 1)[1]
-        return {"columns": [{"name": c, "type": self.types.get((name, c), "INTEGER"), "mode": "NULLABLE"}
+        view = self.kind == "VIEW"
+        return {"kind": self.kind,
+                "columns": [{"name": c, "type": self.types.get((name, c), "INTEGER"), "mode": "NULLABLE"}
                             for c in self.columns[name]],
-                "partitioning": self.partitioning, "clustering": [], "rows": 10, "bytes": GIB}
+                "partitioning": None if view else self.partitioning, "clustering": [],
+                "rows": 0 if view else 10, "bytes": 0 if view else GIB}
 
     def dry_run(self, sql, params):
         self.dry_runs.append(params)
+        if sql.startswith("SELECT block_number FROM"):  # bq-probe's test of pruning: one column, whole or a month
+            whole = 2_000 * GIB
+            return whole // 120 if "start" in params and self.prunes else whole
         return 5_000_000 if "block" in params else self.estimate
 
     def run(self, sql, params, *, max_bytes_billed, labels, on_done=None, on_cancel=None):
@@ -536,9 +545,18 @@ def test_probe(settings, store):
     assert "FAIL  whole numbers in exact types: transactions: value (FLOAT) would round" in text
     bq.columns["receipts"].append("status")
     bq.types.pop(("transactions", "value"))
-    bq.partitioning = None
+    # Google's tables are views: no partitioning, rows or size in their metadata, yet a month's filter prunes
+    bq.kind = "VIEW"
     ok, report = probe(s, store, bq, client, hidx, registry, comets, "2023-10")
-    assert not ok and "FAIL  partitioned on block_timestamp" in probe_markdown(ok, report)
+    text = probe_markdown(ok, report)
+    assert ok and report["dataset"]["unpartitioned"] == []
+    assert "PASS  a month's filter on block_timestamp keeps the scan to that month" in text
+    assert "logs, transactions, receipts, blocks are views" in text and "logs 16.67 of 2,000.0 GiB" in text
+    assert "A view: BigQuery reports no rows, size, partitioning or clustering for it" in text
+    bq.prunes = False  # a table (or view) the filter does not prune
+    ok, report = probe(s, store, bq, client, hidx, registry, comets, "2023-10")
+    assert not ok and report["dataset"]["unpartitioned"] == list(TABLES)
+    assert "FAIL  a month's filter on block_timestamp keeps the scan to that month" in probe_markdown(ok, report)
 
 
 def test_commands(settings, store, monkeypatch, capsys):

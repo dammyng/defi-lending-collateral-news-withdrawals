@@ -520,8 +520,9 @@ to. About 4.3 million transactions touched the pools of R02 and R06 from August 
 (1.5 million with a withdrawal); aToken transfers between wallets add some more.
 
 **Source.** Google's public Ethereum dataset on BigQuery (`bigquery.dataset`; Google's Blockchain Analytics),
-as the design planned: one query a month (the SQL is in `tx_meta.py`). Its tables are partitioned by month on
-`block_timestamp` and not clustered, so every table is filtered on that column (and on the month's blocks
+as the design planned: one query a month (the SQL is in `tx_meta.py`). Its tables are views over tables
+partitioned by month on `block_timestamp` and not clustered (the views' metadata shows neither; `bq-probe`
+checks the pruning with dry runs), so every table is filtered on that column (and on the month's blocks
 from R01, the same range the stored logs cover), and each table is read once: the month's logs of the
 lending contracts, grouped by transaction; the month's transactions, joined to them in full (so that a
 transaction BigQuery has logs for but no row is seen), plus those sent to a lending contract; their receipts
@@ -577,10 +578,12 @@ whose rows will be fetched free, apart from the estimates.
 change (after `logs --force`, say), with no query.
 
 **Commands.** `ch1runs bq-probe` (it needs the hour index and the registries of chunks 2 and 4, to know a
-month's blocks and contracts) checks the credentials and the project, lists the four tables with their
-partitioning and columns, checks that each is partitioned on `block_timestamp`, that every column the query
-reads exists and that whole numbers are held in types that do not round them (integer, numeric or text, not
-float), dry-runs one month's query (the last, or `--month`), and runs one tiny query (block 17,000,000's time
+month's blocks and contracts) checks the credentials and the project, lists the four tables with their kind
+and columns, checks that a month's filter on `block_timestamp` keeps each table's scan to that month (two
+free dry runs a table, one month against the whole: the tables are views, whose metadata shows no
+partitioning; from 0.4.3), that every column the query reads exists and that whole numbers are held in types
+that do not round them (integer, numeric or text, not float), dry-runs one month's query (the last, or
+`--month`), and runs one tiny query (block 17,000,000's time
 and base fee, billed at BigQuery's 10 MB minimum) whose answer the endpoint must confirm; the report is in
 `reports/bigquery/probe.md`.
 `ch1runs tx-meta --dry-run` estimates every month (free, nothing written); `ch1runs tx-meta` runs them

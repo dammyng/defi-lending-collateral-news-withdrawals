@@ -749,9 +749,32 @@ def build_tx_meta(settings, store, runner, client, hour_index, registry, comets,
 
 # ---------------------------------------------------------------------------- bq-probe
 
+PROBE_BLOCK = 17_000_000                    # mid-April 2023
+PROBE_MONTH = ("2023-04-01", "2023-05-01")  # the partition it is in
+# A month's filter on block_timestamp must cut a table's scan to at most this share of the whole: Ethereum has
+# over a hundred months, so a pruned month scans about 1%; without pruning it scans all of it.
+PRUNED_SHARE = 0.25
+
+
+def _month_bounds() -> dict[str, dt.datetime]:
+    start, stop = (dt.datetime.fromisoformat(d).replace(tzinfo=dt.UTC) for d in PROBE_MONTH)
+    return {"start": start, "stop": stop}
+
+
+def _pruning(runner, table: str) -> dict[str, Any]:
+    """What a month's filter on block_timestamp saves, from two dry runs (free): one column of the whole table,
+    and of one month. Tested rather than read from the metadata, which a view does not carry."""
+    sql = f"SELECT block_number FROM `{table}`"
+    whole = runner.dry_run(sql, {})
+    month = runner.dry_run(sql + " WHERE block_timestamp >= @start AND block_timestamp < @stop", _month_bounds())
+    return {"whole_bytes": whole, "month_bytes": month,
+            "pruned": bool(whole) and month <= PRUNED_SHARE * whole}
+
+
 def describe_dataset(settings, runner) -> dict[str, Any]:
-    """The four tables the query reads: columns, partitioning, clustering, size; the columns it lacks, those of a
-    type that would round whole numbers, and tables not partitioned on block_timestamp."""
+    """The four tables the query reads: kind, columns, partitioning, clustering, size; the columns it lacks,
+    those of a type that would round whole numbers, and tables a month's filter on block_timestamp does not prune
+    (tested with dry runs: the dataset's tables are views, whose partitioning the metadata does not show)."""
     dataset = settings.bigquery.dataset
     present = set(runner.tables(dataset))
     out: dict[str, Any] = {"dataset": dataset, "tables": {}, "missing": {}, "rounding": {}, "unpartitioned": []}
@@ -768,8 +791,10 @@ def describe_dataset(settings, runner) -> dict[str, Any]:
         rounding = [f"{c} ({types[c]})" for c in WHOLE[name] if c in types and types[c] not in EXACT_TYPES]
         if rounding:
             out["rounding"][name] = rounding
-        if not str(info.get("partitioning") or "").endswith(" on block_timestamp"):
-            out["unpartitioned"].append(name)
+        if "block_number" in types and "block_timestamp" in types:
+            info["pruning"] = _pruning(runner, f"{dataset}.{name}")
+            if not info["pruning"]["pruned"]:
+                out["unpartitioned"].append(name)
     return out
 
 
@@ -785,9 +810,16 @@ def probe_markdown(ok: bool, report: dict[str, Any]) -> str:
     found = [t for t in TABLES if t in d["tables"]]
     lines.append(f"{'PASS' if len(found) == len(TABLES) else 'FAIL'}  tables in {d['dataset']}: "
                  f"{', '.join(found) or 'none'}")
-    parts = "; ".join(f"{t}: {d['tables'][t]['partitioning']}" for t in found)
-    lines.append(f"{'FAIL' if d['unpartitioned'] else 'PASS'}  partitioned on block_timestamp (what keeps a month's "
-                 f"query to that month): {parts or 'none'}")
+    def pruned(t: str) -> str:
+        p = d["tables"][t].get("pruning")
+        return f"{t} {gib(p['month_bytes'])} of {gib(p['whole_bytes']):,} GiB" if p else f"{t} not tested"
+
+    views = [t for t in found if str(d["tables"][t].get("kind") or "").upper() == "VIEW"]
+    note = (f" ({', '.join(views)} {'is a view' if len(views) == 1 else 'are views'}, whose partitioning BigQuery "
+            "does not show, hence dry runs)") if views else ""
+    lines.append(f"{'FAIL' if d['unpartitioned'] else 'PASS'}  a month's filter on block_timestamp keeps the scan to "
+                 f"that month (two dry runs a table, one month against the whole){note}: "
+                 f"{'; '.join(pruned(t) for t in found) or 'none'}")
     if d["missing"]:
         lacking = "; ".join(f"{t} lacks {', '.join(c)}" for t, c in d["missing"].items())
         lines.append(f"FAIL  columns R13 reads: {lacking}")
@@ -815,16 +847,20 @@ def probe_markdown(ok: bool, report: dict[str, Any]) -> str:
                      f"billed; {note}")
     for name in found:
         t = d["tables"][name]
-        lines += ["", f"## {name}", "", f"{t['rows'] or 0:,} rows, {gib(t['bytes'] or 0):,} GiB; partitioning "
-                  f"{t['partitioning']}; clustering {', '.join(t['clustering']) or 'none'}", "",
+        if str(t.get("kind") or "").upper() == "VIEW":
+            about = "A view: BigQuery reports no rows, size, partitioning or clustering for it"
+        else:
+            about = (f"{t['rows'] or 0:,} rows, {gib(t['bytes'] or 0):,} GiB; partitioning {t['partitioning']}; "
+                     f"clustering {', '.join(t['clustering']) or 'none'}")
+        p = t.get("pruning")
+        if p:
+            about += (f". One column scans {gib(p['whole_bytes']):,} GiB over the whole table and "
+                      f"{gib(p['month_bytes'])} GiB for {PROBE_MONTH[0][:7]}")
+        lines += ["", f"## {name}", "", about, "",
                   "| column | type | mode | read by R13 |", "| --- | --- | --- | --- |"]
         lines += [f"| {c['name']} | {c['type']} | {c['mode']} | {'yes' if c['name'] in REQUIRED[name] else ''} |"
                   for c in t["columns"]]
     return "\n".join(lines) + "\n"
-
-
-PROBE_BLOCK = 17_000_000                    # mid-April 2023
-PROBE_MONTH = ("2023-04-01", "2023-05-01")  # the partition it is in
 
 
 def probe(settings, store, runner, client, hour_index, registry, comets, month: str) -> tuple[bool, dict[str, Any]]:
@@ -851,8 +887,7 @@ def probe(settings, store, runner, client, hour_index, registry, comets, month: 
     tiny = (f"SELECT block_number, block_timestamp, CAST(base_fee_per_gas AS STRING) AS base_fee_per_gas "
             f"FROM `{cfg.dataset}.blocks` WHERE block_timestamp >= @start AND block_timestamp < @stop "
             "AND block_number = @block")
-    start, stop = (dt.datetime.fromisoformat(d).replace(tzinfo=dt.UTC) for d in PROBE_MONTH)
-    params = {"start": start, "stop": stop, "block": PROBE_BLOCK}
+    params = {**_month_bounds(), "block": PROBE_BLOCK}
     table, job = runner.run(tiny, params, max_bytes_billed=budget.cap(runner.dry_run(tiny, params)),
                             labels={"pipeline": "ch1runs", "table": "probe"},
                             on_done=lambda j: budget.record("bq-probe", j, dataset=cfg.dataset))

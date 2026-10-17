@@ -6,7 +6,7 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.4.2 (16 October 2026).** Chunks 1 to 5 of 12, and the first table of chunk 6, are
+**Status, version 0.4.3 (17 October 2026).** Chunks 1 to 5 of 12, and the first table of chunk 6, are
 written and pass 136 offline tests (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX
 pools, exchange files and a fake BigQuery; no network). Chunks 1 to 4 have been run against Ethereum up to
 September 2026 (from January 2023; chunk 4 from August 2022) and pass their checks; chunk 5 (prices) has

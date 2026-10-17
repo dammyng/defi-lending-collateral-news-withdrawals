@@ -3,6 +3,17 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.4.3, 17 Oct 2026
+
+`bq-probe` no longer fails on Google's dataset, whose tables are views.
+
+- The probe checked partitioning in the tables' metadata. The four tables of Google's Ethereum dataset are
+  views, which BigQuery describes with no partitioning, rows or size, so the check failed (17 Oct 2026) although
+  every month's dry run scanned only that month (43 to 104 GiB a month, growing with the chain's activity).
+  It now tests what matters with two free dry runs a table: one column over the whole table and over one month
+  must differ by at least four to one. The report names views as views.
+- 136 tests.
+
 ## Configuration, 17 Oct 2026 (code 0.4.2)
 
 Chunk 5 run with Uniswap v4's pools (0.4.2, 16 to 17 Oct 2026). Every check of `qa prices` passed but the
