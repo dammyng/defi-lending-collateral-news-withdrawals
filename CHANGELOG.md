@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.4.4, 17 Oct 2026
+
+R13 can spend a free BigQuery allowance first and carry on under a paid project.
+
+- `tx-meta --max-gib N` queries months, oldest first, while their estimates add up to at most N GiB, and leaves
+  the rest for a later run (`--dry-run --max-gib N` shows the split). With 1,000 GiB, inside the free TiB a
+  month, the first run takes August 2022 to November 2023 (928 GiB of the 3,245).
+- Switching projects between runs loses nothing: the stored answers never depended on the project. Each job in
+  `reports/bigquery/jobs.jsonl` now names its project, and a job whose rows were not yet stored is fetched from
+  the project it ran in, wherever the next run is billed.
+- An allowance used up (a project without billing past its free TiB a month, or a custom quota) stops the
+  command with a message saying how to carry on, instead of a generic refusal.
+- 137 tests.
+
 ## 0.4.3, 17 Oct 2026
 
 `bq-probe` no longer fails on Google's dataset, whose tables are views.

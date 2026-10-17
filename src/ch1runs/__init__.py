@@ -8,4 +8,4 @@ on-chain prices (R10, R11). Chunk 6 adds transaction metadata (R13) from
 Google's public BigQuery dataset, checked against the logs read from the chain.
 """
 
-__version__ = "0.4.3"
+__version__ = "0.4.4"

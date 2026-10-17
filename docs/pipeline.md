@@ -587,7 +587,9 @@ that do not round them (integer, numeric or text, not float), dry-runs one month
 and base fee, billed at BigQuery's 10 MB minimum) whose answer the endpoint must confirm; the report is in
 `reports/bigquery/probe.md`.
 `ch1runs tx-meta --dry-run` estimates every month (free, nothing written); `ch1runs tx-meta` runs them
-(`--start-month`, `--end-month` for part of the window); `ch1runs qa tx` checks R13.
+(`--start-month`, `--end-month` for part of the window; `--max-gib` to query, oldest first, only the months
+that fit in a free allowance, leaving the rest for a later run under another project: from 0.4.4); `ch1runs qa
+tx` checks R13.
 
 **Checks** (`ch1runs qa tx`): every month with stored lending logs has R13, built from the stored logs as
 they are now; every transaction of those logs is in R13, once; no lending log found in BigQuery or in a

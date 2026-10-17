@@ -134,7 +134,7 @@ class FakeBigQuery:
 
     def __init__(self, chain: Chain, estimate: int = 40 * GIB):
         self.chain, self.estimate = chain, estimate
-        self.dry_runs, self.runs, self.recovered = [], [], []
+        self.dry_runs, self.runs, self.recovered, self.recovered_from = [], [], [], []
         self.drop_logs: set[tuple[int, int]] = set()
         self.drop_txs: set[str] = set()
         self.drop_receipts: set[str] = set()
@@ -189,8 +189,9 @@ class FakeBigQuery:
             raise RuntimeError("the download broke off")
         return table, job
 
-    def recover(self, job_id):
+    def recover(self, job_id, project=None):
         self.recovered.append(job_id)
+        self.recovered_from.append(project)
         if self.unreachable:
             raise SystemExit(f"could not fetch the rows of BigQuery job {job_id}: run the command again later")
         return None if job_id in self.expired else self.finished.get(job_id)
@@ -449,6 +450,33 @@ def test_rows_lost_after_the_job_ran_are_fetched_not_bought_again(settings, stor
     assert not job_file.exists() and qa_tx(s, store)
 
 
+def test_a_free_allowance_first_then_another_project(settings, store):
+    """`max_gib` queries months, oldest first, while they fit; a later run under another project queries only the
+    months left (the stored answers do not depend on who paid), and the ledger and job records name the project."""
+    s, client, chain, hidx, registry, comets, _w = build_world(settings, store)
+    free = dataclasses.replace(s, bigquery=dataclasses.replace(s.bigquery, project="free-project"))
+    bq = FakeBigQuery(chain)  # 40 GiB a month
+    out = run(free, store, bq, client, hidx, registry, comets, dry_run=True, max_gib=50)
+    assert out["months_to_query"] == 1 and out["months_left_for_a_later_run"] == "1: 2023-10 to 2023-10"
+    assert not bq.runs
+    out = run(free, store, bq, client, hidx, registry, comets, max_gib=50)
+    assert len(bq.runs) == 1 and out["gib_to_scan"] == 40.0
+    assert [b["month"] for b in out["built"]] == ["2023-09"]  # October is neither queried nor built
+    assert not store.partition(R13, month="2023-10").exists()
+
+    paid = dataclasses.replace(s, bigquery=dataclasses.replace(s.bigquery, project="paid-project"))
+    bq.lose_rows = {"2023-10"}  # the paid run's job finishes, its rows are lost: the record names its project
+    with pytest.raises(RuntimeError, match="broke off"):
+        run(paid, store, bq, client, hidx, registry, comets)
+    job_file = store.partition(SOURCE, month="2023-10").with_name(JOB_FILE)
+    assert json.loads(job_file.read_text())["project"] == "paid-project"
+    out = run(free, store, bq, client, hidx, registry, comets)  # back under the free project: fetched from its own
+    assert bq.recovered_from == ["paid-project"] and len(bq.runs) == 2 and out["months_to_query"] == 0
+    ledger = [json.loads(line) for line in (s.reports_dir / "bigquery" / "jobs.jsonl").read_text().splitlines()]
+    assert [e["project"] for e in ledger] == ["free-project", "paid-project"]
+    assert qa_tx(s, store)
+
+
 def test_saved_jobs_that_cannot_serve(settings, store, caplog):
     """A saved job of an older query, an unreadable record and a job BigQuery no longer keeps: each time the month
     is queried again (and estimated as such)."""
@@ -571,6 +599,9 @@ def test_commands(settings, store, monkeypatch, capsys):
     assert main(["tx-meta", "--dry-run"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["months_to_query"] == 2 and not bq.runs
+    assert main(["tx-meta", "--dry-run", "--max-gib", "50"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["months_to_query"] == 1 and out["months_left_for_a_later_run"] == "1: 2023-10 to 2023-10"
     assert main(["bq-probe", "--month", "2023-10"]) == 0
     printed = capsys.readouterr().out
     assert "PASS  dry run of R13's query for 2023-10" in printed and "Ready" in printed
@@ -658,17 +689,20 @@ def test_the_real_client_wrapper():
             self.config = job_config
             return StandInJob()
 
-        def get_job(self, job_id, location):
+        def get_job(self, job_id, project, location):
+            seen_projects.append(project)
             if job_id == "expired":
                 raise gx.NotFound("Not found: Table _anon")
             return StandInJob()
 
     runner.client = StandInClient()
-    seen = []
+    seen, seen_projects = [], []
     table, job = runner.run("SELECT 1", {"n": 1}, max_bytes_billed=123, labels={"a": "b"}, on_done=seen.append)
     assert table.num_rows == 1 and seen == [job] and job.bytes_billed == 10_485_760
     assert runner.client.config.maximum_bytes_billed == 123 and runner.client.config.labels == {"a": "b"}
     assert runner.recover("j1")[1].job_id == "j1" and runner.recover("expired") is None
+    assert runner.recover("j1", "free-project")[1].job_id == "j1"  # a job run in another project is looked up there
+    assert seen_projects == ["my-project", "my-project", "free-project"]
     StandInJob.interrupt = True
     done, stopped = [], []
     with pytest.raises(KeyboardInterrupt):
@@ -681,12 +715,26 @@ def test_the_real_client_wrapper():
     StandInJob.interrupt = False
 
     class Unreachable(StandInClient):
-        def get_job(self, job_id, location):
+        def get_job(self, job_id, project, location):
             raise gx.ServiceUnavailable("backend error")
 
     runner.client = Unreachable()
     with pytest.raises(SystemExit, match="run the command again later"):
         runner.recover("j1")
+    with pytest.raises(SystemExit, match="It ran in project free-project: run once more with "
+                                         "GOOGLE_CLOUD_PROJECT=free-project"):
+        runner.recover("j1", "free-project")
+
+    def free_tier_spent():
+        raise gx.Forbidden("Quota exceeded: Your project exceeded quota for free query bytes scanned.")
+
+    def no_quota_project():
+        raise gx.Forbidden("The bigquery.googleapis.com API requires a quota project, which is not set by default.")
+
+    with pytest.raises(SystemExit, match=r"used up an allowance.*carries on with the months left"):
+        runner._call(free_tier_spent)
+    with pytest.raises(SystemExit, match="Check that billing and the BigQuery API are on"):
+        runner._call(no_quota_project)  # not an allowance used up
 
     def capped():
         raise gx.InternalServerError("Query exceeded limit for bytes billed: 123. 10485760 or higher required.")

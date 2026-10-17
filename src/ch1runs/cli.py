@@ -611,11 +611,11 @@ def cmd_tx_meta(settings: Settings, args) -> int:
     runner = LazyRunner(settings)
     if args.dry_run:
         _print(build_tx_meta(settings, store, runner, None, hour_index, registry, comets, months, dry_run=True,
-                             requery=args.requery))
+                             requery=args.requery, max_gib=args.max_gib))
         return 0
     with _client(settings) as client:
         _print(build_tx_meta(settings, store, runner, client, hour_index, registry, comets, months, force=args.force,
-                             requery=args.requery, max_usd=args.max_usd))
+                             requery=args.requery, max_usd=args.max_usd, max_gib=args.max_gib))
     return 0
 
 
@@ -785,6 +785,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="only estimate what the queries would scan and cost (free), write nothing")
     s.add_argument("--max-usd", type=float, help="stop before running anything if the queries would cost more "
                                                  "(default: bigquery.max_usd_per_command)")
+    s.add_argument("--max-gib", type=float,
+                   help="query months, oldest first, only while this run's queries add up to at most this many GiB "
+                        "(1000 to stay inside a free TiB a month); the rest are left for a later run, with this "
+                        "project or another")
     s.add_argument("--force", action="store_true", help="rebuild R13 from the stored answers (no query, free)")
     s.add_argument("--requery", action="store_true", help="query BigQuery again even for months answered (billed)")
     s.set_defaults(func=cmd_tx_meta)

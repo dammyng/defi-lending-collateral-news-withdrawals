@@ -48,7 +48,7 @@ from typing import Any
 import numpy as np
 import pyarrow as pa
 
-from ch1runs.bq import Budget, Job, gib, usd
+from ch1runs.bq import GIB, Budget, Job, gib, usd
 from ch1runs.comet import LOGS_TABLE as COMET_LOGS
 from ch1runs.logs import TABLE as LOGS_TABLE
 from ch1runs.logs import month_block_range
@@ -637,13 +637,14 @@ def _job_path(store, month: str) -> Path:
     return store.partition(SOURCE, month=month).with_name(JOB_FILE)
 
 
-def _save_job(store, plan: MonthPlan, dataset: str, job: Job, estimate: int) -> None:
-    """Keep a finished job's id beside the month's answer until its rows are stored (written atomically)."""
+def _save_job(store, plan: MonthPlan, dataset: str, job: Job, estimate: int, project: str | None = None) -> None:
+    """Keep a finished job's id (and the project it ran in) beside the month's answer until its rows are stored
+    (written atomically)."""
     path = _job_path(store, plan.month)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps({"query_key": plan.query_key(dataset), "job": job.as_dict(), "estimate_bytes": estimate},
-                              indent=2))
+    tmp.write_text(json.dumps({"query_key": plan.query_key(dataset), "job": job.as_dict(), "project": project,
+                               "estimate_bytes": estimate}, indent=2))
     os.replace(tmp, path)
 
 
@@ -674,7 +675,7 @@ def _recover(store, runner, plan: MonthPlan, dataset: str, budget: Budget, saved
     """Store the rows of a job that ran for this month but whose rows were never stored (the download failed, or
     the run was stopped). Fetching them costs nothing; BigQuery keeps them for about a day, after which the month
     is queried again. Any other failure stops the run (`BigQueryRunner.recover`)."""
-    got = runner.recover(saved["job"]["job_id"])
+    got = runner.recover(saved["job"]["job_id"], saved.get("project"))
     if got is None:
         log.warning("R13 %s: BigQuery no longer has the rows of job %s; the month is queried again", plan.month,
                     saved["job"]["job_id"])
@@ -688,12 +689,16 @@ def _recover(store, runner, plan: MonthPlan, dataset: str, budget: Budget, saved
 
 def build_tx_meta(settings, store, runner, client, hour_index, registry, comets, months: list[str], *,
                   force: bool = False, requery: bool = False, dry_run: bool = False,
-                  max_usd: float | None = None) -> dict[str, Any]:
+                  max_usd: float | None = None, max_gib: float | None = None) -> dict[str, Any]:
     """R13 for `months`: dry-run each month's query, check the total against the budget, then query and build.
 
     A month whose query answer is stored (for the same SQL, dataset, blocks and contracts) is not queried
     again unless `requery`; `force` rebuilds R13 from the stored answers (free). A month whose last job ran but
-    whose rows were not stored has them fetched from that job first, free (not with `requery`)."""
+    whose rows were not stored has them fetched from that job first, free (not with `requery`).
+
+    With `max_gib`, months are queried oldest first only while this run's estimates add up to no more than that
+    many GiB (a free tier's TiB, say); the rest are left, and a later run, in this project or another (the
+    stored answers do not depend on which project paid), queries them."""
     cfg = settings.bigquery
     if cfg is None:
         raise SystemExit("config/study.yaml has no `bigquery:` section")
@@ -712,10 +717,25 @@ def build_tx_meta(settings, store, runner, client, hour_index, registry, comets,
     for p in to_query:
         estimates[p.month] = runner.dry_run(sql, p.query_params())
         budget.check_query(f"R13 {p.month}", estimates[p.month])
+    left: list[str] = []  # months beyond this run's GiB, for a later run
+    if max_gib is not None:
+        allowed, used = int(max_gib * GIB), 0
+        for i, p in enumerate(to_query):
+            if used + estimates[p.month] > allowed:
+                left = [q.month for q in to_query[i:]]
+                break
+            used += estimates[p.month]
+        estimates = {m: e for m, e in estimates.items() if m not in left}
     total = sum(estimates.values())
-    summary: dict[str, Any] = {"months": len(plans), "months_to_query": len(to_query), "gib_to_scan": gib(total),
+    summary: dict[str, Any] = {"months": len(plans), "months_to_query": len(estimates), "gib_to_scan": gib(total),
                                "usd_at_list_price": budget.usd(total),
                                "note": "list price before the free TiB a month; dry runs cost nothing"}
+    if max_gib is not None:
+        summary["max_gib"] = max_gib
+        summary["months_left_for_a_later_run"] = (f"{len(left)}: {left[0]} to {left[-1]}" if left else 0)
+        if left:
+            log.info("R13: %d months fit in %g GiB this run; %d (%s to %s) are left for a later run", len(estimates),
+                     max_gib, len(left), left[0], left[-1])
     if dry_run:
         summary["gib_by_month"] = {m: gib(b) for m, b in estimates.items()}
         if saved:  # fetched free from the jobs that ran, unless BigQuery no longer has their rows
@@ -724,12 +744,14 @@ def build_tx_meta(settings, store, runner, client, hour_index, registry, comets,
     budget.check_total(estimates)
     built = []
     for p in plans:
+        if p.month in left:
+            continue  # not queried in this run
         if p.month in estimates:
             estimate = estimates[p.month]
 
             def finished(job: Job, p=p, estimate=estimate) -> None:
                 # Kept before the rows are downloaded: BigQuery bills the job whether or not they arrive.
-                _save_job(store, p, cfg.dataset, job, estimate)
+                _save_job(store, p, cfg.dataset, job, estimate, cfg.project)
                 budget.record(f"R13 {p.month}", job, dataset=cfg.dataset, estimate_bytes=estimate,
                               sql_sha256=sha256_text(sql))
 

@@ -2,9 +2,9 @@
 
 The dataset (`bigquery.dataset` in config/study.yaml, Google's Blockchain Analytics) is public; queries are
 billed to the Google Cloud project named in GOOGLE_CLOUD_PROJECT (.env), at the on-demand price ($6.25 per
-TiB scanned in October 2026, the first TiB each month free). Its tables are partitioned by month on
-`block_timestamp` and not clustered, so a query pays for every column it names over every month it touches,
-however few rows it keeps. Three guards follow:
+TiB scanned in October 2026, the first TiB each month free, per billing account). Its tables are views over
+tables partitioned by month on `block_timestamp` and not clustered, so a query pays for every column it names
+over every month it touches, however few rows it keeps. Three guards follow:
 
 1. every query is dry-run first (free), and one estimated above `max_gib_per_query` is not run;
 2. a command adds up the estimates of all its queries before running any, and stops above
@@ -13,7 +13,9 @@ however few rows it keeps. Three guards follow:
    `max_gib_per_query`), so that BigQuery fails it rather than bill more.
 
 Every job run is appended to reports/bigquery/jobs.jsonl as soon as it finishes, before its rows are
-downloaded: job id, bytes billed and their cost at the list price (before the free tier). A job stopped with
+downloaded: the project, job id, bytes billed and their cost at the list price (before the free tier). A
+project whose allowance is used up (one without billing, past its free TiB a month) stops the command with a
+message; what was answered is kept, and the same command, under another project, carries on. A job stopped with
 Ctrl-C is cancelled. The client library is optional (`pip install -r
 requirements-bigquery.lock.txt`); credentials are Google's Application Default Credentials (`gcloud auth
 application-default login`), kept by Google's tools outside the repository.
@@ -24,6 +26,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import logging
+import re
 from collections.abc import Callable, Mapping
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -39,6 +42,9 @@ MARGIN = 1.10              # a job may bill up to 10% above its dry run
 SLACK = 100 * 1_000_000    # ... and at least 100 MB above it: BigQuery bills 10 MB at least per table read
 
 INSTALL_HINT = "install it into the project's .venv with `pip install -r requirements-bigquery.lock.txt`"
+# An allowance used up: "Quota exceeded: Your project exceeded quota for free query bytes scanned" (a project
+# without billing past its free TiB a month), a custom daily quota, and the like; not "requires a quota project".
+_QUOTA = re.compile(r"quota\s+exceeded|exceeded\s+(the\s+)?(custom\s+)?quota|quotaExceeded", re.I)
 AUTH_HINT = ("no Google credentials found: install the gcloud CLI, run `gcloud auth application-default login`, "
              "then `gcloud auth application-default set-quota-project <project id>` (see README, BigQuery)")
 
@@ -129,21 +135,30 @@ class BigQueryRunner:
         return out
 
     def _call(self, fn):
-        """Run `fn`, turning BigQuery's refusals (and expired credentials) into messages that say what to do."""
+        """Run `fn`, turning BigQuery's refusals (and expired credentials) into messages that say what to do. An
+        allowance used up (a project without billing past its free TiB a month, or a custom quota) says how to
+        carry on."""
         import google.auth.exceptions
         from google.api_core import exceptions as gx
 
         try:
             return fn()
-        except gx.Forbidden as exc:
-            raise SystemExit(f"BigQuery refused the request: {_first_line(exc)}. Check that billing and the BigQuery "
-                             f"API are on for project {self.project}.") from None
-        except gx.NotFound as exc:
-            raise SystemExit(f"BigQuery: {_first_line(exc)}. Check bigquery.dataset in config/study.yaml.") from None
-        except gx.BadRequest as exc:
-            raise SystemExit(f"BigQuery rejected the query: {_first_line(exc)}") from None
-        except gx.GoogleAPICallError as exc:  # among them a job stopped at its maximum_bytes_billed
-            raise SystemExit(f"BigQuery: {_first_line(exc)}") from None
+        except gx.GoogleAPICallError as exc:
+            if _QUOTA.search(str(exc)):
+                raise SystemExit(f"BigQuery: {_first_line(exc)}. Project {self.project} has used up an allowance (in "
+                                 "a project without billing, the free TiB of queries a month). The months already "
+                                 "answered are kept: set GOOGLE_CLOUD_PROJECT to a project with billing (or wait for "
+                                 "next month) and run the same command again; it carries on with the months "
+                                 "left.") from None
+            if isinstance(exc, gx.Forbidden):
+                raise SystemExit(f"BigQuery refused the request: {_first_line(exc)}. Check that billing and the "
+                                 f"BigQuery API are on for project {self.project}.") from None
+            if isinstance(exc, gx.NotFound):
+                raise SystemExit(f"BigQuery: {_first_line(exc)}. Check bigquery.dataset in config/study.yaml.") \
+                    from None
+            if isinstance(exc, gx.BadRequest):
+                raise SystemExit(f"BigQuery rejected the query: {_first_line(exc)}") from None
+            raise SystemExit(f"BigQuery: {_first_line(exc)}") from None  # among them a job stopped at its cap
         except google.auth.exceptions.RefreshError:
             raise SystemExit("the Google credentials have expired or been revoked: run "
                              "`gcloud auth application-default login` again") from None
@@ -209,15 +224,18 @@ class BigQueryRunner:
             if on_cancel is not None:
                 on_cancel(info)
 
-    def recover(self, job_id: str) -> tuple[pa.Table, Job] | None:
+    def recover(self, job_id: str, project: str | None = None) -> tuple[pa.Table, Job] | None:
         """The rows of a job that finished earlier, or None once BigQuery no longer has them (it keeps a job's
         rows for about a day) or the job failed. Any other error stops the run, so that a passing fault never
-        pays for the query twice: the job's record stays for the next run."""
+        pays for the query twice: the job's record stays for the next run. `project` is the project the job ran
+        in, when it is not the current one (the credentials must still reach it)."""
         from google.api_core import exceptions as gx
+
+        where = project or self.project
 
         def fetch() -> tuple[pa.Table, Job] | None:
             try:
-                job = self.client.get_job(job_id, location=self.location)
+                job = self.client.get_job(job_id, project=where, location=self.location)
                 if job.error_result:
                     return None  # it failed: no rows, and BigQuery bills no failed query
                 if job.state != "DONE":
@@ -229,9 +247,11 @@ class BigQueryRunner:
         try:
             return self._call(fetch)
         except SystemExit as exc:
+            elsewhere = (f" It ran in project {where}: run once more with GOOGLE_CLOUD_PROJECT={where}, or use "
+                         "credentials that reach it.") if where != self.project else ""
             raise SystemExit(f"could not fetch the rows of BigQuery job {job_id}, which ran before ({exc}). Its "
                              "record is kept: run the command again later, rather than pay for the query "
-                             "twice") from None
+                             f"twice.{elsewhere}") from None
 
     @staticmethod
     def _info(job) -> Job:
@@ -271,8 +291,8 @@ class LazyRunner:
     def run(self, sql: str, params: Mapping[str, Any], **kw: Any) -> tuple[pa.Table, Job]:
         return self._get().run(sql, params, **kw)
 
-    def recover(self, job_id: str) -> tuple[pa.Table, Job] | None:
-        return self._get().recover(job_id)
+    def recover(self, job_id: str, project: str | None = None) -> tuple[pa.Table, Job] | None:
+        return self._get().recover(job_id, project)
 
 
 class Budget:
@@ -309,7 +329,8 @@ class Budget:
     def record(self, what: str, job: Job, **extra: Any) -> None:
         self.ledger.parent.mkdir(parents=True, exist_ok=True)
         entry = {"time_utc": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"), "command": self.command,
-                 "what": what, **job.as_dict(), "usd_at_list_price": self.usd(job.bytes_billed), **extra}
+                 "what": what, "project": self.cfg.project, **job.as_dict(),
+                 "usd_at_list_price": self.usd(job.bytes_billed), **extra}
         with self.ledger.open("a") as fh:
             fh.write(json.dumps(entry, default=str) + "\n")
         log.info("%s: BigQuery job %s billed %.2f GiB (about $%.2f at list price)", what, job.job_id,
