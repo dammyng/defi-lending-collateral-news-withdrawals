@@ -647,7 +647,7 @@ on either side.
 | `logs.py` | Adaptive `eth_getLogs` (with optional topic filters) and the raw log table |
 | `decode.py` | R02, R03 and R04 from raw logs |
 | `reserveconfig.py` | Decoding of the reserve configuration bitmap |
-| `state.py` | R05 |
+| `state.py` | R05 | 
 | `events_comet.py` | Event declarations for Compound v3 markets and their configurator |
 | `comet.py` | Compound v3 registry, raw logs, R06 and R07 |
 | `sky.py` | R08 (savings-rate changes) and R09 (savings rates, vaults and balances, hourly) |

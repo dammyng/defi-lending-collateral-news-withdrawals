@@ -3,6 +3,22 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## Run, 17 Oct 2026: R13 (code 0.4.4)
+
+R13 is built for all 50 months (August 2022 to September 2026), and `qa tx` passes.
+
+- 4,771,345 transactions. No lending log is missing from the stored logs, and none of the stored logs is missing
+  from BigQuery; daily counts equal BigQuery's on all 1,498 days (the design's coverage check). BigQuery had
+  every transaction, so none was read from the endpoint, and the 12 sampled each month agreed with it field by
+  field.
+- The 50 queries billed 3,242 GiB, $19.79 at list price, across four Google Cloud projects, each kept within
+  its free TiB a month: 16, 18, 12 and 4 months, oldest first.
+- Runs that stopped on a BigQuery error were started again with the same command, which carried on from the
+  months already stored. BigQuery bills nothing for a query it refuses, and no month was queried twice (one
+  job each, all in `reports/bigquery/jobs.jsonl`).
+- The projects' ids appear only under `reports/bigquery/` (that log and the probe's report), not in the data's
+  manifests, which record each job's id and location; a deposit of the data does not name them.
+
 ## 0.4.4, 17 Oct 2026
 
 R13 can spend a free BigQuery allowance first and carry on under a paid project.
