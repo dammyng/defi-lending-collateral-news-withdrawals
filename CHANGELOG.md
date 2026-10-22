@@ -3,6 +3,39 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.5.0, 22 Oct 2026
+
+Chunk 7: the ledger of balance changes (D1), its checks and the sample for the hand audit.
+
+- `ch1runs ledger` builds D1 month by month for Aave Core, Aave Prime, SparkLend and the five Compound v3
+  markets: one row per change in a wallet's balance, with its channel, the scaled change, the index, the
+  balance after the transaction, the counterparty, the contract the tokens were routed through and the
+  transaction's sender (R13). Beside it: hourly totals by token, every balance at each month's end, and each
+  token's implementation eras with the rounding applied (data dictionary, D1). No endpoint is called.
+- Aave family: debt tokens as well as aTokens, from each reserve's listing. The rounding of each
+  implementation era is found from the events (Aave v3.5, 7 August 2025, changed what token events report),
+  every event's balance increase is checked against the ledger's own balance, GHO's discount is burnt, and
+  from AIP 308 (1 September 2023) a full repayment of GHO burns the whole balance (before it, it could leave a
+  unit, as the data show).
+- Attribution: aTokens are followed through any number of contracts within a transaction. A withdrawal is the
+  wallet's whose balance fell, a deposit passed on is the final holder's, and a liquidation is never netted.
+- Compound v3: supply principals from the Transfers with the zero address. Between R07's hourly reads Comet's
+  own accrual is replayed from R07's indexes, totals and rate curve, and checked against R07's next index.
+- `extraction.comet_state_start: 2022-08-01` (config/study.yaml): R07 now starts at Compound v3's launch, since
+  every principal depends on the index since then; `comet-state` reads the months it lacks (about 20,000
+  calls).
+- `ch1runs qa ledger` (reports/qa/chunk7_ledger.md): every month built from its current inputs; scaled aToken
+  supply and variable debt equal to R05's at every hour, exactly; no balance-increase mismatch, unmatched
+  Mint or Burn, or balance below zero; Compound v3 within 10^-5 of R07; and the hand audit. `ch1runs
+  ledger-audit` draws its 100 routed withdrawals (reports/ledger/attribution_audit.csv, with instructions).
+- `make chunk7` runs `comet-state`, `qa comet`, `ledger`, `qa ledger` and `ledger-audit`.
+- Tried on a copy of the real data before release (22 Oct 2026). Aave Core, Aave Prime and SparkLend:
+  1,692,814 reserve-hours of supply and as many of debt equal to R05's, with no problem of any kind (v3.5 found
+  at block 23,088,584; one month built twice). Compound v3 USDT, wstETH and USDS: 86% to 92% of their hours with
+  events replayed exactly, the principals within 6 x 10^-9 of R07's total supply base. USDC and WETH need R07
+  from August 2022 first.
+- 160 tests.
+
 ## Run, 17 Oct 2026: R13 (code 0.4.4)
 
 R13 is built for all 50 months (August 2022 to September 2026), and `qa tx` passes.

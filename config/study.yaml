@@ -26,6 +26,9 @@ extraction:
   comet_history_start: 2022-08-01
   # Hourly contract state (R05) starts with the pilot window.
   state_start: 2023-10-01
+  # Compound v3's hourly state (R07) starts at its first market's launch: the ledger (chunk 7) needs the
+  # supply index at every event since then to turn amounts into principals.
+  comet_state_start: 2022-08-01
   # Last day extracted. Set to 2027-03-31 for the prospective run (week 26).
   end: 2026-09-30
   # Spacing of the hour index (R01). Keep 60: later steps read the hourly table.

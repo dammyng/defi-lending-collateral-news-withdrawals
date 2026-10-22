@@ -256,6 +256,7 @@ class Settings:
     registry_scan_fallback_block: int
     comet_history_start: dt.date | None = None
     comets: dict[str, CometConfig] = field(default_factory=dict)
+    comet_state_start: dt.date | None = None
     sky: SkyConfig | None = None
     prices: PricesConfig | None = None
     episodes: tuple[Episode, ...] = ()
@@ -267,6 +268,12 @@ class Settings:
         if self.comets and self.comet_history_start:
             return min(self.history_start, self.comet_history_start)
         return self.history_start
+
+    @property
+    def comet_state_from(self) -> dt.date:
+        """First day of Compound v3's hourly state (R07): each market's launch, since the ledger's principals need
+        the index from then (chunk 7); the other hourly state starts at state_start."""
+        return self.comet_state_start or self.state_start
 
     def market(self, key: str) -> MarketConfig:
         try:
@@ -535,6 +542,7 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         registry_scan_fallback_block=int(markets_yaml.get("registry_scan_fallback_block", 16_000_000)),
         comet_history_start=parse_date(ext["comet_history_start"]) if ext.get("comet_history_start") else None,
         comets=comets,
+        comet_state_start=parse_date(ext["comet_state_start"]) if ext.get("comet_state_start") else None,
         sky=sky,
         prices=prices,
         episodes=episodes,

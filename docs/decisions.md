@@ -1,7 +1,7 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5, and R13
-of chunk 6, led to the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5, R13 of
+chunk 6 and chunk 7 led to the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
 change what the design says about data collection should be entered in its deviations log before the
 design is registered (gate G0); the first table is written in the log's own columns for that purpose.
 
@@ -31,6 +31,12 @@ design is registered (gate G0); the first table is written in the log's own colu
 
 | 16 Oct 2026 | Data collection, part 1: R13 | R13 holds every transaction in which a lending contract of the study (every address in the registries of chunks 2 and 4: pools, configurators, providers, oracles, rate strategies, aTokens, debt tokens, Compound v3 markets) emitted a log, or that was sent to one, so failed direct calls are in with status 0. Source: Google's BigQuery dataset, one query a month, with transactions BigQuery lacks read from the endpoint and 12 a month checked against it field by field. Columns added: block, time, transaction index, value, gas limit, fee caps, base fee, transaction type, the lending logs in it and their markets; "gas price" is the effective gas price | "A transaction touching a lending contract" made exact: logs give every successful one, the target the failed direct calls (failed calls through routers are in the traces, R14). The design names RPC receipts and BigQuery; about 4.3 million transactions are too many to read one by one from a rate-limited endpoint (some 9 million calls), so BigQuery is the source and the endpoint the check. The added columns cost little (about $1 over the window): the sender serves the attribution rules, the type R15 (type 4 marks EIP-7702 delegation), and the fee columns are the design's gas price with its parts. Aave and SparkLend count from January 2023, when their stored logs start (Aave Core's contracts were deployed in late December 2022, before any reserve was listed) |
 | 16 Oct 2026 | Checks: coverage | The coverage check against BigQuery is made when R13 is built (chunk 6), not with D1, and log by log as well as by day: every lending log in BigQuery (or in a receipt read from the endpoint) must be in the stored logs, with no tolerance; daily counts must agree within 0.1%, as registered | The comparison uses the query R13 runs anyway, so it costs nothing more, and a missing withdrawal is an error however busy its day; checking before D1 is built means a month the endpoint read incompletely is fetched again before anything is derived from it |
+| 22 Oct 2026 | Derived tables: D1 | D1 covers debt as well as supply: variable and stable debt tokens in the Aave-family markets (GHO's included), with channels for borrowing, repayment, liquidation, bad debt written off (`deficit`), rate swaps and GHO's discount. It adds the counterparty, the routed-via address for deposits too, the balance after the transaction, the transaction's sender and target (R13) and, for Compound v3, whether the index was exact. Built from R2, R3, R4 (the tokens' upgrades), R13 and R1; for Compound v3 from R6, R7, R13 and R1. R8, R12 and R14 are not needed for it | D2 holds scaled debt beside supply, D3's pure-supplier status needs debt, and D6 and D8 need borrowing; reconciling debt as well as supply checks the ledger twice over. The sender serves the attribution audit and R15. R8 (Sky's rates), R12 (transfers out of wallets) and R14 (failed attempts) describe what surrounds a balance change, not the change |
+| 22 Oct 2026 | Derived tables: D1, attribution rules | The rules are applied to aTokens followed through any number of addresses within a transaction, first in first out: a withdrawal is the wallet's whose balance fell however many contracts the aTokens passed through (`routed_via` names the first); aTokens deposited for one address and passed on in the same transaction are the deposit of the wallet that ends with them; transfers through intermediaries are transfers between the two ends; a liquidation is never netted (the borrower's collateral leaves the borrower, and what the liquidator receives is the liquidator's). A liquidation's protocol fee, deficits covered and unbacked mints are channels of their own besides liquidation, repayment with aTokens and treasury mints | The design's rule names one gateway or router that burns what it receives. On the real data routes have two hops or more, and contracts (collateral swaps, vaults) supply for themselves and pass the aTokens on in the same transaction: Aave Prime's busiest router alone carried 2,912 routed withdrawals and 2,411 routed deposits. Following the tokens needs no list of routers (R15) and covers contracts not yet labelled |
+| 22 Oct 2026 | Derived tables: D1 | How token amounts are rounded is decided for each implementation era of each token from the events, and every event is checked. From Aave v3.5 (7 August 2025, block 23,088,584 in Aave Core and Prime) the token events report differences of balances rounded down (aTokens) or up (debt), not the amounts the action implies. The ledger tests each era's events (a transfer's scaled amount against its amount; a Mint's or Burn's amount against the pool event's) and builds the months concerned again when a verdict changes; each event's `balanceIncrease` must equal the interest the ledger's own balance earned | An exact reconciliation needs the exact rule, and the design predates v3.5. No list of upgrades with their rounding exists to configure, and a misread era shows at once (2,294 mismatches in Aave Prime's first August 2025 build, before the verdict settled). An index of exactly one ray (a reserve nobody borrows from: Prime's ezETH and tETH) gives no evidence either way, so such a reserve takes its rounding from the other tokens of the same implementation |
+| 22 Oct 2026 | Derived tables: D1 (GHO) | GHO's debt token in Aave Core is modelled as gho-core's GhoVariableDebtToken: the discount on accrued interest is burnt (channel `discount`), and from AIP 308 (1 September 2023, the token's first upgrade) a repayment of the whole debt burns the whole balance; before it, such a repayment burnt its amount plus the discount and could leave a unit. Aave Prime's GHO has its market's standard tokens | Found in the data: with the full-repayment rule from the start, seven balances fell below zero by one unit and GHO's debt total stayed up to six units below R05's at every hour from October 2023; with it from AIP 308 every hour reconciles exactly. The governance record agrees: a full repayment could leave dust, the GHO reserve was paused on 25 August 2023, and AIP 308 upgraded the token on 1 September |
+| 22 Oct 2026 | Checks: supply reconciliation | The reconciliation covers variable debt as well as aToken supply, and is exact for the Aave family (no difference at any hour). For Compound v3 it holds within 10^-5 of the total supply base rather than to rounding | Compound v3 emits no index. The ledger replays Comet's accrual between R07's hourly reads, exact in about nine hours in ten; an account accrued without an event (reward claims) leaves an hour's indexes off by a few parts in 10^9. On the three markets launched after October 2023 the largest gap was 6 x 10^-9 |
+| 22 Oct 2026 | Data collection, part 1: R7 | Compound v3's hourly state starts at the first market's launch, 1 August 2022 (`comet_state_start`), not 1 October 2023 | A supply principal depends on the index at every event since launch, and R7 is where the index comes from; the extra 14 months are about 20,000 Multicall3 calls |
 
 ## Further choices (no change to the design)
 
@@ -310,6 +316,37 @@ a job record, and covers the traces R14 needs later. The endpoint alone would ne
 The cost (an estimated $10 to $25 for R13) buys a second, independent copy of every lending log: the
 comparison with the logs read from the endpoint is the design's coverage check.
 
+**D1: stable debt.** Aave's stable debt tokens (stable borrowing ended with v3.2) keep a principal, not a
+scaled balance: each Mint's amount (the borrowing plus the interest accrued since) adds to it, each Burn's
+takes from it, and no index applies. R03 holds the amount in `amount` for these tokens. Their hourly totals
+are not reconciled, since R05 reads no scaled total for them.
+
+**D1: how a rounding verdict is reached.** For each token and implementation era: a transfer whose two
+roundings differ counts for half up or v3.5; a Mint's or Burn's amount equal to the pool event's counts for
+half up only after eight such matches with nothing else (v3.5 leaves a difference about half the time), and
+one within v3.5's window of two units counts for v3.5. Both rules seen in one era stop the build: an upgrade
+is probably missing from R04. An era with no evidence takes the verdict of another era with the same
+implementation, else that of most tokens of its type upgraded in the same block (one governance payload), else
+the token's previous era's, else that of most of the market's tokens of its type at the era's start. The verdicts are kept in `D1_token_eras.parquet`, so a second build starts from them.
+
+**D1: monthly checkpoints.** `D1_state` holds every balance at the end of each month and each month records a
+chain over its inputs and every earlier month's, so a changed input (a month of R03 decoded again, a verdict
+changed) rebuilds that month and every later one, and nothing else. The checkpoints follow from D1 and need
+not be deposited.
+
+**D1: Compound v3 balances that left.** A withdrawal takes an account's whole principal only when its amount
+is the present value of the ledger's balance to the unit and 10^-8: wallets often leave the interest accrued
+since their interface read the balance (about 2 x 10^-8 a block at 5% a year), which a looser test would take
+away, as the first build on real data showed (a vault left 0.25 USDT, withdrawn a day later). Each account
+carries how far its balance may be off, from the index's possible error at its events (10^-8 where the index
+is exact, the hour's growth where it is not, since the index only grows); a balance below zero by no more
+than that is set to zero in a `rounding` row, and beyond it is a problem that fails `qa ledger`.
+
+**D1: the hand audit.** `ch1runs ledger-audit` draws the 100 routed withdrawals by the SHA-256 of a fixed seed
+with each row's transaction, log and part, so the draw can be repeated and does not depend on the order of
+the files; the sample is written once, and a file being checked is never replaced. `qa ledger` passes the
+check only when all 100 rows say yes and every row is still in the ledger.
+
 ## Known gaps in the data
 
 * **SparkLend DAI rate curve, 1 Oct 2023 to 29 Jan 2024** (2,895 hours in R05). Spark's DAI rate
@@ -359,14 +396,10 @@ comparison with the logs read from the endpoint is the design's coverage check.
   identity holds exactly in all of them. A buffer measured as one minus utilisation turns negative in
   exactly those hours, which are among the tightest; spare cash over supply (`base_balance` ÷
   `total_supply`) stays defined. To settle when D6 is built.
-* **Exact Compound v3 principals and borrow positions (chunks 7 and 8).** Supply, Withdraw and Transfer
-  report present values; a wallet's principal (its scaled balance) needs the supply index at the event's
-  block, which no event carries. R07 gives the index each hour, and between accruals it grows by rate ×
-  time, so chunk 7 can either replay the accruals event by event (each event accrues interest first) or
-  approximate with the hourly index and reconcile against `userBasic` read at month ends. Borrow positions
-  are harder: a base transfer that borrows from the sender or repays the receiver's debt emits no event,
-  so the pure-supplier check (chunk 8) will read `userBasic` for the wallets it classifies. To decide when
-  chunks 7 and 8 are written.
+* **Compound v3 borrow positions (chunk 8).** Supply principals are settled in chunk 7, which replays the
+  accruals between R07's reads. Borrow positions are harder: a base transfer that borrows from the sender
+  or repays the receiver's debt emits no event, so the pure-supplier check (chunk 8) will read `userBasic`
+  for the wallets it classifies. To decide when chunk 8 is written.
 
 * **Data deposit size.** Raw logs dominate the volume (an estimate of 10 to 20 GB for chunks 1 to 3).
   OSF Storage allows 5 GB for a private project and 50 GB for a public one; depositing the R-tables

@@ -825,7 +825,7 @@ def reverted_reads(rows: list[dict], collateral: list[dict]) -> list[dict]:
 
 def build_comet_state_month(settings, client, store, registry: CometRegistry, hour_index, month: str,
                             *, force: bool = False, reader: CometStateReader | None = None) -> dict[str, Any]:
-    start = max(to_unix(month_start(month)), to_unix(midnight_utc(settings.state_start)))
+    start = max(to_unix(month_start(month)), to_unix(midnight_utc(settings.comet_state_from)))
     stop = min(to_unix(next_month_start(month)), hour_index.last_unix + 1)
     boundaries = hour_index.boundaries(start, stop)
     if not boundaries:

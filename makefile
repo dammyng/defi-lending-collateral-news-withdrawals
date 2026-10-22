@@ -10,7 +10,7 @@ TRIAL_DIR ?= $(HOME)/ch1-trial
 TRIAL = CH1RUNS_DATA_DIR=$(TRIAL_DIR)/data CH1RUNS_REPORTS_DIR=$(TRIAL_DIR)/reports $(BIN)/ch1runs
 TRIAL_MONTH = --start-month 2024-03 --end-month 2024-03
 
-.PHONY: help setup test lint smoke trial chunk1 chunk2 chunk3 chunk4 chunk5 qa checksums
+.PHONY: help setup test lint smoke trial chunk1 chunk2 chunk3 chunk4 chunk5 chunk7 qa checksums
 
 help: ## list targets
 	@grep -E '^[a-z0-9]+:.*## ' Makefile | sed -E 's/:.*## /\t/'
@@ -75,6 +75,13 @@ chunk5: ## exchange prices R10, price sources, on-chain prices R11 (Balancer's, 
 	$(BIN)/ch1runs uniswap-v4-prices
 	$(BIN)/ch1runs chainlink-logs
 	$(BIN)/ch1runs qa prices
+
+chunk7: ## Compound v3 state from launch, the ledger D1, its checks (the hand audit fails until done), the audit sample
+	$(BIN)/ch1runs comet-state
+	$(BIN)/ch1runs qa comet
+	$(BIN)/ch1runs ledger
+	-$(BIN)/ch1runs qa ledger
+	$(BIN)/ch1runs ledger-audit
 
 qa: ## all checks for the chunks run so far
 	$(BIN)/ch1runs qa all

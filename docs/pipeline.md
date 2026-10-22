@@ -5,7 +5,8 @@ that must pass before its tables are used, and maps onto the raw tables (R1 to R
 (D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
 their checks; chunk 5 has been run (versions 0.3.0 to 0.3.2, Balancer's pools from 0.3.2), and 0.3.3 adds
 Uniswap v4's pools and hours declared without a market. 0.4.0 starts chunk 6 with R13, transaction metadata
-from BigQuery. The rest are planned and will be added in order.
+from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1). The rest are planned and will
+be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -14,8 +15,8 @@ from BigQuery. The rest are planned and will be added in order.
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
-| 6 | Transaction metadata (0.4.0); token transfers, wallet labels, governance and incident list; optional Morpho borrows | R13; R12, R15, R18, R19 | W3 to W6 | R13 written, to be run; the rest planned |
-| 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Planned |
+| 6 | Transaction metadata (0.4.0); token transfers, wallet labels, governance and incident list; optional Morpho borrows | R13; R12, R15, R18, R19 | W3 to W6 | R13 run, checks pass; the rest planned |
+| 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Written (0.5.0), to be run |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
 | 10 | Remaining checks (indexes, spare cash, coverage, published figures); data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
@@ -606,17 +607,90 @@ on either side.
 (`gcloud auth application-default login`); `GOOGLE_CLOUD_PROJECT` in `.env`; the client library
 (`pip install -r requirements-bigquery.lock.txt`). README, "BigQuery (chunk 6)", gives the steps.
 
-## Chunks 6 (the rest) to 12 (planned)
+## Chunk 7: ledger of balance changes (D1; 0.5.0)
+
+**Modules.** `ledger.py` (Aave Core, Aave Prime and SparkLend), `ledger_comet.py` (Compound v3),
+`qa_ledger.py` (the checks and the sample for the hand audit). The tables are described in the data
+dictionary (D1).
+
+**What D1 holds.** One row per change in a wallet's balance from one token event: aTokens, variable and
+stable debt tokens in the three Aave-family markets from each reserve's listing, and base-asset supply in the
+five Compound v3 markets from their launch. Each row has the owner, the channel (deposit, withdrawal,
+transfer, liquidation and the rest), the scaled change, the index, the balance after the transaction, the
+counterparty, the contract the tokens were routed through, and the transaction's sender and target (R13).
+
+**Aave family: balances to the unit.** Token events report amounts in tokens, net of the interest accrued
+since the wallet's last action, so each wallet's scaled balance is rebuilt event by event from listing. How
+amounts are rounded changed with Aave v3.5 (7 August 2025): to v3.4 a Mint or Burn implies its scaled amount
+alone; from v3.5 its value is the difference of two rounded balances, so the new balance is solved from the
+old one and the wallet's last index. Which rule a token follows is decided for each of its implementation
+eras (from the `Upgraded` events in R04) by the events themselves: a transfer's scaled amount against its
+token amount, and a Mint's or Burn's amount against the pool event's. A month whose verdict changes is built
+again with every later one. Every event then checks the ledger: its `balanceIncrease` must equal the interest
+the ledger's balance earned since the wallet's last action. GHO's debt token in Aave Core burns a discount on
+accrued interest, recorded as channel `discount`, and from its first upgrade (AIP 308, 1 September 2023) a
+repayment of the whole debt burns the whole balance; before it, it could leave a unit. Stable debt keeps a
+principal that each Mint adds to and each Burn takes from.
+
+**Channels and attribution.** A token event takes the channel of the pool event that follows it in the
+transaction (the token events of a pool call precede the pool's event). Within a transaction, aTokens that
+pass through an address are followed, first in first out, from the wallet whose balance fell to where they
+end: a contract that receives aTokens and withdraws them passes the withdrawal back to the wallet they came
+from (`routed_via` names the first contract), aTokens deposited for one address and passed on are the
+deposit of the wallet that ends with them, and transfers through intermediaries are transfers between the two
+ends. Liquidations are never netted. A Mint or Burn that no pool event explains is `unmatched`.
+
+**Compound v3.** The supply principal changes only through Transfers of base with the zero address, for the
+present value of the change at the index of that moment. No event carries the index, but R07 gives at every
+boundary all that Comet's accrual uses (indexes, totals, last accrual, rate curve), so each hour is replayed as
+the contract runs it, and checked against R07's next index: where it ends on it to the unit, about nine hours
+in ten, every index of the hour is exact. Elsewhere the replay is scaled to meet R07's index, or the rate is
+made to follow the utilisation the events imply (set out at the head of `ledger_comet.py`). Each account
+carries how far its balance may be off, and a whole exit is taken only when the amount is the balance's
+present value to 10^-8. Since a
+principal depends on every event since launch, R07 must start at each market's launch:
+`extraction.comet_state_start` (1 August 2022) in config/study.yaml; `ch1runs comet-state` reads the months
+before `state_start` that it lacks.
+
+**Incremental builds.** Each month's files record a chain: the SHA-256 of the previous month's chain, of the
+month's inputs (R02, R03, R13, R01; for Compound v3 R06, R07 of the month and the next, R13, R01) and of the
+rounding of every implementation era in force. A month is built again when its chain changes, and so is every
+later one; the others are skipped. `D1_state` keeps every balance at the end of each month, so a later month
+starts from it. `--force` rebuilds everything.
+
+**Commands.** `ch1runs comet-state` and `ch1runs qa comet` (first, for R07 from August 2022); `ch1runs ledger`
+(`--market` for one market, `--force`); `ch1runs qa ledger`, which writes `reports/qa/chunk7_ledger.md`;
+`ch1runs ledger-audit`, which draws the 100 routed withdrawals for the hand audit into
+`reports/ledger/attribution_audit.csv` (once: a sample being checked is never drawn again) with instructions
+beside it.
+
+**Checks** (`ch1runs qa ledger`): every month of every market has its ledger, built from its current inputs
+and the settled rounding; the wallets' scaled aToken balances sum to R05's scaled total supply at every hour,
+exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every
+Mint and Burn matches a pool action; no balance below zero; every v3.5 event fits a scaled balance; every
+rounding test fits one of the two rules; Compound v3's principals within 10^-5 of R07's total supply base at
+every hour, and none below zero by more than its uncertainty; and the 100 routed withdrawals checked by hand,
+all correct. The report adds the reconciliation by reserve, the routers the most routed rows passed through,
+and each token's implementation eras with their rounding and the evidence for it.
+
+**Tried on the real data before release** (22 October 2026, with the files of the Mac copied to the build
+machine). Aave Core (45 months), Aave Prime (27) and SparkLend (43): 1,692,814 reserve-hours of aToken
+supply and as many of variable debt equal R05's exactly; no event's balance increase differs, none is
+unmatched, no balance goes below zero. v3.5 is found at block 23,088,584 for every upgraded token of Core
+and Prime (one month built again), SparkLend's tokens were never upgraded, and Prime's collateral-only
+reserves (ezETH and tETH, whose index stays at one) take their rounding from the other tokens. Compound v3's
+USDT, wstETH and USDS markets (launched in 2024, after R07 began): 86%, 92% and 91% of their hours with events
+replayed exactly; the principals within 6 x 10^-9, 4 x 10^-12 and 4 x 10^-10 of R07's total supply base at
+every hour; no principal below zero beyond its uncertainty. USDC and WETH wait for R07 from August 2022. The Aave build took about five minutes on the build machine, Compound v3
+under a minute.
+
+## Chunks 6 (the rest) and 8 to 12 (planned)
 
 * **6. Transfers and labels.** Token transfers out of withdrawers' wallets within an hour of a withdrawal,
   and USDC and USDT mints and burns (R12), from BigQuery's token transfers or logs, with the same guards;
   wallet labels with validity intervals (R15: contract or not, Safe, ERC-4337, EIP-7702 delegation, vaults,
   treasuries, exchanges, D3M, Liquidity Layer); governance payloads and the incident list (R18); optional
   Morpho Blue borrows (R19) for the pure-supplier check.
-* **7. Ledger (D1).** Scaled balance changes by owner with the attribution rules (routers pass
-  withdrawals back to their sender, from R13; transfers between wallets are not withdrawals; liquidations,
-  repayments with aTokens and treasury mints are their own channels); supply reconciliation (the coverage
-  check against BigQuery is made with R13); the hand audit of 100 routed withdrawals.
 * **8. Positions and wallet status (D2, D3).** Spells of constant position per wallet and reserve;
   pure-supplier status across the three protocols; the 50-hour pure-supplier check by `eth_call`.
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
@@ -631,7 +705,7 @@ on either side.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.4.0)
+## Module map (version 0.5.0)
 
 | Module | Role |
 | --- | --- |
@@ -647,7 +721,7 @@ on either side.
 | `logs.py` | Adaptive `eth_getLogs` (with optional topic filters) and the raw log table |
 | `decode.py` | R02, R03 and R04 from raw logs |
 | `reserveconfig.py` | Decoding of the reserve configuration bitmap |
-| `state.py` | R05 | 
+| `state.py` | R05 |
 | `events_comet.py` | Event declarations for Compound v3 markets and their configurator |
 | `comet.py` | Compound v3 registry, raw logs, R06 and R07 |
 | `sky.py` | R08 (savings-rate changes) and R09 (savings rates, vaults and balances, hourly) |
@@ -661,4 +735,7 @@ on either side.
 | `tx_meta.py` | R13: the monthly query, its stored answer, the comparison with the stored logs, gaps filled and a sample checked from the endpoint; `bq-probe` |
 | `qa.py` | Checks and reports for chunks 1 to 5 |
 | `qa_tx.py` | Checks and report for R13 (chunk 6) |
+| `ledger.py` | D1 for the Aave family: scaled balances event by event, the rounding of each implementation era found from the events, channels, attribution through intermediaries, hourly totals, monthly checkpoints |
+| `ledger_comet.py` | D1 for Compound v3: supply principals from the Transfers, the index from Comet's accrual replayed between R07's reads (or following utilisation), each account's uncertainty |
+| `qa_ledger.py` | Checks and report for D1 (chunk 7); the sample of routed withdrawals for the hand audit |
 | `cli.py` | The `ch1runs` command |

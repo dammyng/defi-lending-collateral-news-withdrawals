@@ -77,6 +77,7 @@ def cmd_info(settings: Settings, args) -> int:
         "comet_history_start": str(settings.comet_history_start),
         "index_start": str(settings.index_start),
         "state_start": str(settings.state_start),
+        "comet_state_start": str(settings.comet_state_from),
         "extraction_end": str(settings.extraction_end),
         "markets": {k: m.label for k, m in settings.markets.items()},
         "compound_v3": {k: m.label for k, m in settings.comets.items()},
@@ -91,7 +92,8 @@ def cmd_info(settings: Settings, args) -> int:
             "raw/R07_comet_collateral_hourly", "raw/R08_sky_rate_changes", "raw/R09_sky_hourly",
             "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances", "raw/R10_cex_prices",
             "raw/R11_onchain_prices", "raw/R11_balancer_prices", "raw/R11_uniswap_v4_prices",
-            "raw/R11_chainlink_answers", "source/bigquery_tx_meta", "raw/R13_tx_meta")},
+            "raw/R11_chainlink_answers", "source/bigquery_tx_meta", "raw/R13_tx_meta", "derived/D1_ledger",
+            "derived/D1_state", "derived/D1_hourly_totals")},
         "bigquery": {"dataset": settings.bigquery.dataset, "project": settings.bigquery.project or
                      "GOOGLE_CLOUD_PROJECT not set"} if settings.bigquery else None,
     }
@@ -399,7 +401,7 @@ def cmd_comet_state(settings: Settings, args) -> int:
 
     store = _store(settings)
     hour_index, registry = HourIndex.from_store(store), CometRegistry.from_store(store)
-    months = _months(settings.state_start, settings.extraction_end, args.start_month, args.end_month)
+    months = _months(settings.comet_state_from, settings.extraction_end, args.start_month, args.end_month)
     out = []
     with _client(settings) as client:
         reader = CometStateReader(settings, client, registry)
@@ -619,6 +621,39 @@ def cmd_tx_meta(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_ledger(settings: Settings, args) -> int:
+    from ch1runs.ledger import build_ledger
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    chosen = args.market or []
+    aave = [m for m in (chosen or list(settings.markets)) if m in settings.markets]
+    comets = [m for m in (chosen or list(settings.comets)) if m in settings.comets]
+    unknown = [m for m in chosen if m not in settings.markets and m not in settings.comets]
+    if unknown:
+        names = sorted(settings.markets) + sorted(settings.comets)
+        raise SystemExit(f"unknown market {unknown[0]!r}; choose from {names}")
+    out = build_ledger(settings, store, hour_index, aave, force=args.force) if aave else []
+    if comets:
+        from ch1runs.comet import MARKETS_FILE
+        from ch1runs.ledger_comet import build_comet_ledger
+
+        if store.file(*MARKETS_FILE).is_file():
+            out += build_comet_ledger(settings, store, hour_index, comets, force=args.force)
+        else:
+            out.append({"compound_v3": "registry missing: run chunk 4 first; its markets are skipped"})
+    _print(out)
+    return 0
+
+
+def cmd_ledger_audit(settings: Settings, args) -> int:
+    from ch1runs.qa_ledger import write_audit_sample
+
+    _print(write_audit_sample(settings, _store(settings)))
+    return 0
+
+
 def cmd_qa(settings: Settings, args) -> int:
     from ch1runs import qa
     from ch1runs.registry import Registry
@@ -661,6 +696,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 6 (transaction metadata) not run yet: its checks are skipped")
         else:
             ok &= qa_tx(settings, store)
+    if args.which in ("ledger", "all"):
+        from ch1runs.ledger import D1
+        from ch1runs.qa_ledger import qa_ledger
+
+        if args.which == "all" and not store.files(D1):
+            print("chunk 7 (ledger) not run yet: its checks are skipped")
+        else:
+            ok &= qa_ledger(settings, store)
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -674,7 +717,7 @@ def cmd_checksums(settings: Settings, args) -> int:
 # ---------------------------------------------------------------------------- parser
 
 def build_parser() -> argparse.ArgumentParser:
-    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 6).")
+    p = argparse.ArgumentParser(prog="ch1runs", description="Chapter 1 data pipeline (chunks 1 to 7).")
     p.add_argument("--version", action="version", version=f"ch1runs {__version__}")
     p.add_argument("-v", "--verbose", action="count", default=0)
     p.add_argument("--config-dir", help="folder with study.yaml and markets.yaml (default: ./config)")
@@ -793,8 +836,18 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--requery", action="store_true", help="query BigQuery again even for months answered (billed)")
     s.set_defaults(func=cmd_tx_meta)
 
+    s = sub.add_parser("ledger", help="chunk 7: the ledger of balance changes D1, from R02, R03, R06, R07 and R13 "
+                                      "(offline)")
+    s.add_argument("--market", action="append", help="limit to a market, Aave-family or Compound v3 (repeatable)")
+    s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+    s.set_defaults(func=cmd_ledger)
+
+    s = sub.add_parser("ledger-audit", help="chunk 7: write the sample of routed withdrawals for the hand audit "
+                                            "(once; a sample already there is kept)")
+    s.set_defaults(func=cmd_ledger_audit)
+
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
-    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "all"])
+    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "ledger", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

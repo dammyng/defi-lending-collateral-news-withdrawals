@@ -46,6 +46,7 @@ def test_cli_info_offline(settings, capsys):
     assert set(out["markets"]) == {"aave_core", "aave_prime", "sparklend"}
     assert set(out["compound_v3"]) == {"comet_usdc", "comet_weth", "comet_usdt", "comet_wsteth", "comet_usds"}
     assert out["history_start"] == "2023-01-01" and out["index_start"] == "2022-08-01"
+    assert out["comet_state_start"] == "2022-08-01"
     assert out["sky_vaults"] == ["DIRECT-SPARK-DAI", "DIRECT-SPK-AAVE-LIDO-USDS", "ALLOCATOR-SPARK-A"]
     assert out["prices"]["start"] == "2023-09-01" and out["prices"]["assets"] == 63
     assert out["prices"]["episodes"] == 14
@@ -57,8 +58,8 @@ def test_parser_lists_every_command():
     assert set(choices) == {"info", "smoke", "hours", "registry", "logs", "decode", "state", "comet-registry",
                             "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "cex-prices",
                             "price-sources", "onchain-prices", "balancer-sources", "balancer-prices",
-                            "uniswap-v4-sources", "uniswap-v4-prices", "chainlink-logs", "bq-probe", "tx-meta", "qa",
-                            "checksums"}
+                            "uniswap-v4-sources", "uniswap-v4-prices", "chainlink-logs", "bq-probe", "tx-meta",
+                            "ledger", "ledger-audit", "qa", "checksums"}
 
 
 def test_a_used_up_allowance_ends_the_command_cleanly(settings, monkeypatch, caplog):

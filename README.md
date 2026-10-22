@@ -6,13 +6,14 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.4.4 (17 October 2026).** Chunks 1 to 5 of 12, and the first table of chunk 6, are
-written and pass 137 offline tests (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX
-pools, exchange files and a fake BigQuery; no network). Chunks 1 to 4 have been run against Ethereum up to
-September 2026 (from January 2023; chunk 4 from August 2022) and pass their checks; chunk 5 (prices) has
-been run with Balancer's and Uniswap v4's pools (17 October 2026) and passes every check but market-price
-coverage for ezETH and rsETH, whose hours without a market are now declared (to be run again). 0.4.0 adds
-R13, transaction metadata from BigQuery. The rest of chunk 6 and chunks 7 to 12 are
+**Status, version 0.5.0 (22 October 2026).** Chunks 1 to 5 of 12, the first table of chunk 6 and chunk 7 are
+written and pass 160 offline tests (a simulated chain, Aave and Compound v3 markets, Sky contracts, DEX pools,
+exchange files and a fake BigQuery; no network). Chunks 1 to 5 and R13 have been run against Ethereum up to
+September 2026 (from January 2023; chunk 4 and R13 from August 2022) and pass their checks. Chunk 7, the
+ledger of balance changes (D1), was tried on a copy of the real data before release: Aave Core's, Aave
+Prime's and SparkLend's balances add up to the contracts' totals exactly at every hour, and Compound v3's
+within 10^-8 on the three markets whose hourly state goes back to their launch; it is to be run, after
+`comet-state` has read Compound v3's state from August 2022. The rest of chunk 6 and chunks 8 to 12 are
 planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
@@ -20,10 +21,11 @@ planned in [docs/pipeline.md](docs/pipeline.md).
 | 1 | Foundations; hour index R01 | R1 | Run, checks pass |
 | 2 | Market registry; event logs R02 to R04 (Aave Core, Aave Prime, SparkLend) | R2 to R4 | Run, checks pass |
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
-| 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass |
-| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run with Balancer and Uniswap v4 (17 Oct 2026); checks pass but ezETH's and rsETH's coverage, now declared: to be run again |
-| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); then token transfers, wallet labels, governance and incidents | R12, R13, R15, R18, R19 | R13 written (0.4.0), to be run; the rest planned |
-| 7 to 12 | Ledger, panels, checks, analysis | R14, R16, R17, D1 to D9 | Planned |
+| 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass; R07 to be extended back to August 2022 for chunk 7 |
+| 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run (17 Oct 2026), checks pass |
+| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); then token transfers, wallet labels, governance and incidents | R12, R13, R15, R18, R19 | R13 run (17 Oct 2026), checks pass; the rest planned |
+| 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Written (0.5.0), tried on the real data; to be run |
+| 8 to 12 | Positions, panels, checks, analysis | R14, R16, R17, D2 to D9 | Planned |
 
 ## Contents
 
@@ -182,6 +184,9 @@ prints PASS or FAIL.
 | 4 | about 120,000 | about 5,000 to 10,000 `eth_getLogs` (Compound v3 and the savings rates) and 1,000 registry calls; about 80,000 `eth_call` for R07 (three bundles an hour for all five markets) and 26,000 for R09 (one an hour) |
 | 5 | about 250,000 to 400,000 | `eth_call` for R11: about 5 to 10 bundles of 60 reads an hour over 27,000 hours, depending on how many pools are kept (`price-sources` prints the count), and 1 to 5 more an hour for Balancer's pools and Uniswap v4's (`balancer-sources` and `uniswap-v4-sources` print how many they kept; two reads a v4 pool an hour); a few thousand `eth_getCode` and `eth_getLogs` to date sources, find Balancer's pools (about 700 requests over the two Vaults' histories), find Uniswap v4's pools and their changes of liquidity (about 1,000 to 2,000 requests from January 2025) and fetch Chainlink answers. Plus about 850 Binance files (about 2 GB) and about 20,000 Coinbase requests (some 1.5 hours at 4 a second), which do not use the endpoint |
 
+Chunk 7 calls no endpoint: about five minutes for the Aave-family markets and one for Compound v3, with at
+most about 1.5 GB of memory (Aave Core's busiest month).
+
 Chunk 6's R13 runs one BigQuery query a month (about 50) and about 2,000 endpoint calls (a sample of 12
 transactions a month, three calls each, and any transaction BigQuery lacks). The queries scan whole monthly
 partitions of the columns they read, the calldata column above all: an estimated 2 to 4 TiB in all, about
@@ -314,6 +319,28 @@ nothing: `tx-meta --force` rebuilds R13 from them. A month is queried again only
 query changes (an edit of the SQL, the dataset, the month's blocks or its contracts). `bq-probe` needs the
 hour index and the registries of chunks 2 and 4 (to know a month's blocks and contracts).
 
+### The ledger (chunk 7)
+
+Chunk 7 reads only what earlier chunks stored (R01 to R07 and R13) and calls no endpoint. Compound v3's
+balances need its hourly state from each market's launch, so `comet-state` first reads the months from
+August 2022 that R07 lacks (`extraction.comet_state_start`; about 20,000 calls):
+
+```bash
+make chunk7   # ch1runs comet-state; qa comet; ledger; qa ledger; ledger-audit
+```
+
+`ch1runs ledger` builds D1 month by month for every market (`--market` for one, `--force` to rebuild all); a
+month already built from the same inputs is skipped, and a month whose inputs changed is built again with every
+later one. `ch1runs qa ledger` writes `reports/qa/chunk7_ledger.md`; every check passes but the attribution
+audit until it is done by hand:
+
+1. `ch1runs ledger-audit` writes `reports/ledger/attribution_audit.csv`, 100 routed withdrawals drawn at random
+   (by hash, so the draw repeats), and the instructions beside it (`attribution_audit.md`). It is written once:
+   to draw again, move the file away.
+2. For each row open the `etherscan` link, check that the aToken moved from `owner` to `routed_via` and was
+   then burnt in the same transaction, and write `yes` or `no` in `correct` (with a `note` for a no).
+3. `ch1runs qa ledger` passes the check when all 100 rows say yes.
+
 **After changing `extraction.end`** (for the prospective run in week 26), run `ch1runs hours`, then
 `ch1runs registry` and `ch1runs comet-registry`, then the other steps: the registries must cover the
 longer window, and the later steps stop with a message if they do not. Months already extracted are kept.
@@ -360,6 +387,11 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | R11 Chainlink answers | `raw/R11_chainlink_answers/feed=…/month=…/` | answer | 5 |
 | BigQuery's answers | `source/bigquery_tx_meta/month=…/` | transaction, as returned | 6 |
 | R13 transaction metadata | `raw/R13_tx_meta/month=…/` | transaction | 6 |
+| D1 ledger | `derived/D1_ledger/market=…/month=…/` | balance change | 7 |
+| D1 hourly totals | `derived/D1_hourly_totals/market=…/month=…/` | token × hour start | 7 |
+| D1 balances at month end | `derived/D1_state/market=…/month=…/` | token × wallet | 7 |
+| D1 token eras | `derived/D1_token_eras.parquet` | token × implementation | 7 |
+| Attribution audit | `reports/ledger/attribution_audit.csv` (and `.md`) | routed withdrawal | 7 |
 
 Example query with DuckDB (`pip install duckdb`; replace `data/` with your `CH1RUNS_DATA_DIR`):
 
@@ -372,9 +404,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|all` reads the data, never changes it, and writes
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|ledger|all` reads the data, never changes it, and writes
 `reports/qa/<check>.md` (to read) and `.json` (for scripts). The command exits with status 1 if any check
-fails; `qa all` skips the checks of chunks 4 to 6 until they have data.
+fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -385,10 +417,11 @@ fails; `qa all` skips the checks of chunks 4 to 6 until they have data.
 | 4, Sky | every rate change confirmed by the contract; every daily move since August 2022 and every hourly move since October 2023 matched by a logged change; vault and balance reads succeed; the D3M hub uses the configured pools; each vault type's debt sits in its configured vault |
 | 5 | a price at every hour in the series that turn prices into dollars (venue outages of up to a day excepted), and a dollar price for ETH, WBTC, USDC and USDT at every hour; Binance and Coinbase within 0.5% in 99.9% of hours outside named episodes; every asset with $25m supplied configured, priced in 99% of the hours in which it is material (all but a day at least), within 10% of its other market quotes and within a factor of two of the oracle in all but 0.1% of hours; exchange-traded assets and stablecoins within 1% of the oracle at the median; every month of R11 and of its Balancer table present with at most 5% failed reads, and a Balancer quote from each venue every month; every Chainlink feed answering at least every 25 hours |
 | 6, R13 | every month with stored lending logs has R13, built from the stored logs as they are now; every transaction of those logs in R13, once; no lending log in BigQuery (or in a receipt read from the endpoint) missing from the stored logs; daily counts of lending logs within 0.1% of BigQuery's (the design's coverage check); 12 transactions a month agreeing with the endpoint in every field; transactions with lending logs succeeded; gas used within the limit; the effective gas price equal to the base fee plus the tip EIP-1559 allows |
+| 7 | every month of every market has its ledger, built from its current inputs; wallets' scaled aToken balances sum to R05's scaled total supply at every hour, exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every Mint and Burn matches a pool action; no balance below zero; every rounding test fits Aave's rule of its implementation; Compound v3's principals within 10^-5 of R07's total supply base, none below zero beyond the index's possible error; 100 routed withdrawals checked by hand, all correct |
 
-These checks gate the next chunk. The other reconciliation checks in the design (supply, indexes, spare
-cash, published figures) need later chunks and are listed in [docs/pipeline.md](docs/pipeline.md); the
-coverage check against BigQuery is made, log by log, with R13.
+These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
+reconciliation checks (indexes, spare cash, published figures) need later chunks and are listed in
+[docs/pipeline.md](docs/pipeline.md); the coverage check against BigQuery is made, log by log, with R13.
 
 ## Reproducibility and blinding
 
