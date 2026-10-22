@@ -5,8 +5,9 @@ that must pass before its tables are used, and maps onto the raw tables (R1 to R
 (D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
 their checks; chunk 5 has been run (versions 0.3.0 to 0.3.2, Balancer's pools from 0.3.2), and 0.3.3 adds
 Uniswap v4's pools and hours declared without a market. 0.4.0 starts chunk 6 with R13, transaction metadata
-from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1). The rest are planned and will
-be added in order.
+from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1), run in full on 22 October;
+0.5.1 revises its Compound v3 part and checks, adds a top-up by router to the hand audit, and stops pools
+charging more than 1% from setting prices (chunk 5). The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -16,7 +17,7 @@ be added in order.
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
 | 6 | Transaction metadata (0.4.0); token transfers, wallet labels, governance and incident list; optional Morpho borrows | R13; R12, R15, R18, R19 | W3 to W6 | R13 run, checks pass; the rest planned |
-| 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Written (0.5.0), to be run |
+| 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.0); Compound v3 to be built again with 0.5.1; hand audit to do |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
 | 10 | Remaining checks (indexes, spare cash, coverage, published figures); data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
@@ -419,12 +420,16 @@ minute that ends at T, or of the latest minute in the hour before T; a conversio
 dollars) is carried over a gap of up to 12 hours.
 
 A pool may set an asset's price only if it holds both of its tokens, each side at least 0.01% of its value
-at its own price, and at least $10,000 in all. Among those, the one that held the most, in dollars, 24
-hours earlier sets the price; if none was eligible then, the deepest now does. The first test keeps out a
-Uniswap v3 pool left at the edge of its price range (where it quotes 10^-39 or 10^38 of the true price)
-and an emptied pool; a pool that sellers have drained still holds something on both sides and its price,
-a fire-sale price, is kept. The second keeps out dust pools, whose prices go stale. Ranking on the day
-before keeps a pool that sellers are draining as the price source during a run.
+at its own price, at least $10,000 in all, and charges at most 1% a swap (from 0.5.1). Among those, the one
+that held the most, in dollars, 24 hours earlier sets the price; if none was eligible then, the deepest now
+does. The first test keeps out a Uniswap v3 pool left at the edge of its price range (where it quotes 10^-39
+or 10^38 of the true price) and an emptied pool; a pool that sellers have drained still holds something on
+both sides and its price, a fire-sale price, is kept. The second keeps out dust pools, whose prices go stale.
+The third keeps out pools too dear to trade in for arbitrage to hold their price near the market's (it moves
+a pool's price back only when the gap exceeds the fee): 56 of the 139 Uniswap v4 pools kept charge more than
+1%, and one charging 40% would have priced rsETH at 0.77 ether for an hour on 29 June 2026, 28% below its
+other pool and its exchange rate. Ranking on the day before keeps a pool that sellers are draining as the
+price source during a run.
 
 0.3.0 ranked pools at read time by their value in units of the asset, with the reference side valued at
 the median price of the asset's pools against that reference. With a single pool against a reference,
@@ -453,7 +458,8 @@ and BTC.b priced at 10^-36 or 10^41 dollars.
   exchange pair, rate times underlying, peg or Pendle market), every pool found for it is kept (the three
   searches keep every pool of a declared asset, whatever its share), and each kept pool that existed was read
   in full that hour, had a dollar price for its reference, and held less than $10,000 or only one of its
-  tokens (a pool whose read failed counts as judged only if one of its sides is known to be empty). A declared
+  tokens, or charged more than 1% (a pool whose read failed counts as judged only if one of its sides is known
+  to be empty, or it charges more than 1%). A declared
   hour that cannot be confirmed fails the check. Confirmed hours also leave the base of the coverage check. Each span is listed with its hours (material, priced, confirmed,
   not confirmed), the largest pool holding both tokens in its confirmed hours and the asset's Uniswap v4
   pools with a hook (not read); the material hours still
@@ -607,7 +613,7 @@ on either side.
 (`gcloud auth application-default login`); `GOOGLE_CLOUD_PROJECT` in `.env`; the client library
 (`pip install -r requirements-bigquery.lock.txt`). README, "BigQuery (chunk 6)", gives the steps.
 
-## Chunk 7: ledger of balance changes (D1; 0.5.0)
+## Chunk 7: ledger of balance changes (D1; 0.5.0, revised in 0.5.1)
 
 **Modules.** `ledger.py` (Aave Core, Aave Prime and SparkLend), `ledger_comet.py` (Compound v3),
 `qa_ledger.py` (the checks and the sample for the hand audit). The tables are described in the data
@@ -643,17 +649,23 @@ ends. Liquidations are never netted. A Mint or Burn that no pool event explains 
 **Compound v3.** The supply principal changes only through Transfers of base with the zero address, for the
 present value of the change at the index of that moment. No event carries the index, but R07 gives at every
 boundary all that Comet's accrual uses (indexes, totals, last accrual, rate curve), so each hour is replayed as
-the contract runs it, and checked against R07's next index: where it ends on it to the unit, about nine hours
-in ten, every index of the hour is exact. Elsewhere the replay is scaled to meet R07's index, or the rate is
-made to follow the utilisation the events imply (set out at the head of `ledger_comet.py`). Each account
-carries how far its balance may be off, and a whole exit is taken only when the amount is the balance's
-present value to 10^-8. Since a
-principal depends on every event since launch, R07 must start at each market's launch:
-`extraction.comet_state_start` (1 August 2022) in config/study.yaml; `ch1runs comet-state` reads the months
-before `state_start` that it lacks.
+the contract runs it, and checked against R07's next index: where it ends on it to the unit, eight or nine
+hours in ten, every index of the hour is exact. An upgrade of the market within the hour (R06's configuration
+table) switches the replay to the curve R07 reads at the hour's end, since an upgrade does not accrue and the
+first accrual after it applies the new curve to all the time since the last one (0.5.1; before it, USDT's
+index after such an upgrade on 9 May 2025 was 9.3 x 10^-7 off). Elsewhere the replay is scaled to meet R07's
+index, or the rate is made to follow the utilisation the events imply, and an hour's last accrual always takes
+R07's own index (set out at the head of `ledger_comet.py`). Each account carries how far its balance may be
+off, and a whole exit is taken only when the amount is the balance's present value to 10^-8. Comet's first
+implementation (USDC, August and September 2022) emitted no Transfer for the supply an absorption left the
+borrower; that supply is taken from what R07's total supply base gained over the hour (0.5.1; four
+absorptions, $2.68 to $8.02). Since a principal depends on every event since launch, R07 must start at each
+market's launch: `extraction.comet_state_start` (1 August 2022) in config/study.yaml; `ch1runs comet-state`
+reads the months before `state_start` that it lacks.
 
 **Incremental builds.** Each month's files record a chain: the SHA-256 of the previous month's chain, of the
-month's inputs (R02, R03, R13, R01; for Compound v3 R06, R07 of the month and the next, R13, R01) and of the
+month's inputs (R02, R03, R13, R01; for Compound v3 R06 and its configuration table, R07 of the month and the
+next, R07's collateral table, R13, R01) and of the
 rounding of every implementation era in force. A month is built again when its chain changes, and so is every
 later one; the others are skipped. `D1_state` keeps every balance at the end of each month, so a later month
 starts from it. `--force` rebuilds everything.
@@ -662,16 +674,20 @@ starts from it. `--force` rebuilds everything.
 (`--market` for one market, `--force`); `ch1runs qa ledger`, which writes `reports/qa/chunk7_ledger.md`;
 `ch1runs ledger-audit`, which draws the 100 routed withdrawals for the hand audit into
 `reports/ledger/attribution_audit.csv` (once: a sample being checked is never drawn again) with instructions
-beside it.
+beside it, and the top-up by router into `attribution_audit_routers.csv` (0.5.1): enough more of each of the
+ten routers that carried the most routed withdrawals to have five of each checked (18 on the real data).
 
 **Checks** (`ch1runs qa ledger`): every month of every market has its ledger, built from its current inputs
 and the settled rounding; the wallets' scaled aToken balances sum to R05's scaled total supply at every hour,
 exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every
 Mint and Burn matches a pool action; no balance below zero; every v3.5 event fits a scaled balance; every
-rounding test fits one of the two rules; Compound v3's principals within 10^-5 of R07's total supply base at
-every hour, and none below zero by more than its uncertainty; and the 100 routed withdrawals checked by hand,
-all correct. The report adds the reconciliation by reserve, the routers the most routed rows passed through,
-and each token's implementation eras with their rounding and the evidence for it.
+rounding test fits one of the two rules; Compound v3: from one hour to the next, the gap between the
+principals and R07's total supply base moves by no more than the error the ledger declares for the events in
+between (`error_allowance`), so a missed or misread event of any size fails, and the gap stays within 10^-6
+of the total supply base (both from 0.5.1, replacing a tolerance of 10^-5), and no principal is below zero
+by more than its uncertainty; the 100 routed withdrawals checked by hand, all correct; and the top-up by
+router, all correct. The report adds the reconciliation by reserve, the routers the most routed rows passed
+through, and each token's implementation eras with their rounding and the evidence for it.
 
 **Tried on the real data before release** (22 October 2026, with the files of the Mac copied to the build
 machine). Aave Core (45 months), Aave Prime (27) and SparkLend (43): 1,692,814 reserve-hours of aToken
@@ -683,6 +699,14 @@ USDT, wstETH and USDS markets (launched in 2024, after R07 began): 86%, 92% and 
 replayed exactly; the principals within 6 x 10^-9, 4 x 10^-12 and 4 x 10^-10 of R07's total supply base at
 every hour; no principal below zero beyond its uncertainty. USDC and WETH wait for R07 from August 2022. The Aave build took about five minutes on the build machine, Compound v3
 under a minute.
+
+**First full run** (0.5.0, 22 October 2026, on the Mac). The Aave family reproduced the trial exactly
+(1,692,814 reserve-hours of each kind equal to R05's; 452,702 routed withdrawals, the same random sample of
+100). Compound v3 passed the tolerance of 10^-5 but showed what it hid: USDC up to 2.7 x 10^-6 apart in its
+first weeks and two balances below zero beyond their uncertainty. Version 0.5.1 traces both (absorptions
+without a Transfer in 2022, an index after an upgrade) and fixes them: rebuilt on the Mac's data with 0.5.1,
+all five markets keep every hourly move within its allowance, the largest gaps 5 x 10^-10 (USDC), 2 x 10^-11
+(WETH), 8 x 10^-12 (USDT), 4 x 10^-12 (wstETH) and 4 x 10^-10 (USDS), with no principal below zero.
 
 ## Chunks 6 (the rest) and 8 to 12 (planned)
 
@@ -705,7 +729,7 @@ under a minute.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.5.0)
+## Module map (version 0.5.1)
 
 | Module | Role |
 | --- | --- |

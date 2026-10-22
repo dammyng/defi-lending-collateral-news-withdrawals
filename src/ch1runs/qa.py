@@ -862,7 +862,8 @@ def _unread_hours(usd, pools: list[dict[str, Any]], blocks_at: np.ndarray) -> np
 def _no_market_rows(settings, usd, key: str, times: np.ndarray, in_play: np.ndarray, priced: np.ndarray,
                     confirmed: np.ndarray, hooked: int) -> list[dict[str, Any]]:
     """Each span declared without a market for the asset: its hours, those in which the asset is material, priced
-    and confirmed (or not) without a market, the largest pool holding both of its tokens in the confirmed hours,
+    and confirmed (or not) without a market, the largest pool holding both of its tokens (and charging at most
+    MAX_FEE) in the confirmed hours,
     and the asset's Uniswap v4 pools with a hook (not read)."""
     largest = usd.largest_pool_usd(key)
     rows = []
@@ -967,7 +968,7 @@ def qa_prices(settings, store, hour_index) -> bool:
     from ch1runs.prices_balancer import BALANCER_FILE, R11_BALANCER
     from ch1runs.prices_onchain import ASSETS_FILE, CHAINLINK_FILE, POOLS_FILE, R11, R11_CHAINLINK
     from ch1runs.prices_uniswap_v4 import R11_UNISWAP_V4, V4_POOLS_FILE
-    from ch1runs.prices_usd import MIN_POOL_USD, UsdPrices, comet_oracle, oracle_usd
+    from ch1runs.prices_usd import MAX_FEE, MIN_POOL_USD, UsdPrices, comet_oracle, oracle_usd
 
     if settings.prices is None:
         raise SystemExit("config/prices.yaml is missing")
@@ -1168,7 +1169,8 @@ def qa_prices(settings, store, hour_index) -> bool:
         {"check": "hours declared without a market (config/prices.yaml, no_market) are confirmed by the data where the "
                   "asset is material: it has no route to a price but its pools, every pool found for it is kept, and "
                   "each that existed was read in full that hour, had a dollar price for its reference and held less "
-                  f"than ${MIN_POOL_USD:,.0f} or only one of its tokens", "pass": not not_confirmed,
+                  f"than ${MIN_POOL_USD:,.0f} or only one of its tokens, or charged more than {MAX_FEE / 10_000:g}%",
+         "pass": not not_confirmed,
          "detail": "; ".join(not_confirmed) or (f"{confirmed_hours} material hours confirmed, listed below"
                                                 if no_market_rows else "none declared")},
         {"check": f"no such asset's market price is {MARKET_TOLERANCE:.0%} or more from the median of its market "
@@ -1186,9 +1188,10 @@ def qa_prices(settings, store, hour_index) -> bool:
     ]
     tables["Market price against the oracle and against the other markets, hours outside named episodes"] = rows
     tables["Hours declared without a market (config/prices.yaml, no_market), and the largest pool holding both of "
-           "its tokens in the confirmed hours"] = no_market_rows
+           f"its tokens and charging at most {MAX_FEE / 10_000:g}% in the confirmed hours"] = no_market_rows
     tables[f"Material hours without a market price, other than those confirmed without a market: the "
-           f"{UNPRICED_SPANS} longest spans an asset, with the largest pool holding both of its tokens"] = unpriced_rows
+           f"{UNPRICED_SPANS} longest spans an asset, with the largest pool holding both of its tokens and charging "
+           f"at most {MAX_FEE / 10_000:g}%"] = unpriced_rows
     tables["DEX price sources: the pools that set each asset's price"] = dex_rows
     tables[f"Hours furthest from the oracle (up to {WORST_HOURS} an asset, assets with any hour beyond "
            f"{GROSS_ERROR:.0%})"] = worst_rows

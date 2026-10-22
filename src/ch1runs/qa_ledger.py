@@ -7,7 +7,9 @@
   are checked against R07's total supply base, within a tolerance (ledger_comet.py explains why).
 * Attribution: 100 routed withdrawals chosen at random, checked by hand on Etherscan, all correct. `ch1runs
   ledger-audit` writes the sample (reports/ledger/attribution_audit.csv) once; the checker fills in the
-  `correct` column, and this check passes when all 100 say yes.
+  `correct` column, and this check passes when all 100 say yes. Added to the design: each of the ten routers
+  that carried the most routed withdrawals is checked at least five times, the random sample's rows counting
+  (reports/ledger/attribution_audit_routers.csv holds the others).
 
 The other checks read what the build recorded in each month's manifest: every balance increase an event
 reported matched the ledger's own balance, every Mint and Burn matched a pool action, no balance went below
@@ -53,6 +55,13 @@ AUDIT_SIZE = 100
 AUDIT_SEED = "ch1runs D1 attribution audit"
 AUDIT_COLUMNS = ["n", "market", "reserve", "hour_utc", "block_number", "transaction_hash", "etherscan", "owner",
                  "routed_via", "receiver_of_underlying", "tx_from", "atokens", "correct", "note"]
+# The random sample checks the rate of wrong attributions; a contract that routes withdrawals its own way could
+# still carry a systematic error the sample barely touches. So the most common routers are each checked a few
+# times as well, counting the rows the random sample already gave them (added 22 Oct 2026, docs/decisions.md).
+ROUTER_FILE = ("ledger", "attribution_audit_routers.csv")
+ROUTER_STRATA = 10
+ROUTER_MIN = 5
+ROUTER_COLUMNS = ["n", "router_rank", "router_withdrawals", *AUDIT_COLUMNS[1:]]
 PROBLEMS = ("balance_increase_mismatch", "unmatched", "negative_balance", "no_scaled_balance_fits",
             "transfer_fits_neither_rounding", "amount_outside_rounding")
 
@@ -129,34 +138,77 @@ def audit_candidates(store, markets: list[str] | None = None) -> list[dict[str, 
     return out
 
 
+def _audit_row(r: dict[str, Any], symbols: dict) -> dict[str, Any]:
+    symbol, decimals = symbols.get((r["market"], r["reserve"]), (None, 0))
+    tokens = abs(int(r["scaled_change"])) * int(r["index"]) / RAY / 10**decimals
+    return {"market": r["market"], "reserve": symbol or r["reserve"], "hour_utc": str(r["hour_utc"]),
+            "block_number": r["block_number"], "transaction_hash": r["transaction_hash"],
+            "etherscan": f"https://etherscan.io/tx/{r['transaction_hash']}", "owner": r["owner"],
+            "routed_via": r["routed_via"], "receiver_of_underlying": r["counterparty"], "tx_from": r["tx_from"],
+            "atokens": f"{tokens:.6g}", "correct": "", "note": ""}
+
+
+def _read_rows(path) -> list[dict[str, str]]:
+    with path.open(newline="") as fh:
+        return list(csv.DictReader(fh))
+
+
+def _ident(r: dict) -> tuple[str, str, str]:
+    return r["transaction_hash"], r["owner"], r["routed_via"]
+
+
+def router_top_up(candidates: list[dict], random_rows: list[dict]) -> list[tuple[int, int, dict]]:
+    """For each of the ROUTER_STRATA routers that carried the most routed withdrawals, enough more of them
+    (smallest hash first, none already in the random sample) to have ROUTER_MIN checked: (rank, the router's
+    routed withdrawals, row)."""
+    taken = {_ident(r) for r in random_rows}
+    have = Counter(r["routed_via"] for r in random_rows)
+    counts = Counter(r["routed_via"] for r in candidates)
+    out = []
+    for rank, router in enumerate(sorted(counts, key=lambda a: (-counts[a], a))[:ROUTER_STRATA], 1):
+        pool = sorted((r for r in candidates if r["routed_via"] == router and _ident(r) not in taken),
+                      key=lambda r: r["key"])
+        out += [(rank, counts[router], r) for r in pool[:max(0, ROUTER_MIN - have[router])]]
+    return sorted(out, key=lambda x: (x[2]["block_number"], x[2]["log_index"], x[2]["part"]))
+
+
 def write_audit_sample(settings, store) -> dict[str, Any]:
-    """Write the sample of routed withdrawals for the hand audit, unless one exists (a checked sample is never
-    overwritten)."""
+    """Write the samples of routed withdrawals for the hand audit: the random sample and the top-up by router,
+    each only if it does not exist yet (a sample being checked is never drawn again)."""
     path = settings.reports_dir.joinpath(*AUDIT_FILE)
-    if path.is_file():
-        return {"status": "exists", "path": str(path), **audit_status(settings, store)}
+    rpath = settings.reports_dir.joinpath(*ROUTER_FILE)
+    if path.is_file() and rpath.is_file():
+        return {"status": "exists", "path": str(path), "routers_path": str(rpath), **audit_status(settings, store)}
     candidates = audit_candidates(store)
     if not candidates:
         raise SystemExit("no routed withdrawals in D1: build the ledger first (`ch1runs ledger`).")
-    chosen = sorted(candidates, key=lambda r: r["key"])[:AUDIT_SIZE]
-    chosen.sort(key=lambda r: (r["block_number"], r["log_index"], r["part"]))
     symbols = _symbols(store)
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=AUDIT_COLUMNS)
+    status = "exists"
+    if not path.is_file():
+        chosen = sorted(candidates, key=lambda r: r["key"])[:AUDIT_SIZE]
+        chosen.sort(key=lambda r: (r["block_number"], r["log_index"], r["part"]))
+        with path.open("w", newline="") as fh:
+            w = csv.DictWriter(fh, fieldnames=AUDIT_COLUMNS)
+            w.writeheader()
+            for n, r in enumerate(chosen, 1):
+                w.writerow({"n": n, **_audit_row(r, symbols)})
+        path.with_suffix(".md").write_text(AUDIT_NOTES.format(size=len(chosen), candidates=len(candidates)))
+        status = "written"
+    random_rows = _read_rows(path)
+    out = {"status": status, "path": str(path), "rows": len(random_rows), "candidates": len(candidates),
+           "routers_path": str(rpath)}
+    if rpath.is_file():
+        return {**out, "routers_status": "exists"}
+    extra = router_top_up(candidates, random_rows)
+    with rpath.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=ROUTER_COLUMNS)
         w.writeheader()
-        for n, r in enumerate(chosen, 1):
-            symbol, decimals = symbols.get((r["market"], r["reserve"]), (None, 0))
-            tokens = abs(int(r["scaled_change"])) * int(r["index"]) / RAY / 10**decimals
-            w.writerow({"n": n, "market": r["market"], "reserve": symbol or r["reserve"],
-                        "hour_utc": str(r["hour_utc"]), "block_number": r["block_number"],
-                        "transaction_hash": r["transaction_hash"],
-                        "etherscan": f"https://etherscan.io/tx/{r['transaction_hash']}", "owner": r["owner"],
-                        "routed_via": r["routed_via"], "receiver_of_underlying": r["counterparty"],
-                        "tx_from": r["tx_from"], "atokens": f"{tokens:.6g}", "correct": "", "note": ""})
-    notes = path.with_suffix(".md")
-    notes.write_text(AUDIT_NOTES.format(size=len(chosen), candidates=len(candidates)))
-    return {"status": "written", "path": str(path), "rows": len(chosen), "candidates": len(candidates)}
+        for n, (rank, k, r) in enumerate(extra, 1):
+            w.writerow({"n": n, "router_rank": rank, "router_withdrawals": k, **_audit_row(r, symbols)})
+    rpath.with_suffix(".md").write_text(ROUTER_NOTES.format(rows=len(extra), strata=ROUTER_STRATA,
+                                                            minimum=ROUTER_MIN, candidates=len(candidates)))
+    return {**out, "routers_status": "written", "router_rows": len(extra)}
 
 
 AUDIT_NOTES = """# Attribution audit (Experimental design v2, D1)
@@ -171,40 +223,62 @@ ledger. For each row of attribution_audit.csv:
 3. Write `yes` in `correct` if `owner` is the wallet whose aTokens left, `no` otherwise, and say why in `note`.
 
 `ch1runs qa ledger` passes the attribution check when every row says yes. Do not reorder or delete rows: a
-new sample is drawn only if this file is moved away.
+new sample is drawn only if this file is moved away. attribution_audit_routers.csv adds a few rows for the
+most common routers (its own notes are beside it).
+"""
+
+ROUTER_NOTES = """# Attribution audit by router (D1)
+
+The random sample (attribution_audit.csv) gives each router about its share of the {candidates} routed
+withdrawals in the ledger, and a contract that routes withdrawals its own way could carry an error that the
+sample barely touches. So each of the {strata} routers that carried the most is checked at least {minimum} times,
+counting the rows the random sample already gave it: this file adds {rows} routed withdrawals, drawn by hash
+like the random sample. `router_rank` is the router's place by number of routed withdrawals
+(`router_withdrawals`).
+
+Check each row as attribution_audit.md says (the aToken of `reserve` moved from `owner` to `routed_via` and was
+burnt in the same transaction) and write `yes` or `no` in `correct`, with why in `note` for a no.
+
+`ch1runs qa ledger` passes the check by router when every row here says yes. Do not reorder or delete rows: new
+rows are drawn only if this file is moved away.
 """
 
 
-def audit_status(settings, store) -> dict[str, Any]:
-    path = settings.reports_dir.joinpath(*AUDIT_FILE)
-    if not path.is_file():
-        return {"rows": 0, "checked": 0, "correct": 0, "wrong": 0, "missing_from_ledger": 0}
-    with path.open(newline="") as fh:
-        rows = list(csv.DictReader(fh))
+def _sample_status(rows: list[dict] | None, present: set) -> dict[str, Any]:
+    if rows is None:
+        return {"exists": False, "rows": 0, "checked": 0, "correct": 0, "wrong": 0, "missing_from_ledger": 0}
     answers = [str(r.get("correct", "")).strip().lower() for r in rows]
+    return {"exists": True, "rows": len(rows), "checked": sum(a in ("yes", "no") for a in answers),
+            "correct": answers.count("yes"), "wrong": answers.count("no"),
+            "missing_from_ledger": sum(_ident(r) not in present for r in rows)}
+
+
+def audit_status(settings, store) -> dict[str, Any]:
+    """How far the hand audit has got: the random sample's rows checked, correct and wrong, and how many are no
+    longer in the ledger; the same for the top-up by router under `routers`."""
+    files = [settings.reports_dir.joinpath(*AUDIT_FILE), settings.reports_dir.joinpath(*ROUTER_FILE)]
+    samples = [_read_rows(p) if p.is_file() else None for p in files]
+    wanted = sorted({r["transaction_hash"] for rows in samples if rows for r in rows})
     present = set()
-    wanted = {r["transaction_hash"] for r in rows}
-    for path_d1 in store.files(D1):
-        tab = store.read(path_d1, columns=["transaction_hash", "owner", "routed_via", "channel"])
-        tab = tab.filter(pc.is_in(tab["transaction_hash"], pa.array(sorted(wanted))))
-        for r in tab.to_pylist():
-            if r["channel"] == "withdrawal" and r["routed_via"]:
-                present.add((r["transaction_hash"], r["owner"], r["routed_via"]))
-    missing = sum((r["transaction_hash"], r["owner"], r["routed_via"]) not in present for r in rows)
-    return {"rows": len(rows), "checked": sum(a in ("yes", "no") for a in answers),
-            "correct": answers.count("yes"), "wrong": answers.count("no"), "missing_from_ledger": missing}
+    if wanted:
+        for path_d1 in store.files(D1):
+            tab = store.read(path_d1, columns=["transaction_hash", "owner", "routed_via", "channel"])
+            tab = tab.filter(pc.is_in(tab["transaction_hash"], pa.array(wanted)))
+            for r in tab.to_pylist():
+                if r["channel"] == "withdrawal" and r["routed_via"]:
+                    present.add(_ident(r))
+    main = _sample_status(samples[0], present)
+    main.pop("exists")
+    return {**main, "routers": _sample_status(samples[1], present)}
 
 
 # ---------------------------------------------------------------------------- the checks
 
 def _qa_comet(settings, store, missing: list, stale: list) -> tuple[list[dict], int]:
     """Compound v3 markets: months built from current inputs, the stats the build recorded, the reconciliation."""
-    from ch1runs.comet import R06, R07
+    from ch1runs.comet import R06
     from ch1runs.ledger_comet import _chain as comet_chain
-    from ch1runs.ledger_comet import reconcile_comet
-    from ch1runs.timeindex import TABLE as R01
-    from ch1runs.tx_meta import R13
-    from ch1runs.util import next_month_start
+    from ch1runs.ledger_comet import month_paths, reconcile_comet
 
     rows, negative = [], 0
     for market in sorted(settings.comets):
@@ -218,10 +292,7 @@ def _qa_comet(settings, store, missing: list, stale: list) -> tuple[list[dict], 
         months = months[months.index(present[0]):]
         chain, stats = "", Counter()
         for month in months:
-            nxt = next_month_start(month).strftime("%Y-%m")
-            paths = {"R06": store.partition(R06, market=market, month=month), "R07": store.partition(R07, month=month),
-                     "R07_next": store.partition(R07, month=nxt), "R13": store.partition(R13, month=month),
-                     "R01": store.partition(R01, month=month)}
+            paths = month_paths(store, market, month)
             chain = comet_chain(chain, market, month, {k: store.manifest(q).get("sha256") for k, q in paths.items()})
             outs = [store.partition(t, market=market, month=month) for t in (D1, D1_STATE, D1_TOTALS)]
             if not all(q.is_file() for q in outs):
@@ -314,6 +385,7 @@ def qa_ledger(settings, store) -> bool:
     d_hours = sum(r["hours"] for r in recon_rows if r["token_type"] == "vdebt")
     a_bad, d_bad = totals["atoken_mismatched_hours"], totals["vdebt_mismatched_hours"]
     audit = audit_status(settings, store)
+    rt = audit["routers"]
     checks += [
         {"check": "every month of every market with decoded logs has its ledger, built from its current inputs and the "
                   "settled rounding (rerun `ch1runs ledger` after any earlier step changed a month)",
@@ -338,8 +410,20 @@ def qa_ledger(settings, store) -> bool:
         {"check": "every rounding test fits one of the two rules (half up to v3.4; v3.5's)",
          "pass": n["transfer_fits_neither_rounding"] == 0 and n["amount_outside_rounding"] == 0,
          "detail": f"{n['transfer_fits_neither_rounding']} transfers, {n['amount_outside_rounding']} amounts"},
+        {"check": "Compound v3: from one hour to the next, the gap between the accounts' supply principals and R07's "
+                  "total supply base moves by no more than the ledger declares its index may be off at the events "
+                  "in between (a missed or misread event of any size fails this)",
+         "pass": all(r["moves_beyond_allowance"] == 0 for r in comet_rows),
+         "detail": "; ".join(f"{r['market']}: the gap moved in {r['hours_the_gap_moved']} of {r['hours']} hours, "
+                             + ("totals built before the allowance existed (run `ch1runs ledger`)"
+                                if r["built_before_allowance"] else
+                                f"{r['moves_beyond_allowance']} beyond the allowance"
+                                + (f" (the largest by {r['largest_excess_share']:.2g} of supply, "
+                                   f"{r['largest_excess_hour']})" if r["moves_beyond_allowance"] else
+                                   f", the largest move {r['largest_move_to_allowance']:.2g} of its allowance"))
+                             for r in comet_rows) or "no Compound v3 ledger"},
         {"check": "Compound v3: the accounts' supply principals sum to R07's total supply base within "
-                  f"{COMET_TOLERANCE:g} of it at every hour (between R07's hourly reads the index follows utilisation)",
+                  f"{COMET_TOLERANCE:g} of it at every hour",
          "pass": all(r["hours_beyond_tolerance"] == 0 for r in comet_rows),
          "detail": "; ".join(f"{r['market']}: {r['hours']} hours, at most {r['max_share_apart']:.2g} apart"
                              for r in comet_rows) or "no Compound v3 ledger"},
@@ -352,6 +436,13 @@ def qa_ledger(settings, store) -> bool:
          "detail": f"{audit['checked']} of {audit['rows'] or AUDIT_SIZE} checked, {audit['correct']} correct, "
                    f"{audit['wrong']} wrong" + (f"; {audit['missing_from_ledger']} no longer in the ledger"
                                                 if audit["missing_from_ledger"] else "")},
+        {"check": f"attribution by router: each of the {ROUTER_STRATA} routers that carried the most routed "
+                  f"withdrawals has at least {ROUTER_MIN} checked by hand, all correct (the random sample's rows "
+                  "count; `ch1runs ledger-audit` writes the others to reports/ledger/attribution_audit_routers.csv)",
+         "pass": rt["exists"] and rt["correct"] == rt["rows"] and not rt["missing_from_ledger"],
+         "detail": (f"{rt['checked']} of {rt['rows']} checked, {rt['correct']} correct, {rt['wrong']} wrong"
+                    + (f"; {rt['missing_from_ledger']} no longer in the ledger" if rt["missing_from_ledger"] else "")
+                    if rt["exists"] else "not drawn yet (run `ch1runs ledger-audit`)")},
     ]
     top = [{"market": m, "channel": c, "routed_via": a, "rows": k} for (m, c, a), k in routers.most_common(20)]
     return _write(settings, "chunk7_ledger", "Chunk 7: ledger of balance changes (D1)", checks, {

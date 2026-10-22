@@ -3,6 +3,37 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.5.1, 22 Oct 2026
+
+After the first full run of chunk 7 (0.5.0, on the Mac): sharper Compound v3 checks, and the faults they
+found fixed; a top-up by router for the hand audit; and pools charging more than 1% no longer set prices.
+
+- Compound v3, the ledger: an upgrade of the market within the hour (R06's configuration table) switches the
+  replay of Comet's accrual to the curve R07 reads at the hour's end, as the contract applies the new curve
+  from its first accrual after the upgrade; an index after such an upgrade is marked exact only if the replay
+  then ends on R07's index, and an hour's last accrual always takes R07's own index. On 9 May 2025 USDT's index
+  after an upgrade that changed its curve had been taken from the old curve (9.3 x 10^-7 off, marked exact).
+- Compound v3, the ledger: Comet's first implementation (USDC, August and September 2022) emitted no Transfer
+  for the supply an absorption left the borrower; it is now taken from what R07's total supply base gained over
+  the hour (four absorptions, $2.68 to $8.02; with two in one hour, the one whose collateral at its liquidation
+  factor covered the debt). R06's configuration table and R07's collateral table join the inputs that chain
+  the months, so `ch1runs ledger` builds every Compound v3 month again.
+- Compound v3, `qa ledger`: from one hour to the next the gap to R07's total supply base may move by no more
+  than the error the ledger declares for the events in between (`error_allowance`, a new column of
+  D1_hourly_totals), and the gap must stay within 10^-6 of it (was 10^-5). Both were fixed before the run's
+  USDC and WETH results were read. The run had shown USDC up to 2.7 x 10^-6 apart and two balances below zero;
+  rebuilt with 0.5.1 on the same data, every market's hourly moves are within their allowance, the largest gap
+  5 x 10^-10 (USDC), and no balance is below zero.
+- Hand audit: `ch1runs ledger-audit` adds `reports/ledger/attribution_audit_routers.csv`, enough more routed
+  withdrawals of each of the ten routers that carried the most to have five of each checked (18 rows on the
+  real data), drawn beside a random sample that already exists; `qa ledger` has a second attribution check.
+- Prices (chunk 5): a pool charging more than 1% a swap sets no price and does not count against an hour
+  declared without a market. 56 of the 139 Uniswap v4 pools kept charge more; one charging 40% would have
+  priced rsETH at 0.77 ether at 22:00 UTC on 29 June 2026. The rsETH entry of `no_market` in
+  config/prices.yaml is corrected (its pools and figures, by the new rule). Run `ch1runs qa prices` again.
+- docs/decisions.md: four entries for the design's deviations log.
+- 167 tests.
+
 ## 0.5.0, 22 Oct 2026
 
 Chunk 7: the ledger of balance changes (D1), its checks and the sample for the hand audit.

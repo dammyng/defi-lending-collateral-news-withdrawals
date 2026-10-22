@@ -11,13 +11,27 @@ from collections import defaultdict
 
 import pyarrow as pa
 
-from ch1runs.comet import ASSET_SCHEMA, ASSETS_FILE, MARKET_SCHEMA, MARKETS_FILE, R06, R06_SCHEMA, R07, R07_SCHEMA
+from ch1runs.comet import (
+    ASSET_SCHEMA,
+    ASSETS_FILE,
+    MARKET_SCHEMA,
+    MARKETS_FILE,
+    R06,
+    R06_CONFIG,
+    R06_CONFIG_SCHEMA,
+    R06_SCHEMA,
+    R07,
+    R07_COLLATERAL,
+    R07_SCHEMA,
+    R07C_SCHEMA,
+)
 from ch1runs.timeindex import SCHEMA as R01_SCHEMA
 from ch1runs.timeindex import TABLE as R01
 from ch1runs.tx_meta import R13
 from ch1runs.util import ZERO_ADDRESS, month_key
 
 S, F = 10**15, 10**18
+LIQUIDATION_FACTOR = 95 * 10**16  # the one collateral's, 0.95
 
 
 def addr(tag: str) -> str:
@@ -29,6 +43,7 @@ class CometSim:
                  first_block=18_200_000):
         self.market, self.comet = market, comet or addr("comet")
         self.base = base or addr("usdc")
+        self.collateral = addr("weth-collateral")
         self.block, self.ts = first_block, int(start.timestamp())
         self.block_ts = {self.block: self.ts}
         self.deploy_block = first_block
@@ -37,7 +52,7 @@ class CometSim:
         self.p = defaultdict(int)
         self.kink, self.s_low, self.s_high, self.b_base, self.b_low, self.b_high = (
             9 * 10**17, 1_500_000_000, 50_000_000_000, 300_000_000, 1_700_000_000, 60_000_000_000)
-        self.r06, self.r13, self.r07 = [], [], []
+        self.r06, self.r13, self.r07, self.r06_config = [], [], [], []
         self.log_index, self.tx, self.n = 0, None, 0
 
     # ------------------------------------------------------------ chain
@@ -156,7 +171,9 @@ class CometSim:
         if sup:
             self.emit("Transfer", from_address=ZERO_ADDRESS, to_address=dst, amount=sup * self.isi // S)
 
-    def absorb(self, absorber, account, collateral_value):
+    def absorb(self, absorber, account, collateral_value, transfer=True):
+        """`transfer=False`: Comet's first implementation (2022), which emitted no Transfer for the supply an
+        absorption leaves the borrower."""
         self.begin(absorber)
         self.accrue()
         old = self.p[account]
@@ -167,14 +184,32 @@ class CometSim:
         repay, sup = self.repay_supply(old, new)
         self.tsb += sup
         self.tbb -= repay
-        self.emit("AbsorbDebt", absorber=absorber, borrower=account, base_paid_out=new_bal - old_bal, usd_value=0)
-        if new > 0:
+        # dollar values with 8 decimals, the base asset (6 decimals) at one dollar; `collateral_value` is the
+        # collateral's value at its liquidation factor
+        self.emit("AbsorbCollateral", absorber=absorber, borrower=account, asset=self.collateral,
+                  usd_value=collateral_value * 100 * F // LIQUIDATION_FACTOR)
+        self.emit("AbsorbDebt", absorber=absorber, borrower=account, base_paid_out=new_bal - old_bal,
+                  usd_value=(new_bal - old_bal) * 100)
+        if new > 0 and transfer:
             self.emit("Transfer", from_address=ZERO_ADDRESS, to_address=account, amount=new * self.isi // S)
 
     def accrue_account(self, who):
         """An accrual no event shows (reward claims call accrueAccount)."""
         self.begin(who)
         self.accrue()
+
+    def upgrade(self, **curve):
+        """Governance upgrades the market to an implementation with another rate curve: `Upgraded` on the proxy
+        and no accrual, so the next accrual applies the new curve to all the time since the last one."""
+        self.begin(addr("timelock"))
+        for name, value in curve.items():
+            setattr(self, name, value)
+        self.r06_config.append({"market": self.market, "block_number": self.block, "hour_utc": self.ts - self.ts % 3600,
+                                "transaction_hash": self.tx, "transaction_index": self.n % 100,
+                                "log_index": self.log_index, "contract": self.comet, "event": "Upgraded",
+                                "contract_role": "comet", "asset": None, "parameter": "implementation",
+                                "old_value": None, "new_value": addr(f"implementation-{self.n}"), "args_json": "{}"})
+        self.log_index += 1
 
     # ------------------------------------------------------------ R07 and the files
     def read_r07(self, t):
@@ -234,9 +269,19 @@ class CometSim:
             store.write(pa.Table.from_pylist([{f.name: _cell(r.get(f.name), f.type) for f in R06_SCHEMA} for r in ev],
                                              schema=R06_SCHEMA),
                         store.partition(R06, market=self.market, month=m), name="R06", params={})
+            cfg = [r for r in self.r06_config if month_key(self.block_ts[r["block_number"]]) == m]
+            store.write(pa.Table.from_pylist([{f.name: _cell(r.get(f.name), f.type) for f in R06_CONFIG_SCHEMA}
+                                              for r in cfg], schema=R06_CONFIG_SCHEMA),
+                        store.partition(R06_CONFIG, market=self.market, month=m), name="R06_config", params={})
             st = [r for r in self.r07 if month_key(r["snapshot_utc"]) == m]
             store.write(pa.Table.from_pylist([{f.name: _cell(r.get(f.name), f.type) for f in R07_SCHEMA} for r in st],
                                              schema=R07_SCHEMA), store.partition(R07, month=m), name="R07", params={})
+            coll = [{"market": self.market, "snapshot_utc": r["snapshot_utc"], "block_number": r["block_number"],
+                     "asset": self.collateral, "symbol": "WETH", "listed": True, "offset": 0,
+                     "liquidation_factor": str(LIQUIDATION_FACTOR)} for r in st]
+            store.write(pa.Table.from_pylist([{f.name: _cell(r.get(f.name), f.type) for f in R07C_SCHEMA}
+                                              for r in coll], schema=R07C_SCHEMA),
+                        store.partition(R07_COLLATERAL, month=m), name="R07_collateral", params={})
             meta = [r for r in self.r13 if month_key(self.block_ts[r["block_number"]]) == m]
             store.write(pa.table({"transaction_hash": [r["transaction_hash"] for r in meta],
                                   "from_address": [r["from_address"] for r in meta],

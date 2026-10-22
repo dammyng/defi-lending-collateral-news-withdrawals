@@ -355,6 +355,33 @@ def test_v4_pools_take_part_in_the_dollar_prices(settings, store):
     assert report_ok and checks["R11's Uniswap v4 table has every month"]["pass"]
 
 
+def test_a_pool_charging_more_than_one_percent_sets_no_price(settings, store):
+    """With the other rsETH pools set aside, the v4 pool (0.05%) sets rsETH's price; were it to charge 40%, it
+    would set none and would not count as a pool holding both tokens, so the hours could be confirmed without a
+    market."""
+    s, _client, hidx = priced_world(settings, store)
+
+    def prices(fee=None):
+        usd = UsdPrices(s, store, boundaries(hidx))
+        for c in usd._pools["rsETH"]:
+            if c["source"] != V4_RS:
+                c["price"][:] = np.nan
+            elif fee is not None:
+                c["fee"][:] = fee
+        price, _method = usd.usd("rsETH")
+        return usd, price
+
+    usd, price = prices()
+    cands, chosen, _quote = usd.dex_detail("rsETH")
+    v4 = [c["source"] for c in cands].index(V4_RS)
+    assert set(chosen.tolist()) == {v4} and price[0] == pytest.approx(1.037 * ETH)
+    assert np.all(cands[v4]["fee"] == 500) and not np.isnan(usd.largest_pool_usd("rsETH")).all()
+    usd, price = prices(fee=400_000)
+    _cands, chosen, quote = usd.dex_detail("rsETH")
+    assert np.isnan(price).all() and set(chosen.tolist()) == {-1} and np.isnan(quote).all()
+    assert np.isnan(usd.largest_pool_usd("rsETH")).all() and not usd.unassessed("rsETH").any()
+
+
 def test_hours_declared_without_a_market_are_confirmed_only_where_every_pool_was_judged(settings, store):
     """cbBTC's Uniswap v3 pool goes dead at 18:00 on 1 January and the coverage check fails. Declared without a market,
     the hours are not confirmed while a pool found for cbBTC (a small v4 pool against ether) is not kept. Searched

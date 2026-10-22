@@ -227,8 +227,9 @@ chainlink:
 # `from` and `to` included. Every pool found for such an asset is kept and read every hour, whatever its
 # share, and `qa prices` leaves a declared hour out of its coverage check only where the data confirm it: the
 # asset has no route to a price but its pools, and every pool found for it was read in full that hour, had a
-# dollar price for its reference, and held less than $10,000 or only one of its tokens. The report lists
-# every span with the largest pool in it. What D5 does in these hours is settled in chunk 9.
+# dollar price for its reference, and held less than $10,000 or only one of its tokens, or charged more than
+# 1% a swap (such a pool sets no price). The report lists every span with the largest pool in it that could
+# have set one. What D5 does in these hours is settled in chunk 9.
 no_market:
   ezETH:
     - from: 2025-11-03
@@ -244,11 +245,13 @@ no_market:
     - from: 2026-06-28
       to: 2026-06-29
       reason: &rseth_no_market >-
-        From 28 June 2026 the only rsETH pool read here holding more than 1 ETH was Uniswap v4's rsETH/ETH pool
-        (0.05% fee), worth about 16 to 26 ETH, and it set every price rsETH had from then on. In these hours it
-        held almost only one of its tokens, or under $10,000 (in 200 of the 202 hours only rsETH: sellers had
-        taken its ether), and every pool still holding both tokens held under $2,800, the largest a Uniswap v4
-        pool charging a 79% fee (QA of 17 October 2026). The study reads no exchange price for rsETH.
+        From 28 June 2026 the only pool read here that set rsETH's price was Uniswap v4's rsETH/ETH pool (0.05%
+        fee). In the 202 hours of these spans without a price it was worth about 15 to 26 ETH but held only one
+        of its tokens (only rsETH in 200: sellers had taken its ether; only ether in one), except for an hour on
+        29 June when most of its liquidity was withdrawn and it held $896. Every other pool that held both tokens
+        and charged at most 1% held less than $2,800, the largest a Uniswap v4 pool charging 0.9% (23 September);
+        pools charging more than 1% set no price (price checks of 22 October 2026, version 0.5.1). The study
+        reads no exchange price for rsETH.
     - {from: 2026-08-12, to: 2026-08-12, reason: *rseth_no_market}
     - {from: 2026-08-20, to: 2026-08-20, reason: *rseth_no_market}
     - {from: 2026-08-31, to: 2026-09-14, reason: *rseth_no_market}

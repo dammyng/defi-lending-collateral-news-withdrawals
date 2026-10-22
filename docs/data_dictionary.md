@@ -1,6 +1,6 @@
 # Data dictionary (chunks 1 to 5, R13 of chunk 6, and chunk 7)
 
-Every table built by version 0.5.0, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.5.1, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -776,11 +776,11 @@ event). How each change is measured is set out at the head of `src/ch1runs/ledge
 | `channel` | string | | What changed it (table below) |
 | `scaled_change` | decimal(38, 0) | scaled units | Signed change in the owner's scaled balance: the quantity that sums to the token's scaled total supply (R05). Tokens = scaled × `index` ÷ 10^27. Stable debt: the change in the stored principal, in token units. Compound v3: the change in the supply principal (tokens = principal × `index` ÷ 10^15) |
 | `index` | decimal(38, 0) | ray; 10^15 for Compound v3 | The event's index: the liquidity index for aTokens, the variable borrow index for variable debt; null for stable debt. Compound v3: the base supply index |
-| `index_exact` | bool | | Aave: always true (the event carries its index). Compound v3: true where the hour's accrual was replayed to R07's next index, and at an hour's first and last accrual (R07's index, to 10^-8); false where the index was estimated |
+| `index_exact` | bool | | Aave: always true (the event carries its index). Compound v3: true where the hour's accrual was replayed to R07's next index, and at an hour's first and last accrual (R07's index, to 10^-8; the first only if no upgrade of the market came before it, unless the replay ended on R07's index); false where the index was estimated |
 | `balance_after_tx` | decimal(38, 0) | scaled units | The owner's scaled balance after the whole transaction (Compound v3: the supply principal, zero when the account is a borrower) |
 | `counterparty` | string | | deposit: the address that supplied the underlying (Supply's `user`); withdrawal: the receiver of the underlying (Withdraw's `to`); transfer: the other end; liquidation: the liquidator on the borrower's rows, the borrower on the liquidator's (Compound v3: the absorber); liquidation_fee: the receiver (the treasury) on the borrower's row; borrow: the address that received the asset (Borrow's `user`); repay: the payer (Repay's `repayer`). Null where none applies |
 | `routed_via` | string | | The first address the aTokens passed through on their way, or the contract that burnt them, when that is not the owner; null otherwise |
-| `event` | string | | The token event: `Mint`, `Burn` or `BalanceTransfer` (Aave), `Transfer` (Compound v3) |
+| `event` | string | | The token event: `Mint`, `Burn` or `BalanceTransfer` (Aave), `Transfer` (Compound v3); `AbsorbDebt` for the supply an absorption left a borrower when Comet's first implementation (USDC, August and September 2022) emitted no Transfer for it, taken from R07's totals (0.5.1) |
 | `tx_from`, `tx_to` | string | | The transaction's sender and the account it called, from R13 |
 
 | `channel` | Tokens | Meaning |
@@ -815,15 +815,19 @@ and the rounding of every implementation era in force in the month: a change any
 month and every later one), `rules`, `first_block`, `last_block`, `transactions`, `rows`, `channels` (rows by
 token type and channel), `stats` (counts of each problem, and of routed rows by channel), `problems` (the
 first 20 of each kind: `balance_increase_mismatch`, `unmatched`, `negative_balance`, `no_scaled_balance_fits`,
-`transfer_fits_neither_rounding`, `amount_outside_rounding`; Compound v3: `no_index`, `negative_balance`),
-`routers` (the 25 addresses the most routed rows passed through) and `evidence` (Aave: the rounding tests by
-token and era). Compound v3's `stats` also count `events_exact_index`, `events_interpolated_index`,
-`whole_balance_left`, `rounding_corrections` and `rounding_correction_units`; the hours by how their index was
-found: `hours_replayed_exactly` (Comet's accrual replayed from R07's state and rate curve, ending on R07's next
-index), `hours_replayed_scaled` (replayed, then scaled to meet it), `hours_replayed_unchecked` (no next read to
-check it against), `hours_utilisation_rate` and `hours_utilisation_slope` (the rate following utilisation
-without the curve) and `hours_constant_rate`; and `principal_not_exact_at_index` (amounts no integer principal
-gives at the index found: a measure of its error).
+`transfer_fits_neither_rounding`, `amount_outside_rounding`; Compound v3: `no_index`, `negative_balance`,
+`absorb_supply_unknown`), `routers` (the 25 addresses the most routed rows passed through) and `evidence`
+(Aave: the rounding tests by token and era). Compound v3's `stats` also count `events_exact_index`,
+`events_interpolated_index`, `whole_balance_left`, `rounding_corrections` and `rounding_correction_units`; the
+hours by how their index was found: `hours_replayed_exactly` (Comet's accrual replayed from R07's state and rate
+curve, ending on R07's next index), `hours_replayed_scaled` (replayed, then scaled to meet it),
+`hours_replayed_unchecked` (no next read to check it against), `hours_utilisation_rate` and
+`hours_utilisation_slope` (the rate following utilisation without the curve) and `hours_constant_rate`;
+`hours_with_upgrade` (the market upgraded within the hour: the replay takes R07's closing curve from the
+upgrade on); `absorb_supply_from_totals` (absorptions without a Transfer whose supply was taken from R07's
+totals); and `principal_not_exact_at_index` (amounts no integer principal gives at the index found: a measure
+of its error). Compound v3's months are chained over R06's configuration table and R07's collateral table as
+well (0.5.1).
 
 ### `derived/D1_hourly_totals/market=<market>/month=YYYY-MM/part-0.parquet`
 
@@ -834,9 +838,10 @@ The ledger's totals at each hourly boundary, for the reconciliation · key `snap
 | `snapshot_utc`, `block_number` | timestamp[s, UTC], int64 | Boundary T and B(T): totals after that block, as R05 and R07 read |
 | `reserve`, `token`, `token_type` | string | The reserve and token (Compound v3: the base token, the Comet, `base`) |
 | `scaled_total` | decimal(38, 0) | Sum of the wallets' scaled balances (Compound v3: of the supply principals) |
+| `error_allowance` | decimal(38, 0) | Compound v3 only (0.5.1): principal units by which the events since the row before may have moved `scaled_total` from the contract's: for each event, the index's possible error on its change (10^-8 where the index is exact, the hour's growth where not) plus one unit of rounding; for a whole exit, the error the balance carried and what the contract may have left; for a `rounding` row, its amount. `qa ledger` checks that the gap to R07's total supply base moves by no more than this from one hour to the next |
 
 Every aToken and variable debt token from its listing; stable debt tokens are left out (R05 reads no scaled
-total for them).
+total for them). The Aave-family files have no `error_allowance` (their totals must equal R05's exactly).
 
 ### `derived/D1_state/market=<market>/month=YYYY-MM/part-0.parquet`
 
@@ -849,6 +854,9 @@ build starts from it, and everything in it follows from D1.
 | `scaled` | decimal(38, 0) | Scaled balance (stable debt: principal; Compound v3: supply principal) |
 | `last_index` | decimal(38, 0) | Index at the wallet's last change (Aave v3.5 rebuilds balances from it); 0 for stable debt, null for Compound v3 |
 | `uncertainty` | decimal(38, 0) | Compound v3 only: principal units the balance may be off by, from the indexes not known exactly at the account's events since it last held nothing |
+
+Compound v3's manifest `params` also hold `pending_error_allowance`: the `error_allowance` of the month's
+events after its last hourly row, which the next month's first row takes up (0.5.1).
 
 ### `derived/D1_token_eras.parquet`
 
@@ -891,7 +899,10 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 the instructions; the checker fills in `correct` (`yes` or `no`) and `note`. Columns: `n`, `market`,
 `reserve` (symbol), `hour_utc`, `block_number`, `transaction_hash`, `etherscan` (link), `owner`,
 `routed_via`, `receiver_of_underlying`, `tx_from`, `atokens` (whole tokens, to six significant figures),
-`correct`, `note`.
+`correct`, `note`. `reports/ledger/attribution_audit_routers.csv` and `.md` (0.5.1): the routed withdrawals
+added so that each of the ten routers that carried the most has at least five checked, counting the random
+sample's; the same columns, with `router_rank` (1 for the busiest) and `router_withdrawals` (how many it
+carried) after `n`.
 `reports/bigquery/probe.md|json`: what `bq-probe` found (the dataset's tables and columns, a dry run, a tiny
 query). `reports/bigquery/jobs.jsonl`: every BigQuery job run, one JSON line each (job id, bytes billed, cost
 at list price).

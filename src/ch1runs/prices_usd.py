@@ -9,18 +9,21 @@ are read at B(T). An asset's market price comes, in this order, from:
    outages seen in the window;
 2. one DEX pool (Uniswap v3 or v4, Curve or Balancer: R11 and its Balancer and Uniswap v4 tables), times
    the dollar price of the pool's reference token. A pool can set the price only if it holds both of its
-   tokens (each side at least 0.01% of its value at its own price) and at least $10,000 in all; among
-   those, the one that held the most (in dollars) 24 hours earlier sets it, else the deepest now. Ranking
-   on the day before keeps a pool that sellers are draining as the price source during a run; the two
-   tests keep out pools left at the edge of their price range, emptied, or too small to trade;
+   tokens (each side at least 0.01% of its value at its own price), at least $10,000 in all, and charges at
+   most 1% a swap; among those, the one that held the most (in dollars) 24 hours earlier sets it, else the
+   deepest now. Ranking on the day before keeps a pool that sellers are draining as the price source during
+   a run; the tests keep out pools left at the edge of their price range, emptied, too small to trade, or so
+   dear to trade in that arbitrage leaves their price far from the market (it corrects a pool's price only
+   beyond its fee: Uniswap v4 has pools charging almost 100%, and one charging 40% would otherwise have priced
+   rsETH at 0.77 ether for an hour on 29 June 2026, 28% below its other pool and its exchange rate);
 3. for a Pendle principal token, its price in the market's asset times that asset's dollar price;
 4. for a yield token, its exchange rate times its underlying's dollar price; for a pegged token, its peg.
 
 An hour with none of these has no market price (NaN); `qa prices` reports such hours, and chunk 9 settles
 how D5 treats them (docs/decisions.md, Open questions). For each asset and hour, `unassessed` tells whether
 a pool of the asset could not be judged (a read failed, or its reference had no dollar price), and
-`largest_pool_usd` gives the largest pool that held both of its tokens, whatever its size: `qa prices`
-uses them to confirm hours declared without a market (config/prices.yaml, `no_market`).
+`largest_pool_usd` gives the largest pool that held both of its tokens and charged at most 1%, whatever its
+size: `qa prices` uses them to confirm hours declared without a market (config/prices.yaml, `no_market`).
 """
 
 from __future__ import annotations
@@ -38,6 +41,7 @@ from ch1runs.state import TABLE as R05
 from ch1runs.util import unix_seconds
 
 LOOKBACK_SECONDS = 3600
+MAX_FEE = 10_000  # millionths of a swap (1%): a pool charging more sets no price (added 22 Oct 2026, decisions)
 MIN_POOL_USD = 10_000.0           # a pool smaller than this (both sides, at its own price) sets no price
 CONVERSION_CARRY_SECONDS = 12 * 3600
 
@@ -166,7 +170,7 @@ class UsdPrices:
 
     def _load_r11(self) -> None:
         base = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "source", "ref", "ref_key", "value",
-                "depth_asset", "depth_ref", "failed_reads"]
+                "depth_asset", "depth_ref", "failed_reads", "fee"]
         files = [(path, base) for path in self.store.files(R11)]
         if self.settings.prices.balancer is not None:  # Balancer's table, with the token held for the reference
             files += [(path, [*base, "ref_token"]) for path in self.store.files(R11_BALANCER)]
@@ -183,6 +187,7 @@ class UsdPrices:
             value = tab.column("value").to_numpy(zero_copy_only=False).astype(float)
             d_asset = tab.column("depth_asset").to_numpy(zero_copy_only=False).astype(float)
             d_ref = tab.column("depth_ref").to_numpy(zero_copy_only=False).astype(float)
+            fee = np.array([np.nan if f is None else float(f) for f in col["fee"]])  # millionths; Curve's: none
             kind = np.asarray(col["kind"], dtype=object)
             # pools: one candidate per (pool, asset, reference), every hour, priced or not
             pool_pos = pos[kind[pos] == "pool"]
@@ -202,6 +207,7 @@ class UsdPrices:
                         # a reference held as an ERC-4626 wrapper, valued at its exchange rate (Balancer)
                         "wrapper": held if held and held != col["ref"][j0] else None,
                         "price": self._series(), "depth_asset": self._series(), "depth_ref": self._series(),
+                        "fee": self._series(),
                         "failed": np.zeros(len(self.times), dtype=bool), "seen": np.zeros(len(self.times), dtype=bool)}
                     self._pools[cand["key"]].append(cand)
                 cand["failed"][idx[js]] = [read_failed(col["failed_reads"][j]) for j in js]
@@ -210,6 +216,7 @@ class UsdPrices:
                 cand["price"][idx[js]] = value[js]
                 cand["depth_asset"][idx[js]] = d_asset[js]
                 cand["depth_ref"][idx[js]] = d_ref[js]
+                cand["fee"][idx[js]] = fee[js]
             # exchange rates and PT prices
             other = pos[(kind[pos] != "pool") & ~np.isnan(value[pos])]
             venue = np.asarray(col["venue"], dtype=object)
@@ -240,14 +247,16 @@ class UsdPrices:
         ref_usd = np.vstack([self.usd(c["ref"], seen)[0] for c in cands])
         failed = np.vstack([c["failed"] for c in cands])
         held_ref = np.vstack([c["depth_asset"] if c["metapool"] else c["depth_ref"] for c in cands])
+        # A pool charging more than MAX_FEE sets no price, whatever it holds (an unknown fee, Curve's, passes).
+        cheap = ~(np.vstack([c["fee"] for c in cands]) > MAX_FEE)
         with np.errstate(invalid="ignore", divide="ignore", over="ignore"):
             total = side_asset + side_ref
-            ok = (price > 0) & (total > 0) & (np.minimum(side_asset, side_ref) >= TWO_SIDED_SHARE * total)
+            ok = (price > 0) & (total > 0) & (np.minimum(side_asset, side_ref) >= TWO_SIDED_SHARE * total) & cheap
             value = total * ref_usd
             two_sided = ok & ~np.isnan(value)
             empty_side = (depth_asset == 0) | (held_ref == 0)  # cannot set a price, whatever the failed read
-            unassessed = ((failed & (np.isnan(price) | np.isnan(side_asset) | np.isnan(side_ref)) & ~empty_side)
-                          | (ok & np.isnan(ref_usd))).any(axis=0)
+            unassessed = ((failed & (np.isnan(price) | np.isnan(side_asset) | np.isnan(side_ref)) & ~empty_side
+                           & cheap) | (ok & np.isnan(ref_usd))).any(axis=0)
             largest = np.where(two_sided, value, -np.inf).max(axis=0)
             largest[~np.isfinite(largest)] = np.nan
             ok &= value >= MIN_POOL_USD

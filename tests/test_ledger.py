@@ -106,7 +106,7 @@ def test_balances_and_hourly_totals_match_the_contracts(window):
     assert Q.qa_ledger(fit(window, sim), store) is False  # only the hand audit is missing
     report = json.loads((window.reports_dir / "qa" / "chunk7_ledger.json").read_text())
     failing = [c["check"] for c in report["checks"] if not c["pass"]]
-    assert len(failing) == 1 and failing[0].startswith("attribution")
+    assert len(failing) == 2 and all(c.startswith("attribution") for c in failing)  # the two hand checks
     supply = next(c for c in report["checks"] if c["check"].startswith("supply reconciliation"))
     assert "0 differ" in supply["detail"] and not supply["detail"].startswith("0 ")
     channels = {k for m in manifests(store) for k in m["params"]["channels"]}
@@ -448,31 +448,72 @@ def test_missing_months_and_r13_stop_the_build(window):
 
 # ---------------------------------------------------------------------------- the audit sample
 
+def _rewrite(path, rows, columns, answer=None, at=None):
+    for k, r in enumerate(rows):
+        if at is None or k == at:
+            r["correct"] = answer
+    with path.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=columns)
+        w.writeheader()
+        w.writerows(rows)
+
+
 def test_the_audit_sample_is_written_once_and_gates_the_qa(window, monkeypatch):
     monkeypatch.setattr(Q, "AUDIT_SIZE", 5)
+    monkeypatch.setattr(Q, "ROUTER_STRATA", 2)
+    monkeypatch.setattr(Q, "ROUTER_MIN", 4)
     sim = AaveSim(start=dt.datetime(2023, 9, 29, tzinfo=dt.UTC))
     random_market(sim, n_steps=800, seed=21)
     store, _ = build(window, sim)
     out = Q.write_audit_sample(fit(window, sim), store)
     assert out["status"] == "written" and out["rows"] == 5 and out["candidates"] > 5
+    assert out["routers_status"] == "written"
     path = window.reports_dir / "ledger" / "attribution_audit.csv"
+    rpath = window.reports_dir / "ledger" / "attribution_audit_routers.csv"
     rows = list(csv.DictReader(path.open()))
+    extra = list(csv.DictReader(rpath.open()))
     assert [int(r["n"]) for r in rows] == [1, 2, 3, 4, 5] and all(r["etherscan"].endswith(r["transaction_hash"])
                                                                   for r in rows)
+    # Each of the two busiest routers ends with at least four rows to check, none drawn twice.
+    candidates = Q.audit_candidates(store)
+    counts = {}
+    for r in candidates:
+        counts[r["routed_via"]] = counts.get(r["routed_via"], 0) + 1
+    top = sorted(counts, key=lambda a: (-counts[a], a))[:2]
+    assert len(top) == 2 and extra
+    for router in top:
+        got = sum(r["routed_via"] == router for r in rows + extra)
+        assert got >= min(4, counts[router])
+    assert {r["router_rank"] for r in extra} <= {"1", "2"}
+    assert not {Q._ident(r) for r in rows} & {Q._ident(r) for r in extra}
     assert Q.write_audit_sample(fit(window, sim), store)["status"] == "exists"
-    for r in rows:
-        r["correct"] = "yes"
-    with path.open("w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=Q.AUDIT_COLUMNS)
-        w.writeheader()
-        w.writerows(rows)
+    _rewrite(path, rows, Q.AUDIT_COLUMNS, "yes")
+    assert Q.qa_ledger(fit(window, sim), store) is False  # the rows by router are still to check
+    _rewrite(rpath, extra, Q.ROUTER_COLUMNS, "yes")
     assert Q.qa_ledger(fit(window, sim), store) is True
-    rows[2]["correct"] = "no"
-    with path.open("w", newline="") as fh:
-        w = csv.DictWriter(fh, fieldnames=Q.AUDIT_COLUMNS)
-        w.writeheader()
-        w.writerows(rows)
+    _rewrite(rpath, extra, Q.ROUTER_COLUMNS, "no", at=0)
     assert Q.qa_ledger(fit(window, sim), store) is False
+    _rewrite(rpath, extra, Q.ROUTER_COLUMNS, "yes", at=0)
+    _rewrite(path, rows, Q.AUDIT_COLUMNS, "no", at=2)
+    assert Q.qa_ledger(fit(window, sim), store) is False
+
+
+def test_the_top_up_by_router_is_drawn_beside_an_existing_sample(window, monkeypatch):
+    """A random sample drawn before the top-up existed (version 0.5.0) is kept as it is, and the rows by router
+    are drawn around it."""
+    monkeypatch.setattr(Q, "AUDIT_SIZE", 5)
+    monkeypatch.setattr(Q, "ROUTER_STRATA", 2)
+    monkeypatch.setattr(Q, "ROUTER_MIN", 4)
+    sim = AaveSim(start=dt.datetime(2023, 9, 29, tzinfo=dt.UTC))
+    random_market(sim, n_steps=800, seed=21)
+    store, _ = build(window, sim)
+    Q.write_audit_sample(fit(window, sim), store)
+    path = window.reports_dir / "ledger" / "attribution_audit.csv"
+    rpath = window.reports_dir / "ledger" / "attribution_audit_routers.csv"
+    before = path.read_bytes()
+    rpath.unlink()
+    out = Q.write_audit_sample(fit(window, sim), store)
+    assert out["status"] == "exists" and out["routers_status"] == "written" and path.read_bytes() == before
 
 
 # ---------------------------------------------------------------------------- Compound v3
@@ -517,6 +558,9 @@ def test_compound_principals_follow_the_index_within_rounding(window):
     assert out[0]["months_built"] == 2
     rec = LC.reconcile_comet(store, "comet_usdc")
     assert rec["hours"] > 90 and rec["max_share_apart"] < 1e-7 and rec["hours_beyond_tolerance"] == 0
+    # Accounts accrued without an event leave indexes slightly off; the gap still moves only within what the
+    # ledger declares.
+    assert rec["hours_the_gap_moved"] > 0 and rec["moves_beyond_allowance"] == 0
     got = last_state(store, "comet_usdc")
     true = {(sim.comet, a): p for a, p in sim.supply_principals().items()}
     assert set(got) <= set(true) | {k for k, v in got.items() if v < 1000}
@@ -607,6 +651,174 @@ def test_compound_index_follows_utilisation_without_the_curve(window):
     assert stats.get("hours_utilisation_rate", 0) >= 1 and not stats.get("hours_replayed_exactly")
     assert stats.get("negative_balance", 0) == 0
     assert LC.reconcile_comet(store, "comet_usdc")["max_share_apart"] < 1e-7
+
+
+def upgrade_market(window):
+    """A market whose rate curve is halved by an upgrade early in hour 3, before that hour's first event; a saver
+    deposits after it, and a deposit of one unit of the base asset follows in hour 5."""
+    sim = CometSim(market="comet_usdc", comet=window.comets["comet_usdc"].comet,
+                   base=window.comets["comet_usdc"].base_token, start=dt.datetime(2023, 9, 29, 0, 10, tzinfo=dt.UTC))
+    lender, borrower, saver, small = addr("lender"), addr("borrower"), addr("saver"), addr("small")
+    day = int(dt.datetime(2023, 9, 29, tzinfo=dt.UTC).timestamp())
+    marks: dict = {}
+    plan = [(day + 900, lambda: sim.supply(lender, lender, 10**15)),
+            (day + 1200, lambda: sim.withdraw(borrower, borrower, 8 * 10**14)),  # borrowed: utilisation 80%
+            (day + 3 * 3600 + 300, lambda: sim.upgrade(s_low=sim.s_low // 2, b_low=sim.b_low // 2)),
+            (day + 3 * 3600 + 1800, lambda: sim.supply(saver, saver, 10**13 + 7)),
+            (day + 3 * 3600 + 2400, lambda: sim.supply(lender, lender, 10**12)),
+            (day + 5 * 3600 + 600, lambda: (sim.supply(small, small, 10**6), marks.setdefault("small", sim.tx))),
+            (day + 5 * 3600 + 1200, lambda: sim.supply(lender, lender, 10**9))]
+    done: list = []
+
+    def step():
+        if len(done) < len(plan) and sim.ts >= plan[len(done)][0]:
+            plan[len(done)][1]()
+            done.append(sim.ts)
+
+    sim.run_to(day + 8 * 3600, step)
+    assert len(done) == len(plan)
+    store = Store(window.data_dir)
+    sim.write(store)
+    return sim, store, saver, marks["small"]
+
+
+def test_compound_upgrade_within_the_hour_switches_the_curve(window):
+    """An upgrade does not accrue: the first accrual after it applies the new curve to all the time since the
+    last one. The replay switches to R07's closing curve at the upgrade, so the hour is exact; without the
+    upgrade in R06's configuration table the first index of the hour would be marked exact and be wrong, which
+    the hour-by-hour check against the ledger's declared error catches."""
+    sim, store, saver, _small = upgrade_market(window)
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"])
+    rows = [r for r in d1_rows(store, "comet_usdc") if r["owner"] == saver]
+    assert rows[0]["index_exact"] and int(rows[0]["scaled_change"]) == sim.p[saver]
+    stats = comet_stats(store)
+    assert stats["hours_with_upgrade"] == 1 and stats["hours_replayed_exactly"] >= 2
+    rec = LC.reconcile_comet(store, "comet_usdc")
+    assert rec["max_share_apart"] == 0 and rec["moves_beyond_allowance"] == 0
+    for path in store.files("raw/R06_comet_config_logs"):  # the upgrade unknown to the ledger
+        store.write(store.read(path).slice(0, 0), path, name="R06_config", params={})
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"])
+    rows = [r for r in d1_rows(store, "comet_usdc") if r["owner"] == saver]
+    assert abs(int(rows[0]["scaled_change"]) - sim.p[saver]) > 10**6
+    rec = LC.reconcile_comet(store, "comet_usdc")
+    assert rec["moves_beyond_allowance"] >= 1 and rec["largest_excess_hour"].startswith("2023-09-29T04")
+
+
+def test_compound_hourly_check_catches_a_small_missed_event(window):
+    """A deposit of one unit of the base asset missing from the logs leaves the gap far inside the backstop
+    (10^-6 of supply) but moves it by more than the hour's events allow."""
+    sim, store, _saver, small = upgrade_market(window)
+    for path in store.files("raw/R06_comet_logs"):
+        tab = store.read(path)
+        store.write(tab.filter(pc.not_equal(tab["transaction_hash"], small)), path, name="R06", params={})
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"])
+    rec = LC.reconcile_comet(store, "comet_usdc")
+    assert rec["hours_beyond_tolerance"] == 0 and 0 < rec["max_share_apart"] < 1e-8
+    assert rec["moves_beyond_allowance"] == 1 and rec["largest_excess_hour"].startswith("2023-09-29T06")
+
+
+def absorb_market(window, transfer: bool, upgrade: bool = False):
+    """A borrower absorbed with collateral worth more than the debt, then withdrawing what that left it (the
+    hour's only event; `upgrade`: after an upgrade that halves the curve)."""
+    sim = CometSim(market="comet_usdc", comet=window.comets["comet_usdc"].comet,
+                   base=window.comets["comet_usdc"].base_token, start=dt.datetime(2023, 9, 29, 0, 10, tzinfo=dt.UTC))
+    lender, borrower, absorber = addr("lender"), addr("borrower"), addr("absorber")
+    day = int(dt.datetime(2023, 9, 29, tzinfo=dt.UTC).timestamp())
+    plan = [(day + 900, lambda: sim.supply(lender, lender, 10**15)),
+            (day + 1200, lambda: sim.withdraw(borrower, borrower, 3 * 10**14)),
+            (day + 1500, lambda: sim.withdraw(addr("other"), addr("other"), 5 * 10**14)),  # keeps rates up
+            (day + 3 * 3600 + 600, lambda: sim.absorb(absorber, borrower, 3 * 10**14 + 6 * 10**10, transfer=transfer)),
+            (day + 5 * 3600 + 300, lambda: sim.upgrade(s_low=sim.s_low // 2, b_low=sim.b_low // 2) if upgrade else None),
+            (day + 5 * 3600 + 600, lambda: sim.withdraw(borrower, borrower, "max"))]
+    done: list = []
+    left: dict = {}
+
+    def step():
+        if len(done) < len(plan) and sim.ts >= plan[len(done)][0]:
+            plan[len(done)][1]()
+            done.append(sim.ts)
+            if len(done) == 4:
+                left["principal"] = sim.p[borrower]
+            if len(done) == 5:  # the upgrade's own block: the withdrawal comes in a later one
+                sim.next_block()
+
+    sim.run_to(day + 8 * 3600, step)
+    store = Store(window.data_dir)
+    sim.write(store)
+    return sim, store, borrower, left["principal"]
+
+
+def test_compound_absorption_without_a_transfer_is_credited_from_the_totals(window):
+    """Comet's first implementation emitted no Transfer for the supply an absorption leaves the borrower: the
+    ledger takes it from R07's total supply base at the end of the hour, so the later withdrawal does not take the
+    balance below zero, and the totals reconcile."""
+    sim, store, borrower, credit = absorb_market(window, transfer=False)
+    assert credit > 0
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"])
+    rows = [r for r in d1_rows(store, "comet_usdc") if r["owner"] == borrower]
+    assert [r["channel"] for r in rows] == ["liquidation", "withdrawal"]
+    assert rows[0]["event"] == "AbsorbDebt" and abs(int(rows[0]["scaled_change"]) - credit) <= 2
+    stats = comet_stats(store)
+    assert stats["absorb_supply_from_totals"] == 1 and not stats.get("negative_balance")
+    rec = LC.reconcile_comet(store, "comet_usdc")
+    assert rec["moves_beyond_allowance"] == 0 and rec["max_share_apart"] < 1e-12
+    # with the Transfer (later implementations) nothing is taken from the totals
+    sim, store, borrower, credit = absorb_market(window, transfer=True)
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"], force=True)
+    rows = [r for r in d1_rows(store, "comet_usdc") if r["owner"] == borrower]
+    assert int(rows[0]["scaled_change"]) == credit and rows[0]["event"] == "Transfer"
+    assert not comet_stats(store).get("absorb_supply_from_totals")
+
+
+def test_compound_two_absorptions_in_an_hour_without_transfers(window):
+    """Two borrowers absorbed in one hour by Comet's first implementation: the one whose collateral, at its
+    liquidation factor, covered the debt is credited with what R07's totals gained; the other, whose debt was
+    larger (Comet then pays out the debt itself), is left at zero."""
+    sim = CometSim(market="comet_usdc", comet=window.comets["comet_usdc"].comet,
+                   base=window.comets["comet_usdc"].base_token, start=dt.datetime(2023, 9, 29, 0, 10, tzinfo=dt.UTC))
+    lender, a, b, absorber = addr("lender"), addr("a"), addr("b"), addr("absorber")
+    day = int(dt.datetime(2023, 9, 29, tzinfo=dt.UTC).timestamp())
+    plan = [(day + 900, lambda: sim.supply(lender, lender, 10**15)),
+            (day + 1200, lambda: sim.withdraw(a, a, 3 * 10**14)),
+            (day + 1500, lambda: sim.withdraw(b, b, 10**12)),
+            (day + 3 * 3600 + 600, lambda: sim.absorb(absorber, a, 3 * 10**14 + 6 * 10**10, transfer=False)),
+            (day + 3 * 3600 + 900, lambda: sim.absorb(absorber, b, 9 * 10**11, transfer=False))]
+    done: list = []
+
+    def step():
+        if len(done) < len(plan) and sim.ts >= plan[len(done)][0]:
+            plan[len(done)][1]()
+            done.append(sim.ts)
+
+    sim.run_to(day + 6 * 3600, step)
+    assert sim.p[a] > 0 and sim.p[b] == 0
+    store = Store(window.data_dir)
+    sim.write(store)
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"])
+    credited = [r for r in d1_rows(store, "comet_usdc") if r["event"] == "AbsorbDebt"]
+    assert [r["owner"] for r in credited] == [a] and abs(int(credited[0]["scaled_change"]) - sim.p[a]) <= 2
+    stats = comet_stats(store)
+    assert stats["absorb_supply_from_totals"] == 1 and not stats.get("absorb_supply_unknown")
+    assert LC.reconcile_comet(store, "comet_usdc")["moves_beyond_allowance"] == 0
+
+
+def test_compound_single_accrual_hour_takes_r07s_own_index(window):
+    """In an hour whose only accrual is R07's last one, the index there is R07's own, exact, whichever way the
+    rest of the hour is modelled: here the curve is missing (a read that failed) and an upgrade before the
+    accrual has changed it, so R07's opening rate no longer applies."""
+    sim, store, borrower, _credit = absorb_market(window, transfer=True, upgrade=True)
+    for path in store.files("raw/R07_comet_hourly_state"):
+        tab = store.read(path)
+        for name in LC.CURVE:
+            tab = tab.set_column(tab.schema.get_field_index(name), name, pa.nulls(tab.num_rows, pa.string()))
+        store.write(tab, path, name="R07", params={})
+    LC.build_comet_ledger(fit(window, sim), store, HourIndex.from_store(store), ["comet_usdc"], force=True)
+    rows = [r for r in d1_rows(store, "comet_usdc") if r["owner"] == borrower]
+    anchors = LC.Anchors(LC._anchor_rows(store, "comet_usdc", ["2023-09"]))
+    h = int(rows[-1]["hour_utc"].timestamp())
+    _left, right, _own = anchors.around(h)
+    assert rows[-1]["index_exact"] and int(rows[-1]["index"]) == right["index"]
+    assert LC.reconcile_comet(store, "comet_usdc")["moves_beyond_allowance"] == 0
 
 
 def test_compound_needs_r07_from_launch(window):
