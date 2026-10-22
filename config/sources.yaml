@@ -1,0 +1,27 @@
+# On-chain sources of chunk 6 outside the lending markets: Morpho Blue (R19) and the USDC and USDT
+# contracts (the issuance part of R12).
+#
+# Sources (opened 22 Oct 2026):
+#   Morpho Blue: https://docs.morpho.org/get-started/resources/addresses/ (the address); events from
+#     https://github.com/morpho-org/morpho-blue (src/libraries/EventsLib.sol, src/Morpho.sol)
+#   USDC: Circle's FiatToken, https://github.com/circlefin/stablecoin-evm (contracts/v1/FiatTokenV1.sol)
+#   USDT: Tether's TetherToken (the source verified on Etherscan): Issue, Redeem and DestroyedBlackFunds
+
+# Morpho Blue, chunk 6 (R19): every market lives in this one contract. Its borrows, repayments and
+# liquidations give each borrower's debt exactly, for the pure-supplier check (design, A4: "Morpho Blue
+# debt as a check").
+morpho_blue:
+  address: "0xBBBBBbbBBb9cC5e90e3b3Af64bdAF62C37EEFFCb"
+  # Leave null to find the deployment block by searching eth_getCode (needs an archive node).
+  deploy_block: null
+
+# Stablecoins whose mints and burns R12 reads, for the net-issuance control in the stablecoin pools
+# (design, equation (1)). `standard` names the contract's events: fiat_token (Circle: Mint, Burn) or
+# tether (Tether: Issue, Redeem, DestroyedBlackFunds).
+stablecoin_issuance:
+  USDC:
+    address: "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48"
+    standard: fiat_token
+  USDT:
+    address: "0xdAC17F958D2ee523a2206206994597C13D831ec7"
+    standard: tether

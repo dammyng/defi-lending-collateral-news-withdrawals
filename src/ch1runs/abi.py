@@ -25,12 +25,18 @@ COMET_ASSET_CONFIG = "(address,address,uint8,uint64,uint64,uint64,uint128)"
 COMET_CONFIGURATION = ("(address,address,address,address,address," + ",".join(["uint64"] * 12)
                        + ",uint104,uint104,uint104," + COMET_ASSET_CONFIG + "[])")
 
+# Morpho Blue (morpho-org/morpho-blue, src/interfaces/IMorpho.sol): a market's id is a bytes32 (`type Id is
+# bytes32`), and MarketParams(loanToken, collateralToken, oracle, irm, lltv) is a struct.
+MORPHO_MARKET_PARAMS = "(address,address,address,address,uint256)"
+
 # Solidity types in declarations that the ABI encodes as something simpler.
 TYPE_ALIASES = {
     "DataTypes.InterestRateMode": "uint8",
     "InterestRateMode": "uint8",
     "AssetConfig": COMET_ASSET_CONFIG,
     "Configuration": COMET_CONFIGURATION,
+    "Id": "bytes32",
+    "MarketParams": MORPHO_MARKET_PARAMS,
 }
 
 _STATIC = re.compile(r"^(address|bool|u?int\d*|bytes([1-9]|[12]\d|3[0-2]))$")

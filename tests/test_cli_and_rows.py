@@ -59,7 +59,7 @@ def test_parser_lists_every_command():
                             "comet-logs", "comet-decode", "comet-state", "sky-rates", "sky-state", "cex-prices",
                             "price-sources", "onchain-prices", "balancer-sources", "balancer-prices",
                             "uniswap-v4-sources", "uniswap-v4-prices", "chainlink-logs", "bq-probe", "tx-meta",
-                            "ledger", "ledger-audit", "qa", "checksums"}
+                            "morpho-borrows", "stablecoin-supply", "ledger", "ledger-audit", "qa", "checksums"}
 
 
 def test_a_used_up_allowance_ends_the_command_cleanly(settings, monkeypatch, caplog):

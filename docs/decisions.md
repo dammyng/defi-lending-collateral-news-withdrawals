@@ -1,7 +1,7 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5, R13 of
-chunk 6 and chunk 7 led to the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5, R12's
+issuance part, R13 and R19 of chunk 6 and chunk 7 led to the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
 change what the design says about data collection should be entered in its deviations log before the
 design is registered (gate G0); the first table is written in the log's own columns for that purpose.
 
@@ -41,6 +41,8 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 22 Oct 2026 | Checks: supply reconciliation | For Compound v3, from 0.5.1: from one hour to the next, the gap between the summed principals and R7's total supply base may move by no more than the error the ledger declares for the events in between (`error_allowance` in D1_hourly_totals), and the gap must stay within 10^-6 of the total supply base (was 10^-5). Both were fixed before the first full run's USDC and WETH results were read | The tolerance of 10^-5 was more than 1,000 times the largest gap then seen (6 x 10^-9) and passed real faults: the two cases above, or any missed event under $5,000 on a market with $500m supplied. A check scaled by the declared error fails a missed or misread event of any size, and tests the error model that decides when a balance below zero is rounding; 10^-6 is a backstop against slow drift. The registered rule is "to rounding", which Compound v3, emitting no index, cannot meet exactly |
 | 22 Oct 2026 | Checks: attribution | Added to the registered 100 random routed withdrawals: each of the ten routers that carried the most routed withdrawals is checked at least five times, counting the rows the random sample gave it (`reports/ledger/attribution_audit_routers.csv`); `qa ledger` passes the attribution checks when every row of both files says yes | The random sample estimates how often attribution is wrong (100 correct of 100 puts the rate below 3%, at 95% confidence), and gives each router about its share, so a contract that routes withdrawals its own way could carry a systematic error the sample barely touches. On the real data the ten busiest routers carry 71% of the 452,702 routed withdrawals, and the random sample gave the fifth to the tenth one to three rows each; the top-up adds 18 |
 | 22 Oct 2026 | Data collection, part 1: R11 | A pool that charges more than 1% a swap sets no price, and does not count against a declared hour without a market (amending the rule of 11 October; 0.5.1) | Arbitrage moves a pool's price back towards the market only when the gap exceeds the pool's fee, so a dearer pool's price says little about the market. Of the 139 Uniswap v4 pools kept, 56 charge more than 1% (40 of them rsETH's, at up to 99.99%); one charging 40% would have priced rsETH at 0.77 ether at 22:00 UTC on 29 June 2026, 28% below its other pool and its exchange rate, in the hour the main pool's liquidity was withdrawn. Uniswap v3's tiers (at most 1%), Balancer's pools (none above 1%) and Curve's are unaffected |
+| 22 Oct 2026 | Data collection, part 1: R19 | R19 holds Morpho Blue's liquidations as well as its borrows and repayments, with each event's change in the borrower's borrow shares (exact) beside the assets, and the markets' parameters from CreateMarket; at every month's end the contract's totals for every market and the positions of 25 of the month's borrowers (drawn by hash) are read, and `qa morpho` requires the events to match them exactly (0.6.0) | A liquidation also reduces a borrower's debt, and writes off bad debt; shares, unlike assets, change only through these three events, so positions are exact without an index, and the contract's own figures show any log the endpoint failed to return |
+| 22 Oct 2026 | Data collection, part 1: R12 | The issuance part of R12 comes from the tokens' own events by `eth_getLogs` (USDC's Mint and Burn; USDT's Issue, Redeem and DestroyedBlackFunds), from 1 January 2023, with each token's total supply read at the first and last boundary of every month, and `qa issuance` requires mints less burns to equal its change exactly; DestroyedBlackFunds is kept as a kind of its own (0.6.0) | USDT's Issue and Redeem log no Transfer, so transfers from or to the zero address would miss them; Tether's removal of a blacklisted holder's balance lowers the supply but is a seizure, not a redemption, so D6 can decide whether net issuance counts it; the transfers out of withdrawers' wallets, R12's other part, follow |
 
 ## Further choices (no change to the design)
 
@@ -405,6 +407,12 @@ and is drawn beside a random sample written before it existed.
   identity holds exactly in all of them. A buffer measured as one minus utilisation turns negative in
   exactly those hours, which are among the tightest; spare cash over supply (`base_balance` ÷
   `total_supply`) stays defined. To settle when D6 is built.
+* **Recognising exchanges among the destinations of withdrawn funds (chunk 9).** The design's secondary
+  outcome sorts where withdrawn funds go within an hour (another lending venue, an exchange, or held), but
+  names no source for exchanges' addresses, and R15's sources (contract code, factory and delegation events,
+  the 500 largest suppliers checked by hand) will not find their deposit addresses. The choice is between an
+  openly licensed list of exchange wallets, with deposit addresses found by their forwarding to them, and
+  exchanges limited to those recognised by hand. To decide before D6 is built.
 * **Compound v3 borrow positions (chunk 8).** Supply principals are settled in chunk 7, which replays the
   accruals between R07's reads. Borrow positions are harder: a base transfer that borrows from the sender
   or repays the receiver's debt emits no event, so the pure-supplier check (chunk 8) will read `userBasic`

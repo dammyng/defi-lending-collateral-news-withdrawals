@@ -621,6 +621,38 @@ def cmd_tx_meta(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_morpho_borrows(settings: Settings, args) -> int:
+    from ch1runs.morpho import build_morpho, deploy_block, missing_months, morpho_months
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    with _client(settings) as client:
+        deploy = deploy_block(settings, client, hour_index)
+        months = morpho_months(settings, hour_index, deploy, args.start_month, args.end_month)
+        earlier = [m for m in missing_months(store, settings, hour_index, deploy) if months and m < months[0]]
+        if earlier:
+            raise SystemExit(f"R19 lacks {earlier[0]}, before {months[0]}: a month's reads need every market created "
+                             "by then, so run `ch1runs morpho-borrows` without --start-month first")
+        out = build_morpho(settings, client, store, hour_index, months, deploy, force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
+def cmd_stablecoin_supply(settings: Settings, args) -> int:
+    from ch1runs.stablecoins import build_issuance, issuance_months
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.history_start, "extraction.history_start")
+    with _client(settings) as client:
+        out = build_issuance(settings, client, store, hour_index,
+                             issuance_months(settings, args.start_month, args.end_month), force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
 def cmd_ledger(settings: Settings, args) -> int:
     from ch1runs.ledger import build_ledger
     from ch1runs.timeindex import HourIndex
@@ -696,6 +728,22 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 6 (transaction metadata) not run yet: its checks are skipped")
         else:
             ok &= qa_tx(settings, store)
+    if args.which in ("morpho", "all"):
+        from ch1runs.morpho import R19
+        from ch1runs.qa_sources import qa_morpho
+
+        if args.which == "all" and not store.files(R19):
+            print("chunk 6 (Morpho Blue borrows) not run yet: its checks are skipped")
+        else:
+            ok &= qa_morpho(settings, store, HourIndex.from_store(store))
+    if args.which in ("issuance", "all"):
+        from ch1runs.qa_sources import qa_issuance
+        from ch1runs.stablecoins import R12_SUPPLY
+
+        if args.which == "all" and not store.files(R12_SUPPLY):
+            print("chunk 6 (stablecoin issuance) not run yet: its checks are skipped")
+        else:
+            ok &= qa_issuance(settings, store, HourIndex.from_store(store))
     if args.which in ("ledger", "all"):
         from ch1runs.ledger import D1
         from ch1runs.qa_ledger import qa_ledger
@@ -836,6 +884,17 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--requery", action="store_true", help="query BigQuery again even for months answered (billed)")
     s.set_defaults(func=cmd_tx_meta)
 
+    for name, func, helptext in (
+            ("morpho-borrows", cmd_morpho_borrows,
+             "chunk 6: Morpho Blue borrows, repayments and liquidations R19, with month-end reads of the contract"),
+            ("stablecoin-supply", cmd_stablecoin_supply,
+             "chunk 6: USDC and USDT mints and burns (R12), with month-end reads of their total supply")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--start-month", help="first month, YYYY-MM")
+        s.add_argument("--end-month", help="last month, YYYY-MM")
+        s.add_argument("--force", action="store_true", help="fetch and rebuild months that are already complete")
+        s.set_defaults(func=func)
+
     s = sub.add_parser("ledger", help="chunk 7: the ledger of balance changes D1, from R02, R03, R06, R07 and R13 "
                                       "(offline)")
     s.add_argument("--market", action="append", help="limit to a market, Aave-family or Compound v3 (repeatable)")
@@ -847,7 +906,8 @@ def build_parser() -> argparse.ArgumentParser:
     s.set_defaults(func=cmd_ledger_audit)
 
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
-    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "ledger", "all"])
+    s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
+                                     "ledger", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

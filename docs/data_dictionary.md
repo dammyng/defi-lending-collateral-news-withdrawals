@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 5, R13 of chunk 6, and chunk 7)
+# Data dictionary (chunks 1 to 5, R12's issuance, R13 and R19 of chunk 6, and chunk 7)
 
-Every table built by version 0.5.1, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.6.0, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -695,6 +695,38 @@ One row per `AnswerUpdated` log of the feed's aggregators · key (`block_number`
 | `answer_value` | float64 | quote per base | `answer` ÷ 10^`decimals` (dollars for the USD feeds) |
 | `updated_at` | int64 | unix seconds | The round's timestamp |
 
+## R12: USDC and USDT issuance (chunk 6, 0.6.0)
+
+The issuance part of R12, for the net-issuance control in the stablecoin pools. The logs it is built from
+are in `source/stablecoin_logs/month=YYYY-MM/` (the raw-log layout above): only the issuance events of
+the two contracts in `config/sources.yaml`, selected by topic filter, from `extraction.history_start` on.
+
+### `raw/R12_stablecoin_supply/month=YYYY-MM/part-0.parquet`
+
+One row per event that changes a token's total supply · key (`block_number`, `log_index`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `token`, `contract` | string | | `USDC` or `USDT`, and its contract |
+| `block_number`, `hour_utc` | int64, timestamp | | Block of the event and its hour (R01) |
+| `transaction_hash`, `transaction_index`, `log_index` | string, int32, int32 | | |
+| `event` | string | | USDC: `Mint`, `Burn`; USDT: `Issue`, `Redeem`, `DestroyedBlackFunds` |
+| `kind` | string | | `mint` (Mint, Issue), `burn` (Burn, Redeem) or `destroyed` (DestroyedBlackFunds: a blacklisted holder's balance removed by Tether) |
+| `amount` | string | token units (6 decimals) | Tokens created or removed |
+| `account` | string | | USDC Mint: the address credited; USDC Burn: the burner, whose balance fell; DestroyedBlackFunds: the blacklisted holder. Null for Issue and Redeem, which credit and debit USDT's owner and name no account |
+| `minter` | string | | USDC Mint: the minter that called it |
+| `args_json` | string | | The event's decoded arguments, integers as strings |
+
+Net issuance over a period is the sum of `amount` for `mint` less the sum for `burn` (and, if wanted, less
+`destroyed`, which is a seizure rather than a redemption).
+
+### `raw/R12_stablecoin_total_supply/month=YYYY-MM/part-0.parquet`
+
+Each token's `totalSupply()` read at the month's first and last boundaries (four rows a month) · key
+(`token`, `block_number`). Columns: `token`, `contract`, `snapshot_utc` (the boundary T), `block_number`
+(B(T)), `total_supply` (string, token units; null if the read failed), `read_ok` (bool). `qa issuance`
+checks that between the two reads the change equals the month's mints less its burns and destroyed funds.
+
 ## R13: transaction metadata (chunk 6, 0.4.0)
 
 ### `source/bigquery_tx_meta/month=YYYY-MM/part-0.parquet`
@@ -751,6 +783,52 @@ topics), `logs_stored`, `logs_bigquery`, `missing_in_bigquery` and `missing_in_s
 and the `first` 20: block, log index, transaction, address), `days`, `days_beyond_tolerance` (more than 0.1%
 apart), `day_differences`, `sample_pool` and `sampled` (the transactions compared field by field with the
 endpoint) and `rpc_host`.
+
+## R19: Morpho Blue borrows (chunk 6, 0.6.0)
+
+For the pure-supplier check: a wallet with Morpho Blue debt is not a pure supplier in the design's check
+(A4). The logs are in `source/morpho_logs/month=YYYY-MM/` (the raw-log layout above): Morpho Blue's
+CreateMarket, Borrow, Repay and Liquidate events, selected by topic filter, from its deployment block on
+(found by searching `eth_getCode` unless set in `config/sources.yaml`; the manifests record it as
+`start_block`). A borrower's debt in a market is its borrow shares, and these events are all that moves
+them, so the sum of `borrow_shares_change` up to a block is the borrower's position then, exactly.
+
+### `raw/R19_morpho_borrows/month=YYYY-MM/part-0.parquet`
+
+One row per Borrow, Repay or Liquidate · key (`block_number`, `log_index`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `block_number`, `hour_utc` | int64, timestamp | | Block of the event and its hour (R01) |
+| `transaction_hash`, `transaction_index`, `log_index` | string, int32, int32 | | |
+| `event` | string | | `Borrow`, `Repay` or `Liquidate` |
+| `market_id` | string | | The market's id (bytes32): see `R19_morpho_markets` |
+| `borrower` | string | | Whose debt moved: `onBehalf` for Borrow and Repay, `borrower` for Liquidate |
+| `caller` | string | | The account that called Morpho Blue (a bundler, a vault or the borrower) |
+| `receiver` | string | | Borrow: who received the loan tokens |
+| `assets` | string | loan-token units | Borrow, Repay: the assets lent or repaid; Liquidate: the debt repaid |
+| `shares` | string | borrow shares | Borrow, Repay: the shares minted or burnt; Liquidate: the repaid shares |
+| `seized_assets` | string | collateral-token units | Liquidate: collateral seized |
+| `bad_debt_assets`, `bad_debt_shares` | string | loan-token units, shares | Liquidate: debt written off when the borrower's collateral ran out |
+| `borrow_shares_change` | string | borrow shares | Signed change in the borrower's borrow shares: `shares` for Borrow, −`shares` for Repay, −(repaid shares + bad-debt shares) for Liquidate |
+| `args_json` | string | | The event's decoded arguments, integers as strings |
+
+### `raw/R19_morpho_markets/month=YYYY-MM/part-0.parquet`
+
+One row per market created in the month (CreateMarket) · key `market_id`. Columns: `market_id`,
+`loan_token`, `collateral_token`, `oracle`, `irm` (the interest-rate model), `lltv` (string; the liquidation
+LTV, 10^18 = 100%), `block_number`, `hour_utc`, `transaction_hash`, `log_index`.
+
+### `raw/R19_morpho_reads/month=YYYY-MM/part-0.parquet`
+
+What Morpho Blue reports at the month's last boundary T (at B(T)), for `qa morpho` · key (`kind`,
+`market_id`, `borrower`). `kind` is `market` (one row for every market created by then, from
+`market(id)`) or `position` (up to 25 (market, borrower) pairs active in the month, the same whoever
+runs it: those whose SHA-256 of month, market and borrower is smallest; from `position(id, borrower)`).
+Columns: `snapshot_utc`, `block_number`, `kind`, `market_id`, `borrower` (position rows); market rows:
+`total_supply_assets`, `total_supply_shares`, `total_borrow_assets`, `total_borrow_shares`, `last_update`
+(int64, seconds), `fee`; position rows: `supply_shares`, `borrow_shares`, `collateral`; `read_ok` (bool). The
+amounts are strings; the assets are as of the market's last accrual (`last_update`).
 
 ## D1: ledger of balance changes (chunk 7, 0.5.0)
 
@@ -883,7 +961,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R13), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R12, R13, R19), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
@@ -894,7 +972,8 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 
 `reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
 `chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`, `chunk6_tx_meta.md|json`,
-`chunk7_ledger.md|json`: checks with pass or fail and summary tables.
+`chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk7_ledger.md|json`: checks with pass or
+fail and summary tables.
 `reports/ledger/attribution_audit.csv` and `.md`: the 100 routed withdrawals drawn for the hand audit, with
 the instructions; the checker fills in `correct` (`yes` or `no`) and `note`. Columns: `n`, `market`,
 `reserve` (symbol), `hour_utc`, `block_number`, `transaction_hash`, `etherscan` (link), `owner`,

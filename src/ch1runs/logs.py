@@ -210,6 +210,35 @@ def month_block_range(hour_index, month: str, first_unix: int, stop_unix: int) -
     return hour_index.block_range(lo, hi)
 
 
+def extract_filtered_month(settings, client, store, hour_index, table: str, month: str, addresses: Sequence[str],
+                           topics: Sequence[Any], *, name: str, start_block: int = 0, force: bool = False,
+                           inputs: Iterable[Any] = ()) -> dict[str, Any]:
+    """One month of the logs of a fixed set of contracts, filtered by topics (chunk 6: Morpho Blue, the
+    stablecoins), stored exactly as returned in <table>/month=<month>. Blocks before `start_block` (a
+    deployment) are not asked for."""
+    rng = month_block_range(hour_index, month, hour_index.first_unix, hour_index.last_unix)
+    if rng is None:
+        return {"month": month, "status": "outside hour index"}
+    from_block, to_block = max(rng[0], start_block), rng[1]
+    if to_block < from_block:
+        return {"month": month, "status": "not deployed yet"}
+    path = store.partition(table, month=month)
+    addrs = sorted({a.lower() for a in addresses})
+    flt = normalise_topics(topics)
+    expect = {"from_block": from_block, "to_block": to_block, "addresses": addrs, "topics": flt}
+    if not force and store.is_complete(path, expect):
+        return {"month": month, "status": "skipped (complete)"}
+    fetcher = LogFetcher(client, settings.rpc.logs, label=f"{name} {month}")
+    table_ = fetcher.fetch_table(addrs, from_block, to_block, flt)
+    store.write(table_, path, name=name,
+                params={**expect, "month": month, "start_block": start_block, "requests": fetcher.requests,
+                        "rpc_host": client.host},
+                inputs=[store.partition(R01, month=month), *inputs])
+    log.info("%s %s: %d logs, blocks %d..%d (%d requests, %d refused)", name, month, table_.num_rows, from_block,
+             to_block, fetcher.requests, fetcher.refusals)
+    return {"month": month, "status": "built", "logs": table_.num_rows}
+
+
 def extract_market_month(
     settings, client, store, registry, hour_index, market: str, month: str, *, force: bool = False
 ) -> dict[str, Any]:

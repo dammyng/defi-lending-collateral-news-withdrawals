@@ -3,6 +3,28 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.6.0, 22 Oct 2026
+
+Chunk 6 continues with two tables that need only the chain: Morpho Blue's borrows (R19), for the
+pure-supplier check, and USDC and USDT issuance (the issuance part of R12), for the net-issuance control in
+the stablecoin pools. Nothing built before needs rebuilding.
+
+- R19 (`ch1runs morpho-borrows`, `ch1runs qa morpho`): Morpho Blue's CreateMarket, Borrow, Repay and
+  Liquidate events, fetched month by month with a filter on topic0 from its deployment block (found by
+  searching `eth_getCode`). One row per borrow, repayment or liquidation, with the signed change in the
+  borrower's borrow shares: only these events move them, so every position is exact without an index. Also
+  the markets' parameters and, at every month's end, the contract's totals for every market and the
+  positions of 25 of the month's borrowers (drawn by hash). `qa morpho` requires the shares from the events
+  to equal the contract's exactly, so a log the endpoint failed to return fails it.
+- R12, issuance (`ch1runs stablecoin-supply`, `ch1runs qa issuance`): USDC's Mint and Burn and USDT's
+  Issue, Redeem and DestroyedBlackFunds from January 2023, with each token's total supply read at the first
+  and last boundary of every month; `qa issuance` requires mints less burns (and destroyed funds) to equal
+  the change exactly.
+- `config/sources.yaml`: Morpho Blue's address and the two stablecoins, with sources.
+- docs/decisions.md: two entries for the design's deviations log, and an open question for chunk 9 (how to
+  recognise exchanges among the destinations of withdrawn funds).
+- 174 tests.
+
 ## 0.5.1, 22 Oct 2026
 
 After the first full run of chunk 7 (0.5.0, on the Mac): sharper Compound v3 checks, and the faults they

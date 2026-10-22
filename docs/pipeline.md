@@ -7,7 +7,9 @@ their checks; chunk 5 has been run (versions 0.3.0 to 0.3.2, Balancer's pools fr
 Uniswap v4's pools and hours declared without a market. 0.4.0 starts chunk 6 with R13, transaction metadata
 from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1), run in full on 22 October;
 0.5.1 revises its Compound v3 part and checks, adds a top-up by router to the hand audit, and stops pools
-charging more than 1% from setting prices (chunk 5). The rest are planned and will be added in order.
+charging more than 1% from setting prices (chunk 5); chunk 7 passes every check, the hand audit included.
+0.6.0 continues chunk 6 with Morpho Blue's borrows (R19) and USDC and USDT issuance (the issuance part of
+R12). The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -16,8 +18,8 @@ charging more than 1% from setting prices (chunk 5). The rest are planned and wi
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
-| 6 | Transaction metadata (0.4.0); token transfers, wallet labels, governance and incident list; optional Morpho borrows | R13; R12, R15, R18, R19 | W3 to W6 | R13 run, checks pass; the rest planned |
-| 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.0); Compound v3 to be built again with 0.5.1; hand audit to do |
+| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); token transfers, wallet labels, governance and incident list | R13, R19, R12 (issuance); R12 (transfers), R15, R18 | W3 to W6 | R13 run, checks pass; R19 and issuance to be run; the rest planned |
+| 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
 | 10 | Remaining checks (indexes, spare cash, coverage, published figures); data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
@@ -26,7 +28,8 @@ charging more than 1% from setting prices (chunk 5). The rest are planned and wi
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
-needs chunks 2 and 4 (R13 covers the contracts of their registries and is checked against their stored logs);
+needs chunks 2 and 4 (R13 covers the contracts of their registries and is checked against their stored logs;
+R19 and R12's issuance part need only chunk 1);
 7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
@@ -613,6 +616,38 @@ on either side.
 (`gcloud auth application-default login`); `GOOGLE_CLOUD_PROJECT` in `.env`; the client library
 (`pip install -r requirements-bigquery.lock.txt`). README, "BigQuery (chunk 6)", gives the steps.
 
+## Chunk 6, continued: Morpho Blue borrows (R19) and stablecoin issuance (R12; 0.6.0)
+
+**Modules.** `morpho.py` (R19), `stablecoins.py` (R12's issuance part), `qa_sources.py` (their checks).
+Contracts are in `config/sources.yaml`. Both read logs through the adaptive fetcher of chunk 2 with a
+filter on topic0, so only the events used are fetched, month by month.
+
+**R19.** Morpho Blue holds every market in one contract. A borrower's debt is its borrow shares: Borrow
+adds them (to `onBehalf`), Repay takes them away (from `onBehalf`), and Liquidate takes the repaid shares
+and any bad-debt shares written off (from `borrower`); nothing else moves them, and they are whole numbers.
+So R19 gives every position exactly, with no index, from the CreateMarket, Borrow, Repay and Liquidate
+events alone (the busier AccrueInterest, Supply and Withdraw are not fetched). At each month's last
+boundary the build also reads the contract: every market's totals (`market(id)`) and the positions of up
+to 25 of the month's borrowers (`position(id, borrower)`), drawn by hash so that the sample is the same for
+anyone who runs it. R19 serves the design's check on pure suppliers (A4: Morpho Blue debt as a check);
+chunk 8 decides how it enters D3.
+
+**R12, issuance.** USDC's Mint and Burn, and USDT's Issue, Redeem and DestroyedBlackFunds (Tether's removal
+of a blacklisted holder's balance, kept as its own kind), from `extraction.history_start`, for the
+net-issuance control in the stablecoin pools. Each token's `totalSupply()` is read at the first and last
+boundary of every month.
+
+**Checks** (`ch1runs qa morpho`, `ch1runs qa issuance`): every month has its logs, rows and reads, built
+from the current inputs; every log decodes; every read succeeded; at every month's end, each market's
+borrow shares replayed from the events equal Morpho Blue's `totalBorrowShares`, and each sampled position
+equals the contract's, exactly; no position goes below zero; every month after the first has borrows and
+repayments; and each month, each stablecoin's mints less its burns (and destroyed funds) equal the change
+in its total supply, exactly. A log the endpoint failed to return breaks one of these equalities.
+
+**Commands.** `ch1runs morpho-borrows` (logs, R19 and the month-end reads; `--start-month`, `--end-month`,
+`--force`), `ch1runs stablecoin-supply` (the same for R12's issuance part), then `ch1runs qa morpho` and
+`ch1runs qa issuance`. Both are part of `ch1runs qa all` once built.
+
 ## Chunk 7: ledger of balance changes (D1; 0.5.0, revised in 0.5.1)
 
 **Modules.** `ledger.py` (Aave Core, Aave Prime and SparkLend), `ledger_comet.py` (Compound v3),
@@ -710,11 +745,10 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
 
 ## Chunks 6 (the rest) and 8 to 12 (planned)
 
-* **6. Transfers and labels.** Token transfers out of withdrawers' wallets within an hour of a withdrawal,
-  and USDC and USDT mints and burns (R12), from BigQuery's token transfers or logs, with the same guards;
-  wallet labels with validity intervals (R15: contract or not, Safe, ERC-4337, EIP-7702 delegation, vaults,
-  treasuries, exchanges, D3M, Liquidity Layer); governance payloads and the incident list (R18); optional
-  Morpho Blue borrows (R19) for the pure-supplier check.
+* **6. Transfers, labels and governance.** Token transfers out of withdrawers' wallets within an hour of a
+  withdrawal (the rest of R12), from BigQuery's token transfers or logs, with the same guards; wallet labels
+  with validity intervals (R15: contract or not, Safe, ERC-4337, EIP-7702 delegation, vaults, treasuries,
+  exchanges, D3M, Liquidity Layer); governance payloads and the incident list (R18).
 * **8. Positions and wallet status (D2, D3).** Spells of constant position per wallet and reserve;
   pure-supplier status across the three protocols; the 50-hour pure-supplier check by `eth_call`.
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
@@ -729,11 +763,11 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.5.1)
+## Module map (version 0.6.0)
 
 | Module | Role |
 | --- | --- |
-| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml` and `.env` into frozen settings |
+| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml` and `.env` into frozen settings |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
 | `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call); an endpoint whose allowance is used up (HTTP 402) stops the command with exit status 75, never recorded as a failed read |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
@@ -759,6 +793,9 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
 | `tx_meta.py` | R13: the monthly query, its stored answer, the comparison with the stored logs, gaps filled and a sample checked from the endpoint; `bq-probe` |
 | `qa.py` | Checks and reports for chunks 1 to 5 |
 | `qa_tx.py` | Checks and report for R13 (chunk 6) |
+| `morpho.py` | R19: Morpho Blue's borrows, repayments and liquidations, its markets, and the month-end reads of the contract (chunk 6) |
+| `stablecoins.py` | R12's issuance part: USDC and USDT mints and burns, and their total supply at each month's ends (chunk 6) |
+| `qa_sources.py` | Checks and reports for R19 and R12's issuance part (chunk 6) |
 | `ledger.py` | D1 for the Aave family: scaled balances event by event, the rounding of each implementation era found from the events, channels, attribution through intermediaries, hourly totals, monthly checkpoints |
 | `ledger_comet.py` | D1 for Compound v3: supply principals from the Transfers, the index from Comet's accrual replayed between R07's reads (or following utilisation), each account's uncertainty |
 | `qa_ledger.py` | Checks and report for D1 (chunk 7); the sample of routed withdrawals for the hand audit |

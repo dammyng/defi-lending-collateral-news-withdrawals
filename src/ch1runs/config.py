@@ -239,6 +239,26 @@ class BigQueryConfig:
 
 
 @dataclass(frozen=True)
+class MorphoConfig:
+    """Morpho Blue (chunk 6, R19): one contract that holds every market."""
+
+    address: str
+    deploy_block: int | None = None  # None: found by searching eth_getCode
+
+
+ISSUANCE_STANDARDS = ("fiat_token", "tether")
+
+
+@dataclass(frozen=True)
+class IssuanceToken:
+    """A stablecoin whose mints and burns R12 reads (chunk 6)."""
+
+    key: str        # its symbol (USDC, USDT)
+    address: str
+    standard: str   # fiat_token (Circle: Mint, Burn) or tether (Tether: Issue, Redeem, DestroyedBlackFunds)
+
+
+@dataclass(frozen=True)
 class Settings:
     root: Path
     config_dir: Path
@@ -261,6 +281,8 @@ class Settings:
     prices: PricesConfig | None = None
     episodes: tuple[Episode, ...] = ()
     bigquery: BigQueryConfig | None = None
+    morpho: MorphoConfig | None = None
+    issuance: tuple[IssuanceToken, ...] = ()
 
     @property
     def index_start(self) -> dt.date:
@@ -436,6 +458,22 @@ def _load_bigquery(raw: dict[str, Any] | None) -> BigQueryConfig | None:
                           project=(os.environ.get("GOOGLE_CLOUD_PROJECT") or "").strip() or None)
 
 
+def _load_sources(raw: dict[str, Any]) -> tuple[MorphoConfig | None, tuple[IssuanceToken, ...]]:
+    """config/sources.yaml: Morpho Blue (R19) and the stablecoins whose issuance R12 reads."""
+    morpho = None
+    if raw.get("morpho_blue"):
+        m = raw["morpho_blue"]
+        if not m.get("address"):
+            raise SystemExit("config/sources.yaml: morpho_blue lacks its address")
+        morpho = MorphoConfig(norm_address(m["address"]), m.get("deploy_block"))
+    tokens = []
+    for key, v in (raw.get("stablecoin_issuance") or {}).items():
+        if v.get("standard") not in ISSUANCE_STANDARDS:
+            raise SystemExit(f"config/sources.yaml: {key}'s standard must be one of {', '.join(ISSUANCE_STANDARDS)}")
+        tokens.append(IssuanceToken(str(key), norm_address(v["address"]), str(v["standard"])))
+    return morpho, tuple(tokens)
+
+
 def _load_episodes(raw: dict[str, Any]) -> tuple[Episode, ...]:
     pad = dt.timedelta(hours=int(raw.get("pad_hours", 0)))
     out = []
@@ -522,6 +560,8 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
 
     prices = _load_prices(_read_yaml(cfg_dir / "prices.yaml")) if (cfg_dir / "prices.yaml").is_file() else None
     episodes = _load_episodes(_read_yaml(cfg_dir / "episodes.yaml")) if (cfg_dir / "episodes.yaml").is_file() else ()
+    morpho, issuance = (_load_sources(_read_yaml(cfg_dir / "sources.yaml")) if (cfg_dir / "sources.yaml").is_file()
+                        else (None, ()))
 
     data_dir = Path(os.environ.get("CH1RUNS_DATA_DIR") or root_path / "data").expanduser().resolve()
     reports_dir = Path(os.environ.get("CH1RUNS_REPORTS_DIR") or root_path / "reports").expanduser().resolve()
@@ -547,4 +587,6 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         prices=prices,
         episodes=episodes,
         bigquery=_load_bigquery(study.get("bigquery")),
+        morpho=morpho,
+        issuance=issuance,
     )
