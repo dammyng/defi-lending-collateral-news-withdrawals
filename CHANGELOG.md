@@ -3,6 +3,55 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.6.7, 23 Oct 2026
+
+A fix for R15's pace on Infura, found on the run of 0.6.6: with `RPC_MAX_RPS=5` the pace fell to one call every
+2 s within minutes and stayed there (a month took an hour and a half), and nothing said how far it had got.
+
+- The code probe sends 10 calls a batch: 800 Infura credits in one request, more than the 500 a second the free plan
+  allows, so Infura refused such a request however long the client waited. The client sent it again whole, and
+  halved its pace at each refusal, down to its floor. A request now carries no more than a second's worth of calls
+  at the current pace (5 at `RPC_MAX_RPS=5`), a batch refused with HTTP 429 is split rather than sent again whole,
+  an error inside a batch answer saying a call was refused as too fast slows the pace (and is logged only in
+  detail), and the pace climbs back by a quarter after 100 calls without complaint (500 before). Against a
+  simulated Infura (500 credits a second, 80 a call) the client keeps about 5 calls a second, with up to 2
+  refusals in 400 calls, whether `RPC_MAX_RPS` is 5, 10 or 20; 0.6.6 fell to 0.5 a second and failed.
+- Progress: locating changes logs how many months are left; for each month the wallets changed and the calls the
+  day starts take, then the searches between events and about how many calls they take; a line a minute with the
+  calls so far and their pace; and, when the month is written, its changes, calls and time, and the months left.
+- Every probe answer is kept as it comes (`source/R15_probe_answers/month=YYYY-MM.csv`) and taken from there when
+  the month is run again, so a run stopped part way, by Ctrl-C or by the daily limit, loses nothing. The file goes
+  once the month is written.
+- 208 tests.
+
+## 0.6.6, 23 Oct 2026
+
+A fix for R15, found on the first run: locating the changes of code used far more calls than estimated, and each
+time Infura's free daily allowance (3 million credits, 37,500 eth_calls) ran out within a month of locating, the
+month's work was lost.
+
+- Most "changes" were none. EXTCODEHASH is 0 for an account that does not exist and keccak256("") for one that
+  exists without code, so every new address that came into existence during a month counted as a change of
+  code, and was located to the day and the event: 49,251 of the 64,001 rows of R15_code_changes on the stored
+  data, and most of the calls. No code is now one value. The 39 months already built are rebuilt from their own
+  rows, with no call: they keep 14,732 rows, the others being no change, and 18 rows of new accounts that set
+  and revoked a delegation within the same month, which a build from scratch does not see either (a change
+  undone within a month is not seen; now in the docs). Locating a month's changes takes about half the calls it
+  did in September 2025, and a quarter in October.
+- The RPC client mistook Infura's answer to a batch sent too fast (error objects with no id or envelope) for
+  answers it could not match, and switched to one call at a time for the rest of the run. Such an answer is now
+  read as the error it is: a used-up allowance stops the run, and a throttle halves the pace (down to one call
+  every 2 s, back up by a quarter after 500 calls without complaint) and the batch goes again; a call refused
+  twice goes alone. A single call answered so is retried the same way. Warnings now quote what the endpoint
+  answered, with anything that could be a key blanked.
+- A probe that the endpoint keeps failing is no longer split into ever smaller probes: once a failure that
+  retrying could not fix reaches a single address, or 20 single-address probes fail in a row, the run stops (and
+  carries on from that month next time).
+- README: R15 needs some 40,000 to 55,000 calls in all, 3 to 4.5 million Infura credits; with Infura's free plan
+  set `RPC_MAX_RPS=5` (500 credits a second, 80 an eth_call). A run stopped by the daily limit resumes from the
+  month it stopped in.
+- 205 tests.
+
 ## 0.6.5, 23 Oct 2026
 
 A fix for R18's titles, from the first run of 0.6.4. It read about 300 of the 810 texts, then slowed to a few a

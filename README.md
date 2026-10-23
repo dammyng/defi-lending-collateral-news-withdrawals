@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.6.5 (23 October 2026).** Chunks 1 to 5 of 12, five tables of chunk 6 and chunk 7 are
-written and pass 198 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
+**Status, version 0.6.7 (23 October 2026).** Chunks 1 to 5 of 12, five tables of chunk 6 and chunk 7 are
+written and pass 208 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
 contracts, stablecoins, governance contracts, DEX pools, exchange files and a fake BigQuery; no network).
 Chunks 1 to 5, R13 and
 chunk 7 have been run against Ethereum up to September 2026 (from January 2023; chunk 4, R13 and the
@@ -214,12 +214,21 @@ R18 (0.6.1) needs a few hundred `eth_getLogs` for the seven governance contracts
 headers, a few hundred `eth_call` for the spells' and payloads' descriptions, and one request for each Aave
 proposal's text on IPFS (about 810, six at a time): minutes through an IPFS node of your own, an hour or more
 through the public gateways, which limit how fast they answer.
-R15 (0.6.2) needs about 4,300 eth_calls for the month-start reads of code (each a few million gas, for 380
-addresses), up to 30 more a month for every 380 wallets whose code changed, a few thousand small ones to place
-changes between events, and about 2,000 Multicall3 bundles to ask the contracts what they are: an hour or two.
+R15 (0.6.2) needs about 4,500 eth_calls for the month-start reads of code (each a few million gas, for 380
+addresses), up to 30 more a month for every 380 wallets whose code changed, about one more for each change on a
+day the wallet had events (some 1,000 to 3,000 a month since EIP-7702 in May 2025), and about 2,000 Multicall3
+bundles to ask the contracts what they are: some 40,000 to 55,000 calls in all, 3 to 4.5 million Infura credits
+at 80 a call. Infura's free plan gives 3 million a day and 500 a second (about 6 calls), so set `RPC_MAX_RPS=5` there:
+then a month of locating changes takes some 10 to 20 minutes. The step logs how many months are left, each
+stage of a month, a line a minute with its calls and pace, and each month's calls and time when it is written.
+Every probe answer is kept as it comes, so a run stopped part way (Ctrl-C, or the daily limit, which resets at
+midnight UTC) carries on where it was and asks again for nothing.
 
 `RPC_MAX_RPS` (in `.env`) caps the rate in calls per second, counting each call inside a batch, because
-providers meter them one by one. At the default of 10, chunks 1 to 3 need roughly 12 to 16 hours of
+providers meter them one by one, and a request carries no more than a second's worth of calls (an endpoint that
+meters credits a second counts a batch at once). When the endpoint answers that it is asked too fast, the pace
+halves (down to one call every 2 s), a refused batch goes again in smaller requests, and the pace climbs back by a
+quarter after 100 calls without complaint. At the default of 10, chunks 1 to 3 need roughly 12 to 16 hours of
 unattended running and chunk 4 about 4 hours; an own node at 100 or more calls per second needs a
 fraction of that. Check the total against your provider's monthly allowance before starting.
 

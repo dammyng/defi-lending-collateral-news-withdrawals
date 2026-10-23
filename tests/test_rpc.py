@@ -64,9 +64,9 @@ def test_batch_probe(monkeypatch):
     from ch1runs.rpc import RpcClient
 
     client = RpcClient("http://fake.invalid")
-    monkeypatch.setattr(client, "_post", lambda payload: [{"id": 1, "result": "0x1"}, {"id": 2, "result": "0x2"}])
+    monkeypatch.setattr(client, "_post", lambda payload, **kw: [{"id": 1, "result": "0x1"}, {"id": 2, "result": "0x2"}])
     assert client.batch_supported()
-    monkeypatch.setattr(client, "_post", lambda payload: {"error": {"code": -32600, "message": "batch not allowed"}})
+    monkeypatch.setattr(client, "_post", lambda payload, **kw: {"error": {"code": -32600, "message": "batch not allowed"}})
     assert not client.batch_supported()
     client.close()
 
@@ -80,7 +80,7 @@ def test_empty_results_are_retried(monkeypatch):
     answers = {"0x64": [None, None, {"number": "0x64", "timestamp": "0x10"}],
                "0x65": [{"number": "0x65", "timestamp": "0x1c"}]}
 
-    def post(payload):
+    def post(payload, **kw):
         if isinstance(payload, dict):
             payload = [payload]
         return [{"id": p["id"], "result": answers[p["params"][0]].pop(0)} for p in payload]
@@ -108,7 +108,7 @@ def test_missing_state_gets_a_few_retries(monkeypatch):
     answers = [{"id": 1, "error": missing}, {"id": 1, "result": "0xabcd"}]
     batches = []
 
-    def post(payload):
+    def post(payload, **kw):
         batches.append(payload)
         return [{**answers.pop(0), "id": payload[0]["id"]}]
 
@@ -118,7 +118,7 @@ def test_missing_state_gets_a_few_retries(monkeypatch):
 
     sent = []
 
-    def always_missing(payload):
+    def always_missing(payload, **kw):
         sent.append(payload)
         return {"jsonrpc": "2.0", "id": payload["id"], "error": missing}
 
@@ -136,14 +136,18 @@ def test_redact_keeps_only_scheme_and_host():
 
 
 def test_items_left_out_of_a_batch_are_asked_for_one_by_one(monkeypatch, caplog):
-    """An endpoint that keeps dropping one item from batch answers (but answers it alone) does not stop the run."""
+    """An endpoint that keeps dropping one item from batch answers (but answers it alone) does not stop the run;
+    an error it adds for the item, saying it was asked too fast, slows the pace (and is logged only in detail)."""
+    import logging
+
     from ch1runs.rpc import RpcClient
 
+    caplog.set_level(logging.DEBUG, logger="ch1runs.rpc")
     client = RpcClient("http://fake.invalid", max_retries=8)
     monkeypatch.setattr(client, "_backoff", lambda attempt: None)
     batches, singles = [], []
 
-    def post(payload):
+    def post(payload, **kw):
         if isinstance(payload, list):
             batches.append([p["id"] for p in payload])
             answered = [{"jsonrpc": "2.0", "id": p["id"], "result": hex(p["id"] * 100)} for p in payload
@@ -158,6 +162,7 @@ def test_items_left_out_of_a_batch_are_asked_for_one_by_one(monkeypatch, caplog)
     assert batches[0] == [1, 2, 3]            # ids start at 1
     assert len(batches) == 2 and singles == [["0x2", False]]  # one more batch try, then on its own
     assert "left 1 of 3 calls out" in caplog.text and "limit" in caplog.text
+    assert "asks for fewer calls" in caplog.text and client._limiter.per_second == pytest.approx(2.5)  # two answers
     client.close()
 
 
@@ -165,7 +170,7 @@ def test_batch_ids_returned_as_text_still_match(monkeypatch):
     from ch1runs.rpc import RpcClient
 
     client = RpcClient("http://fake.invalid")
-    monkeypatch.setattr(client, "_post", lambda payload: [{"id": str(p["id"]), "result": "0x1"} for p in payload]
+    monkeypatch.setattr(client, "_post", lambda payload, **kw: [{"id": str(p["id"]), "result": "0x1"} for p in payload]
                         if isinstance(payload, list) else {"id": payload["id"], "result": "0x2"})
     assert client.batch([("eth_blockNumber", [])] * 3) == ["0x1"] * 3 and client.batches_usable
     client.close()
@@ -179,7 +184,7 @@ def test_unmatchable_batch_answers_switch_to_single_calls(monkeypatch, caplog):
     monkeypatch.setattr(client, "_backoff", lambda attempt: None)
     batches, singles = [], []
 
-    def post(payload):
+    def post(payload, **kw):
         if isinstance(payload, list):
             batches.append(len(payload))
             return [{"jsonrpc": "2.0", "id": None, "result": "0xbad"} for _ in payload]
@@ -326,3 +331,110 @@ def test_a_log_query_that_times_out_is_split_not_sent_again(monkeypatch):
     assert tries(httpx.ReadTimeout, lambda: client.get_logs([one], 7, 7), LogRangeTooLarge) == 4
     assert tries(httpx.ConnectTimeout, lambda: client.get_logs([one], 1, 20_000), LogRangeTooLarge) == 4
     assert tries(httpx.ReadTimeout, lambda: client.eth_call(one, "0x", 7), TransientRpcError) == 4
+
+
+def test_a_batch_refused_as_too_fast_is_slowed_and_sent_again(monkeypatch, caplog):
+    """Infura, over its credits a second, answers a whole batch with bare error objects (no id, no envelope): the
+    pace halves and the batch goes again; it is not taken for an endpoint whose batches cannot be matched."""
+    import logging
+
+    caplog.set_level(logging.INFO)
+    client = RpcClient("http://fake.invalid", max_rps=10, max_retries=8)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    refusal = {"code": -32005, "data": {"see": "https://infura.io/dashboard"}, "message": "project ID request rate "
+               "exceeded"}
+    answers = [[refusal]]
+
+    def post(payload, **kw):
+        if answers:
+            return answers.pop(0)
+        return [{"jsonrpc": "2.0", "id": p["id"], "result": hex(p["id"])} for p in payload]
+
+    monkeypatch.setattr(client, "_post", post)
+    assert client.batch([("eth_blockNumber", [])] * 3) == ["0x1", "0x2", "0x3"]
+    assert client.batches_usable and client._limiter.per_second == pytest.approx(5.0)
+    assert "asks for fewer calls" in caplog.text and "match none" not in caplog.text
+    client.close()
+
+
+def test_a_bare_answer_that_the_allowance_is_used_up_stops_at_once(monkeypatch):
+    client = RpcClient("http://fake.invalid")
+    monkeypatch.setattr(client, "_post", lambda payload, **kw: [{"code": -32005, "message": "daily request count exceeded, "
+                                                                                     "request rate limited"}])
+    with pytest.raises(AllowanceExhausted):
+        client.batch([("eth_blockNumber", [])] * 2)
+    client.close()
+
+
+def test_a_single_call_answered_with_a_bare_error_is_retried(monkeypatch):
+    client = RpcClient("http://fake.invalid", max_retries=8)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    answers = [{"code": -32005, "message": "Too Many Requests"}, {"jsonrpc": "2.0", "id": 2, "result": "0x2a"}]
+    monkeypatch.setattr(client, "_post", lambda payload, **kw: answers.pop(0))
+    assert client.call("eth_blockNumber", []) == "0x2a"
+    client.close()
+
+
+def test_the_pace_halves_when_asked_and_recovers_slowly():
+    limiter = RateLimiter(10)
+    assert limiter.slow() and limiter.per_second == pytest.approx(5.0)
+    while limiter.slow():
+        pass
+    assert limiter.per_second == pytest.approx(1 / RateLimiter.SLOWEST)
+    for _ in range(RateLimiter.CALM):
+        limiter._next = 0.0  # no sleeping: only the count of calls matters here
+        limiter.wait(1)
+    assert limiter.per_second == pytest.approx(0.5 * 1.25)
+
+
+def test_answers_in_log_lines_hide_anything_like_a_key():
+    from ch1runs.rpc import _sample
+
+    text = _sample({"message": "project 0123456789abcdef0123456789abcdef exceeded", "tx": "0x" + "ab" * 32})
+    assert "0123456789abcdef0123456789abcdef" not in text and "<redacted>" in text and "0x" + "ab" * 32 in text
+
+
+def test_a_request_carries_no_more_than_a_second_of_calls(monkeypatch):
+    """Infura counts a batch's calls at once against its credits a second: a request never carries more calls than
+    the pace allows in a second, and fewer once the pace has halved."""
+    client = RpcClient("http://fake.invalid", max_rps=5, max_batch=50)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    sizes = []
+
+    def post(payload, **kw):
+        sizes.append(len(payload))
+        return [{"jsonrpc": "2.0", "id": p["id"], "result": "0x1"} for p in payload]
+
+    monkeypatch.setattr(client, "_post", post)
+    client.batch([("eth_call", [])] * 12)
+    assert sizes == [5, 5, 2]
+    client._limiter.slow()
+    sizes.clear()
+    client.batch([("eth_call", [])] * 5)
+    assert sizes == [2, 2, 1]
+    client.close()
+
+
+def test_a_batch_refused_with_http_429_is_sent_again_in_smaller_requests(monkeypatch):
+    """A batch that costs more than the endpoint allows a second is refused however long one waits: it is not sent
+    again whole but split at the slower pace (before 0.6.7 it was resent whole until the pace hit its floor)."""
+    import httpx
+
+    client = RpcClient("http://fake.invalid", max_rps=10, max_batch=50, max_retries=8)
+    monkeypatch.setattr(client, "_backoff", lambda attempt: None)
+    monkeypatch.setattr(time, "sleep", lambda s: None)
+    sizes = []
+
+    def post(url, content):
+        payload = __import__("json").loads(content)
+        sizes.append(len(payload))
+        if len(payload) > 5:  # more than 400 credits at once: refused
+            return httpx.Response(429, json={"jsonrpc": "2.0", "id": None, "error": {"code": -32005,
+                                                                                    "message": "Too Many Requests"}})
+        return httpx.Response(200, json=[{"jsonrpc": "2.0", "id": p["id"], "result": "0x1"} for p in payload])
+
+    monkeypatch.setattr(client._http, "post", post)
+    assert client.batch([("eth_call", [])] * 10) == ["0x1"] * 10
+    assert sizes == [10, 5, 5] and client._limiter.per_second == pytest.approx(5.0)
+    client.close()

@@ -11,4 +11,4 @@ actions with the incident list (R18), and wallet labels (R15). Chunk 7 builds
 the ledger of balance changes (D1).
 """
 
-__version__ = "0.6.5"
+__version__ = "0.6.7"

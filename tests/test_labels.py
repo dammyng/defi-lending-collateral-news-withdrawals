@@ -23,8 +23,13 @@ from ch1runs.labels import (
     PROBE_RUNTIME,
     R15,
     R15_CHANGES,
+    R15_CHANGES_SCHEMA,
     R15_CHECK,
+    ZERO32,
+    ProbeError,
+    Prober,
     build_wallet_labels,
+    code_key,
     code_state,
     decode_probe,
     interface_answers,
@@ -33,7 +38,7 @@ from ch1runs.labels import (
 )
 from ch1runs.ledger import D1, D1_SCHEMA
 from ch1runs.qa_labels import qa_labels
-from ch1runs.rpc import RpcError
+from ch1runs.rpc import AllowanceExhausted, RpcError, TransientRpcError
 from ch1runs.timeindex import HourIndex, build_hour_blocks
 from ch1runs.util import to_unix
 
@@ -81,10 +86,12 @@ def test_probe_bytecode_and_decoding():
 class LabelClient(FakeClient):
     """Accounts whose code changes at given blocks; the code probe answered in the modes given."""
 
-    def __init__(self, chain, code, *, modes=("create", "override"), lie=False):
+    def __init__(self, chain, code, *, modes=("create", "override"), lie=False, born=None):
         super().__init__(chain)
         self.code, self.modes, self.lie = code, modes, lie
+        self.born = born or {}  # address -> the block it comes into existence at (before it, EXTCODEHASH is 0)
         self.probe_calls = 0
+        self.stop_after = None  # probe calls after which the endpoint stops answering
 
     def code_at(self, address, block):
         current = b""
@@ -97,6 +104,8 @@ class LabelClient(FakeClient):
         return "0x" + self.code_at(address, block).hex()
 
     def batch(self, requests, *, allow_null=False):
+        if self.stop_after is not None and self.probe_calls + len(requests) > self.stop_after:
+            raise AllowanceExhausted("HTTP 402: daily credit limit", code=402)  # stops the run, as Ctrl-C would
         out = []
         for method, params in requests:
             assert method == "eth_call"
@@ -120,7 +129,8 @@ class LabelClient(FakeClient):
                 code = self.code_at(x, block)
                 if self.lie and code:
                     code = code[::-1]
-                parts += [keccak(code) if code else bytes.fromhex(EMPTY_HASH[2:]), code[:32].ljust(32, b"\0")]
+                nothing = bytes(32) if block < self.born.get(x, 0) else bytes.fromhex(EMPTY_HASH[2:])
+                parts += [keccak(code) if code else nothing, code[:32].ljust(32, b"\0")]
             out.append("0x" + b"".join(parts).hex())
         return out
 
@@ -129,7 +139,7 @@ def table(rows, schema):
     return pa.table({f.name: pa.array([r.get(f.name) for r in rows], f.type) for f in schema}, schema=schema)
 
 
-def world(settings, store, *, modes=("create", "override"), lie=False):
+def world(settings, store, *, modes=("create", "override"), lie=False, born=False):
     s = dataclasses.replace(settings, comets={"comet_usdc": settings.comets["comet_usdc"]},
                             history_start=dt.date(2024, 3, 1), state_start=dt.date(2024, 3, 1),
                             extraction_end=dt.date(2024, 5, 31), comet_history_start=dt.date(2024, 3, 1))
@@ -147,7 +157,8 @@ def world(settings, store, *, modes=("create", "override"), lie=False):
             VAULT: [(0, b"\x60\x05" * 30)], CLONE: [(0, clone)], TREAS: [(0, b"\x60\x06" * 30)],
             D3M: [(0, b"\x60\x07" * 30)], s.rpc.multicall.address: [(0, b"\x60\x08" * 30)],
             s.markets["aave_core"].pool: [(0, b"\x60\x09" * 30)]}
-    client = LabelClient(chain, code, modes=modes, lie=lie)
+    # with `born`, the plain account comes into existence at its first deposit, as a new address does
+    client = LabelClient(chain, code, modes=modes, lie=lie, born={EOA: blk(3, 5, 10)} if born else None)
     for safe in (SAFE, CF):
         client.register(safe, selector("VERSION()"), lambda _a, _b: encode(["string"], ["1.3.0"]))
         client.register(safe, selector("getThreshold()"), lambda _a, _b: encode(["uint256"], [2]))
@@ -261,3 +272,87 @@ def test_qa_wants_the_sample_to_agree(settings, store):
     store.write(table(rows, R15_CHECK_SCHEMA), path, name="R15_probe_check",
                 params=store.manifest(path)["params"])
     assert not qa_labels(s, store, hidx)
+
+
+def test_an_account_coming_into_existence_is_no_change_of_code(settings, store):
+    """EXTCODEHASH is 0 before an account exists and keccak256("") after: no change of code (before 0.6.6 it counted
+    as one, for 77% of the rows of R15_code_changes on the real data)."""
+    assert code_key(ZERO32, ZERO32) == code_key(EMPTY_HASH, ZERO32) == ("none",)
+    s, client, hidx, _b, blk = world(settings, store, born=True)
+    out = build_wallet_labels(s, client, store, hidx)
+    march = {r["address"]: r for r in store.read(store.partition(R15_CHANGES, month="2024-03")).to_pylist()}
+    first = store.read(store.partition("raw/R15_code_probes", month="2024-03")).to_pylist()
+    assert next(r for r in first if r["address"] == EOA)["code_hash"] == ZERO32  # not there yet on 1 March
+    assert EOA not in march and CF in march  # the Safe's deployment is still found
+    labels = store.read(store.partition(R15)).to_pylist()
+    assert [r["type"] for r in labels if r["address"] == EOA] == ["plain"]
+    assert next(o for o in out if o.get("month") == "2024-03" and o["step"] == "changes")["changes"] == 1
+
+    # a month built before 0.6.6, with the row it then gave for the plain account: rebuilt from its rows, no call
+    path = store.partition(R15_CHANGES, month="2024-03")
+    params = {k: v for k, v in store.manifest(path)["params"].items() if k != "no_code"}
+    old = [*march.values(), {"address": EOA, "last_old_block": blk(3, 5, 9), "first_new_block": blk(3, 5, 10),
+                             "old_hash": ZERO32, "old_word": ZERO32, "new_hash": EMPTY_HASH, "new_word": ZERO32,
+                             "precision": "event", "events_that_day": 1}]
+    store.write(table(old, R15_CHANGES_SCHEMA), path, name="R15_code_changes", params=params)
+    calls = client.probe_calls
+    again = build_wallet_labels(s, client, store, hidx)
+    redo = next(o for o in again if o.get("month") == "2024-03" and o["step"] == "changes")
+    assert redo["status"] == "rebuilt from its rows" and redo["dropped"] == 1 and client.probe_calls == calls
+    assert [r["address"] for r in store.read(path).to_pylist()] == [CF]
+    assert all(o["status"] == "skipped (complete)" for o in build_wallet_labels(s, client, store, hidx)
+               if o["step"] == "changes")
+
+
+class Failing:
+    """An endpoint whose every probe fails, with the error given."""
+
+    def __init__(self, exc):
+        self.exc, self.calls = exc, 0
+
+    def batch(self, requests, *, allow_null=False):
+        self.calls += 1
+        raise self.exc
+
+
+def test_a_failing_endpoint_stops_the_probe_rather_than_multiplying_the_calls():
+    addresses = [a(f"{i:02x}") for i in range(1, 41)]
+    busy = Failing(TransientRpcError("project ID request rate exceeded", code=-32005))
+    with pytest.raises(TransientRpcError):
+        Prober(busy, "create", 380).probe([(100, addresses)])
+    assert busy.calls <= 8  # split down to one address, then stopped: not 79 calls, each retried
+    refusing = Failing(RpcError("execution aborted"))
+    with pytest.raises(ProbeError, match="20 probes of one address failed in a row"):
+        Prober(refusing, "create", 380).probe([(100, addresses)])
+
+
+def test_a_month_stopped_part_way_asks_again_for_nothing_it_had(settings, store, tmp_path, caplog):
+    """Each probe answer is kept as it comes while a month's changes are located: a run stopped part way (the
+    daily allowance, Ctrl-C) and started again sends no call twice, and the month says how it is getting on."""
+    import logging
+
+    from ch1runs.storage import Store
+
+    caplog.set_level(logging.INFO, logger="ch1runs.labels")
+    s, client, hidx, _b, _blk = world(settings, store)
+    build_wallet_labels(s, client, store, hidx)
+    whole = client.probe_calls
+    assert "code changes 2024-03: 1 wallets changed; reading them at 30 day starts" in caplog.text
+    assert "2 months left" in caplog.text
+
+    store2 = Store(tmp_path / "other")
+    s2, client2, hidx2, _b2, _blk2 = world(dataclasses.replace(settings, data_dir=tmp_path / "other"), store2)
+    month_probes = 4  # one call for each month start (March to June)
+    client2.stop_after = month_probes + 12  # stops while the March day starts are being read
+    with pytest.raises(AllowanceExhausted):
+        build_wallet_labels(s2, client2, store2, hidx2)
+    kept = store2.file("source", "R15_probe_answers", "month=2024-03.csv")
+    assert kept.is_file() and kept.read_text().count("\n") > 0
+    first = client2.probe_calls
+    client2.stop_after = None
+    build_wallet_labels(s2, client2, store2, hidx2)
+    # nothing asked twice: the second run's only extra call is its check of the probe's mode
+    assert client2.probe_calls == whole + 1 and first > month_probes
+    assert "answers kept from a run stopped part way are used again" in caplog.text and not kept.exists()
+    assert store2.read(store2.partition(R15_CHANGES, month="2024-03")).to_pylist() == \
+        store.read(store.partition(R15_CHANGES, month="2024-03")).to_pylist()

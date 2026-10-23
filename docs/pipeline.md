@@ -748,9 +748,16 @@ EIP-170 caps it at 24,576 bytes, hence 380 addresses. Where an endpoint refuses 
 probe runs from an empty address given the probe's code by a state override (1,000 addresses a call). Before
 anything is read, both forms are tried on three known addresses and checked against eth_getCode; a form that
 disagrees is not used. A wallet's code is read at every month start from the month of its first event to the month
-after its last (about 1.6 million reads, some 4,300 calls). Where the code differs between two month starts, every
+after its last (about 1.6 million reads, some 4,500 calls). Where the code differs between two month starts, every
 day start of that month is read for the wallets that changed (one call for up to 380 wallets a day). Where the
-wallet had events that day, a binary search over those events places the change between two of them. So a
+wallet had events that day, a binary search over those events places the change between two of them, one call a
+step. No code is one value whether the account exists or not (EXTCODEHASH keccak256("") or 0): before 0.6.6 a
+new address coming into existence counted as a change of code, which was 77% of the changes on the real data
+and most of the calls. A change undone within the same month is not seen. While a month's changes are located,
+every probe answer is written to `source/R15_probe_answers/month=YYYY-MM.csv` as it comes and taken from there by
+a run started again, so a run stopped part way loses nothing; the file goes once the month is written. The step
+logs the months left, each stage of a month (the day starts, then each step of the searches between events),
+a line a minute with the calls made and their pace, and each month's calls and time when it is written. So a
 wallet's label is right at every event even when its code changed that day: a counterfactual Safe that received
 aTokens before it was deployed, or an account that delegated by EIP-7702 between a deposit and a withdrawal.
 

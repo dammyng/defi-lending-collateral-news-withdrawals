@@ -809,6 +809,9 @@ null if the read failed). Manifest `params`: `block`, `boundary_utc`, `addresses
 ### `raw/R15_code_changes/month=YYYY-MM/part-0.parquet`
 
 Each change of code found between the month's start and the next month's · key (`address`, `first_new_block`).
+No code is one value: EXTCODEHASH 0 (no account) and keccak256("") (an account without code) are not a change.
+A change undone within the same month (a delegation set and revoked, say) is not seen, since the month starts
+agree.
 
 | Column | Type | Description |
 | --- | --- | --- |
@@ -819,7 +822,8 @@ Each change of code found between the month's start and the next month's · key 
 | `events_that_day` | int32 | The wallet's events between the two day starts |
 
 Manifest `params`: `changed` (wallets whose code differed at the two month starts), `changes`, `failed`,
-`probe_calls`.
+`probe_calls` (the run's count so far), `no_code` (the rule above, from 0.6.6); `rebuilt_from_rows` for a month
+built before 0.6.6 and rebuilt from its own rows (the number it had).
 
 ### `raw/R15_interface_probes/part-0.parquet`
 

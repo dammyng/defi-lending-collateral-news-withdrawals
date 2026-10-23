@@ -36,6 +36,7 @@ import datetime as dt
 import hashlib
 import json
 import logging
+import time
 from collections import Counter, defaultdict
 from typing import Any
 
@@ -48,7 +49,7 @@ from eth_utils import keccak
 
 from ch1runs.abi import encode_call
 from ch1runs.multicall import Call, run_multicalls
-from ch1runs.rpc import CALLER, ArchiveStateMissing, RpcError
+from ch1runs.rpc import CALLER, ArchiveStateMissing, RpcError, TransientRpcError
 from ch1runs.util import from_unix, month_key, month_start, next_month_start, to_hex, to_unix
 
 log = logging.getLogger("ch1runs.labels")
@@ -165,21 +166,97 @@ def code_state(code_hash: str, first_word: str) -> str:
     return "designator" if first_word.startswith(DESIGNATOR) else "contract"
 
 
+def code_key(code_hash: str, first_word: str) -> tuple[str, ...]:
+    """What a probe says of an address's code, for telling whether the code changed. EXTCODEHASH is 0 for an
+    account that does not exist and keccak256("") for one that exists without code (an address once it has been
+    sent anything, or has sent a transaction): that is no change of code, so both are one value."""
+    return ("none",) if code_state(code_hash, first_word) == "none" else (code_hash, first_word)
+
+
+# Months of R15_code_changes built before 0.6.6 counted an account coming into existence (EXTCODEHASH 0, then
+# keccak256("")) as a change of code; 77% of their rows. They are rebuilt from their own rows, with no call.
+NO_CODE = "EXTCODEHASH 0 and keccak256('') are both no code (0.6.6)"
+
+
 class Prober:
-    """Reads code with the probe, many addresses per eth_call, several eth_calls per JSON-RPC batch."""
+    """Reads code with the probe, many addresses per eth_call, several eth_calls per JSON-RPC batch.
+
+    With `keep(path)`, every answer is also written to `path` as it comes (block, address, code hash, first word),
+    and the answers already there are taken without a call: a month stopped part way and run again asks for nothing
+    it had. A progress line goes out at least every PROGRESS_SECONDS, saying what the probes are for (`stage`)."""
+
+    FAILS_IN_A_ROW = 20  # single-address probes failed in a row, after which the endpoint is taken to refuse them
+    PROGRESS_SECONDS = 60.0
 
     def __init__(self, client, mode: str, per_call: int):
         self.client, self.mode, self.per_call = client, mode, per_call
         self.calls = 0
         self.failed = 0
+        self._fails_in_a_row = 0
+        self.kept: dict[tuple[int, str], tuple[str, str]] = {}
+        self._keep_file = None
+        self.stage = ""
+        self._since = time.monotonic()
+        self._calls_since = 0
+        self._logged = time.monotonic()
+
+    def keep(self, path) -> int:
+        """Keep answers in `path` (and take those it already holds); the number taken."""
+        self.close()
+        self.kept = {}
+        if path.is_file():
+            for line in path.read_text().splitlines():
+                parts = line.split(",")
+                if len(parts) == 4 and parts[0].isdigit():  # a line cut short by an interruption is left out
+                    self.kept[(int(parts[0]), parts[1])] = (parts[2], parts[3])
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self._keep_file = open(path, "a")  # noqa: SIM115 (closed by close(), at the end of the month)
+        return len(self.kept)
+
+    def close(self) -> None:
+        if self._keep_file is not None:
+            self._keep_file.close()
+            self._keep_file = None
+        self.kept = {}
+
+    def begin(self, stage: str) -> None:
+        """A new stage of work, for the progress lines: the pace is measured from here."""
+        self.stage, self._since, self._calls_since, self._logged = stage, time.monotonic(), self.calls, time.monotonic()
+
+    def _progress(self) -> None:
+        now = time.monotonic()
+        if now - self._logged < self.PROGRESS_SECONDS:
+            return
+        calls = self.calls - self._calls_since
+        log.info("code probes: %s: %d calls so far (%.1f a second)", self.stage or "reading code", calls,
+                 calls / max(1e-9, now - self._since))
+        self._logged = now
 
     def probe(self, jobs: list[tuple[int, list[str]]]) -> dict[tuple[int, str], tuple[str, str] | None]:
         """{(block, address): (code hash, first word)}, or None for an address whose probe failed."""
-        pieces = [(block, chunk) for block, addresses in jobs
-                  for chunk in (addresses[i:i + self.per_call] for i in range(0, len(addresses), self.per_call))]
         out: dict[tuple[int, str], tuple[str, str] | None] = {}
+        todo = []
+        for block, addresses in jobs:
+            fresh = []
+            for x in addresses:
+                hit = self.kept.get((block, x))
+                if hit is not None:
+                    out[(block, x)] = hit
+                else:
+                    fresh.append(x)
+            if fresh:
+                todo.append((block, fresh))
+        pieces = [(block, chunk) for block, addresses in todo
+                  for chunk in (addresses[i:i + self.per_call] for i in range(0, len(addresses), self.per_call))]
         self._run(pieces, out)
         return out
+
+    def _keep(self, rows: list[tuple[int, str, tuple[str, str]]]) -> None:
+        for block, address, (h, w) in rows:
+            self.kept[(block, address)] = (h, w)
+        if self._keep_file is not None:
+            self._keep_file.write("".join(f"{b},{a},{h},{w}\n" for b, a, (h, w) in rows))
+            self._keep_file.flush()
 
     PER_BATCH = 10  # probe calls per JSON-RPC batch: each answer is up to 24 KB, each call a few million gas
 
@@ -197,23 +274,37 @@ class Prober:
         except ArchiveStateMissing:
             raise
         except RpcError as exc:
+            # A batch or probe that fails is split, in case its size is the trouble; down to one address, a failure
+            # that retrying could not fix (the endpoint busy or refusing, not this probe) stops the run rather than
+            # being split into ever more calls, as does a run of single addresses that all fail.
             if len(pieces) > 1:
                 for piece in pieces:
                     self._run([piece], out)
                 return
             block, chunk = pieces[0]
             if len(chunk) == 1:
+                if isinstance(exc, TransientRpcError):
+                    raise
                 log.warning("probe of %s at block %d failed: %s", chunk[0], block, exc)
                 self.failed += 1
+                self._fails_in_a_row += 1
+                if self._fails_in_a_row >= self.FAILS_IN_A_ROW:
+                    raise ProbeError(f"{self._fails_in_a_row} probes of one address failed in a row (the last: "
+                                     f"{exc}): the endpoint refuses them, so the run stops here") from None
                 out[(block, chunk[0])] = None
                 return
             half = len(chunk) // 2
             self._run([(block, chunk[:half])], out)
             self._run([(block, chunk[half:])], out)
             return
+        self._fails_in_a_row = 0
+        got = []
         for (block, chunk), rows in zip(pieces, decoded, strict=True):
             for address, row in zip(chunk, rows, strict=True):
                 out[(block, address)] = row
+                got.append((block, address, row))
+        self._keep(got)
+        self._progress()
 
 
 def _from_get_code(code_hex: str) -> tuple[str, str]:
@@ -459,18 +550,29 @@ def _days(month: str) -> list[int]:
     return out
 
 
+def _kept_path(store, month: str):
+    """Where a month's probe answers are kept while its changes are located (removed once the month is written)."""
+    return store.file("source", "R15_probe_answers", f"month={month}.csv")
+
+
 def locate_changes(settings, client, store, hour_index, prober_factory, *, force: bool = False):
     months, _spans, _u = _months(store, hour_index)
     out, prober = [], None
     universe_sha = store.manifest(store.partition(R15_UNIVERSE)).get("sha256")
+    left = [m for k, m in enumerate(months[:-1]) if store.partition(R15_PROBES, month=m).is_file()
+            and store.partition(R15_PROBES, month=months[k + 1]).is_file()
+            and (force or not store.is_complete(store.partition(R15_CHANGES, month=m), {"no_code": NO_CODE}))]
+    if left:
+        log.info("code changes: %d months to locate (%s to %s)", len(left), left[0], left[-1])
     for k in range(len(months) - 1):
         month, nxt = months[k], months[k + 1]
         a_path, b_path = store.partition(R15_PROBES, month=month), store.partition(R15_PROBES, month=nxt)
         if not (a_path.is_file() and b_path.is_file()):
             continue
         path = store.partition(R15_CHANGES, month=month)
-        expect = {"probes": [store.manifest(a_path).get("sha256"), store.manifest(b_path).get("sha256")],
-                  "universe": universe_sha}
+        earlier = {"probes": [store.manifest(a_path).get("sha256"), store.manifest(b_path).get("sha256")],
+                   "universe": universe_sha}
+        expect = {**earlier, "no_code": NO_CODE}
         if not force and store.is_complete(path, expect):
             out.append({"step": "changes", "month": month, "status": "skipped (complete)"})
             continue
@@ -478,26 +580,68 @@ def locate_changes(settings, client, store, hour_index, prober_factory, *, force
         before = {r["address"]: (r["code_hash"], r["first_word"], r["block_number"]) for r in a.to_pylist()}
         after = {r["address"]: (r["code_hash"], r["first_word"], r["block_number"]) for r in b.to_pylist()}
         changed = sorted(x for x in before.keys() & after.keys()
-                         if before[x][0] is not None and after[x][0] is not None and before[x][:2] != after[x][:2])
+                         if before[x][0] is not None and after[x][0] is not None
+                         and code_key(*before[x][:2]) != code_key(*after[x][:2]))
+        if not force and store.is_complete(path, earlier):
+            out.append(_rebuild_changes(store, path, month, changed, expect, client))
+            if month in left:
+                left.remove(month)
+            continue
         rows: list[dict[str, Any]] = []
-        failed = 0
+        failed = calls = 0
+        started = time.monotonic()
         if changed:
             prober = prober or prober_factory()
-            failed_before = prober.failed
-            rows = _locate(prober, store, hour_index, month, changed, before, after)
-            failed = prober.failed - failed_before
+            failed_before, calls_before = prober.failed, prober.calls
+            taken = prober.keep(_kept_path(store, month))
+            if taken:
+                log.info("code changes %s: %d answers kept from a run stopped part way are used again", month, taken)
+            try:
+                rows = _locate(prober, store, hour_index, month, changed, before, after)
+            finally:
+                prober.close()
+            failed, calls = prober.failed - failed_before, prober.calls - calls_before
         store.write(_table(rows, R15_CHANGES_SCHEMA), path, name="R15_code_changes",
                     params={**expect, "month": month, "changed": len(changed), "changes": len(rows),
                             "failed": failed, "probe_calls": prober.calls if prober else 0, "rpc_host": client.host})
+        _kept_path(store, month).unlink(missing_ok=True)
+        if month in left:
+            left.remove(month)
+        log.info("code changes %s: %d changes of %d wallets (%d placed between events), %d calls in %.0f min; %d "
+                 "months left", month, len(rows), len(changed), sum(r["precision"] == "event" for r in rows), calls,
+                 (time.monotonic() - started) / 60, len(left))
         out.append({"step": "changes", "month": month, "status": "built", "changed": len(changed),
                     "changes": len(rows)})
     return out
+
+
+def _rebuild_changes(store, path, month: str, changed: list[str], expect: dict, client) -> dict[str, Any]:
+    """A month built before 0.6.6, rebuilt from its own rows with no call: the rows of the addresses whose code did
+    change, less those from no code to no code. Each row was placed by its own search, so those kept stand as they
+    are, and the table is what a build from scratch gives."""
+    keep = set(changed)
+    old = store.read(path).to_pylist()
+    rows = [r for r in old if r["address"] in keep
+            and code_key(r["old_hash"], r["old_word"]) != code_key(r["new_hash"], r["new_word"])]
+    params = store.manifest(path).get("params", {})
+    store.write(_table(rows, R15_CHANGES_SCHEMA), path, name="R15_code_changes",
+                params={**expect, "month": month, "changed": len(changed), "changes": len(rows),
+                        "failed": params.get("failed", 0), "probe_calls": params.get("probe_calls", 0),
+                        "rebuilt_from_rows": len(old), "rpc_host": params.get("rpc_host", client.host)})
+    log.info("code changes %s: %d of %d rows kept (the others were addresses coming into existence, not changes of "
+             "code)", month, len(rows), len(old))
+    return {"step": "changes", "month": month, "status": "rebuilt from its rows", "changed": len(changed),
+            "changes": len(rows), "dropped": len(old) - len(rows)}
 
 
 def _locate(prober, store, hour_index, month, changed, before, after) -> list[dict[str, Any]]:
     """Find each change to the day (all the month's day starts, read for every changed address), then, where
     the address had events that day, to the event."""
     grid = [before[changed[0]][2]] + [_boundary(hour_index, t) for t in _days(month)] + [after[changed[0]][2]]
+    per_day = -(-len(changed) // prober.per_call)
+    log.info("code changes %s: %d wallets changed; reading them at %d day starts (%d calls)", month, len(changed),
+             len(grid) - 2, per_day * (len(grid) - 2))
+    prober.begin(f"{month}, day starts")
     got = prober.probe([(blk, changed) for blk in grid[1:-1]])
     events = _event_blocks(store, month, set(changed))
     rows: list[dict[str, Any]] = []
@@ -509,7 +653,7 @@ def _locate(prober, store, hour_index, month, changed, before, after) -> list[di
             if states[i] is None:
                 states[i] = states[i - 1]
         for i in range(1, len(grid)):
-            if states[i] == states[i - 1]:
+            if code_key(*states[i]) == code_key(*states[i - 1]):
                 continue
             lo, hi = grid[i - 1], grid[i]
             day = [e for e in events.get(x, []) if lo < e <= hi]
@@ -521,6 +665,10 @@ def _locate(prober, store, hour_index, month, changed, before, after) -> list[di
                 search.append({"row": row, "events": day, "lo": -1, "hi": len(day)})  # indexes into events
     # Binary search over each changed day's events: the first event read with the new code. All searches move a
     # step at a time, so each round is one JSON-RPC batch.
+    steps = sum(max(1, (len(s["events"])).bit_length()) for s in search)
+    log.info("code changes %s: placing %d changes between the events of their day (about %d calls, one a step)",
+             month, len(search), steps)
+    rounds = 0
     while True:
         jobs, pending = [], []
         for s in search:
@@ -530,11 +678,13 @@ def _locate(prober, store, hour_index, month, changed, before, after) -> list[di
                 jobs.append((s["events"][mid], [s["row"]["address"]]))
         if not jobs:
             break
+        rounds += 1
+        prober.begin(f"{month}, step {rounds} of the searches between events ({len(jobs)} wallets)")
         got = prober.probe(jobs)
         for s, mid in pending:
             state = got.get((s["events"][mid], s["row"]["address"]))
             new = (s["row"]["new_hash"], s["row"]["new_word"])
-            if state == new:
+            if state is not None and code_key(*state) == code_key(*new):
                 s["hi"] = mid
             else:
                 s["lo"] = mid

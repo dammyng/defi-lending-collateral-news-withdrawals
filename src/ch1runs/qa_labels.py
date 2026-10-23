@@ -24,6 +24,7 @@ log = logging.getLogger("ch1runs.qa_labels")
 
 def qa_labels(settings, store, hour_index) -> bool:
     from ch1runs.labels import (
+        NO_CODE,
         R15,
         R15_CHANGES,
         R15_CHECK,
@@ -69,7 +70,7 @@ def qa_labels(settings, store, hour_index) -> bool:
             continue
         path = store.partition(R15_CHANGES, month=month)
         expect = {"probes": [store.manifest(a).get("sha256"), store.manifest(b).get("sha256")],
-                  "universe": store.manifest(upath).get("sha256")}
+                  "universe": store.manifest(upath).get("sha256"), "no_code": NO_CODE}
         if not store.is_complete(path, expect):
             unlocated.append(month)
             continue
