@@ -3,6 +3,93 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.6.4, 23 Oct 2026
+
+A fix for R18's titles, found on the first run: the eight Aave proposal texts read through ipfs.io in 51 minutes
+all failed, and nothing was printed meanwhile. A read could take minutes: four attempts of up to 30 s each, with
+waits of up to two minutes between them when the gateway asked for one (Retry-After). The IPFS Foundation now
+limits backend requests to ipfs.io and dweb.link, and points clients that check what they get to
+trustless-gateway.link.
+
+- Aave's texts are now read as raw IPFS blocks (`?format=raw`) and kept only if their SHA-256 is the proposal's
+  `ipfsHash`, or, from a gateway that sends the file instead, if the file's one-block encoding has it; a text of
+  several blocks is followed link by link. No gateway has to be trusted, so several are tried in turn:
+  trustless-gateway.link, Pinata's public gateway (Aave's tooling pins each text there) and 4EVERLAND's. ipfs.io
+  and dweb.link share trustless-gateway.link's servers and limits, so they are no longer listed. The encoding was
+  checked on IPFS's own examples and on Aave v3 proposal 300, whose text, as BGD's governance cache holds it,
+  gives the CID of its on-chain hash.
+- Four texts at a time, at most four requests a second to any one gateway. A 429 rests that gateway for its
+  Retry-After (at most a minute, logged) before two more tries; a timeout (15 s) or any other answer moves on to
+  the next gateway at once.
+- A start line with the counts and gateways, then a progress line every 50 titles or 30 seconds, and a save every
+  50. Once 25 texts in a row have failed on every gateway, the rest wait for the next run, and the warning gives
+  the last failure. Each failure records what every gateway answered, and `qa governance` lists the most common.
+- `config/governance.yaml`: `ipfs_gateways` (a list) replaces `ipfs_gateway`, which is still read.
+- Proposals: the 37 Ethereum payloads that `qa governance` listed as sent by no proposal (November and December
+  2023) were Governance v2.5's, sent by Aave v2 proposals through `forwardPayloadForExecution`, which emits no
+  PayloadSent. A v2 proposal's payloads (on every chain) are now read from the calls it was created with, and a
+  payload that no proposal names is linked to the proposal executed in the transaction that queued it, when that
+  transaction executed only one. On the stored events every one of the 423 executed Ethereum payloads now has its
+  proposal (36 by the calls, one, payload 42 through v2 proposal 416, by its transaction). The 32 payloads queued
+  by a transaction that executed two to four proposals all have their PayloadSent, which agrees with one of them.
+  Three were forwarded by two v2 proposals each, of which one executed them; both are listed.
+- Run `ch1runs governance --retry-titles`: only the titles are fetched (the earlier steps are complete), and the
+  proposals are rebuilt with them and the new links (with `--no-titles` too). The eight failures of the first run
+  are tried again.
+- 193 tests.
+
+## 0.6.3, 23 Oct 2026
+
+A fix for R18, found on the first run: 36 of the 236 notes of Sky's pause from August 2022 on (spells scheduled
+and cast between August and December 2022) carry call data whose inner `fax`, the 4 bytes of `execute()`, is padded with bytes of
+code rather than zeros, which the strict ABI decoder refused, stopping `ch1runs governance` after its logs were
+fetched.
+
+- The pause's notes are now read by the call's fixed head words (the spell's action, its tag and its earliest
+  time), which do not depend on that padding; the action must equal the note's own `foo` topic, or the note counts
+  as a decoding error. On the stored logs all 7,250 governance events decode, none unknown, and the 200 clean pause
+  notes give the same values as before.
+- A dry run of the rest of the build on the stored logs and tables (with block times from R01) left 20 of 2,849
+  configuration changes unidentified, 13 of them rate changes. 19 were sent to Safe's MultiSendCallOnly by a few
+  accounts in Aave Core and Prime, November 2024 to June 2025. The batching contract only relays the calls it is
+  given, so such a transaction is now classified by the targets of its calls: their list is read once from the
+  transaction's input (`source/governance_batches.parquet`) and matched against the actors. If the Risk Council's
+  Safe is among them, the change is the steward's. `qa governance` lists the targets of any batch still unnamed.
+  Safe's batching contracts (MultiSend and MultiSendCallOnly, 1.1.1 to 1.5.0) are in `config/governance.yaml`
+  with their source.
+- The other was Compound v3 USDC's set-up in August 2022 through its proxy admin. The launch rule now counts each
+  Comet's proxy admin, which its proxy's AdminChanged event names, among the market's own admin contracts.
+- Run `ch1runs governance` again: the logs are kept, and the build carries on from decoding.
+- 187 tests.
+
+## 0.6.2, 23 Oct 2026
+
+Chunk 6 continues with R15: wallet labels. It needs the ledger (D1, chunk 7) and R06; nothing built before needs
+rebuilding.
+
+- R15 (`ch1runs labels`, `ch1runs qa labels`): every wallet that held a position, each owner in D1 and each
+  account with a Compound v3 position in R06, is labelled over time from its code.
+- Code is read by a deployless eth_call: a 69-byte constructor sent with no `to` returns, for up to 380
+  addresses, each one's EXTCODEHASH and the first 32 bytes of its code. Where an endpoint refuses calls without
+  `to`, it runs from an empty address given the probe's code by a state override (1,000 a call). The bytecode was
+  run in py-evm (Prague) against accounts with no code, contracts, a minimal proxy, an EIP-7702 designator and a
+  missing account, and its 380-address answer fits EIP-170. Both forms are tried against eth_getCode on known
+  addresses before use.
+- Each wallet is read at every month start from the month of its first event to the one after its last. A
+  change is located to the day by that month's day starts and, where the wallet had events that day, to the
+  event by a binary search over them. A sample of reads is compared with eth_getCode.
+- Each stretch of contract code is asked what it is (Multicall3). Safe: VERSION(), getThreshold(), masterCopy()
+  against Safe's singletons. Proxy wallets: Maker's DSProxyFactory, Instadapp's InstaList. ERC-4337: entryPoint()
+  against the EntryPoints. ERC-4626 vaults: asset(), totalAssets(). EIP-7702 designators are labelled with
+  their delegate, and minimal proxies with their implementation.
+- Treasuries are taken from D1's treasury mints, D3M and the Liquidity Layer from `config/markets.yaml`, and
+  hand-checked labels from `config/labels.yaml`, which come first.
+- `config/labels.yaml`: Safe's singletons (safe-deployments 1.37.65), the EntryPoints (viem 2.57.10), the two
+  registries, and an empty list for hand-checked labels, all with sources.
+- docs/decisions.md: two entries for the design's deviations log (how code is read over time; how kinds are
+  named), and an open question for chunk 8 (naming the unnamed contracts).
+- 185 tests.
+
 ## 0.6.1, 23 Oct 2026
 
 Chunk 6 continues with R18: governance actions and the incident list. It needs R04, R06 and R13, already

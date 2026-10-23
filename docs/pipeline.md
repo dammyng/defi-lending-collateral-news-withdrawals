@@ -9,8 +9,8 @@ from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1),
 0.5.1 revises its Compound v3 part and checks, adds a top-up by router to the hand audit, and stops pools
 charging more than 1% from setting prices (chunk 5); chunk 7 passes every check, the hand audit included.
 0.6.0 continues chunk 6 with Morpho Blue's borrows (R19) and USDC and USDT issuance (the issuance part of
-R12), and 0.6.1 with governance actions and the incident list (R18). The rest are planned and will be added
-in order.
+R12), 0.6.1 with governance actions and the incident list (R18), and 0.6.2 with wallet labels (R15). The
+rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -19,7 +19,7 @@ in order.
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
-| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); token transfers, wallet labels | R13, R19, R12 (issuance), R18; R12 (transfers), R15 | W3 to W6 | R13 run, checks pass; R19, issuance and R18 to be run; the rest planned |
+| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); token transfers | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | R13, R19 and issuance run, checks pass; R18 and R15 to be run; the rest planned |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
@@ -30,7 +30,8 @@ in order.
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
 needs chunks 2 and 4 (R13 covers the contracts of their registries and is checked against their stored logs;
-R19 and R12's issuance part need only chunk 1; R18 needs R04, R06 and R13);
+R19 and R12's issuance part need only chunk 1; R18 needs R04, R06 and R13; R15 needs D1, from chunk 7, and
+R06);
 7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
@@ -663,13 +664,24 @@ anonymous LogNote records when a spell is scheduled (`plot`, with its earliest t
 and Spark's StarGuard (from late 2025), through which a spell releases a Spark payload with a deadline.
 Block times come from the endpoint. Titles: Aave's from IPFS (the proposal stores the SHA-256 of its text,
 whose address is CIDv0), Compound's from the first line of the description, a spell's or a Spark payload's
-from its `description()`. A gateway that fails is recorded, never fatal; after ten failures in a row
-the rest wait for the next run, and `--retry-titles` tries the failed ones again. Titles are saved as they
-come, so a run that stops keeps them.
+from its `description()`. An Aave text is asked for as a raw block (`?format=raw`, the trustless-gateway
+format) from the gateways of `config/governance.yaml` in turn, and kept only if its SHA-256 is the digest on
+chain, or, from a gateway that sends the file itself, if the file's one-block encoding has it; a text of
+several blocks is followed link by link, each block checked the same way. So no gateway has to be trusted.
+Four texts are read at a time, at most four requests a second go to any one gateway, and a 429 rests that
+gateway for its Retry-After (at most a minute) before two more tries; a timeout (15 s) or any other answer
+moves on to the next gateway. A failure is recorded with every gateway's answer, never fatal; after 25 in a
+row the rest wait for the next run, and `--retry-titles` tries the failed ones again. Titles are saved every
+50 and when the step ends, so a run that stops keeps them, and progress is logged every 50 titles or 30
+seconds.
 
 **Proposals.** One row per proposal, payload or spell, with the time of each step. An Ethereum payload is
-linked to the Aave v3 proposal that sent it and takes its title. The transaction that executed it gives
-the markets and reserves it changed, from the actions table below.
+linked to the Aave proposals that sent it and takes the title of the one that executed it: a v3 proposal's
+PayloadSent; under Governance v2.5 (November 2023 to January 2024), a v2 proposal's calls to
+`forwardPayloadForExecution`, read from the calls it was created with. A payload that neither names is
+linked to the proposal executed in the transaction that queued it (on Ethereum the payload is queued as its
+proposal executes, with no bridge between them), if that transaction executed only one. The transaction
+that executed a payload gives the markets and reserves it changed, from the actions table below.
 
 **Who changed a configuration.** Every transaction with a configuration change (R04; Compound v3's
 configuration events, R06; its pauses) gets a caller type. The first rule that applies decides:
@@ -678,17 +690,22 @@ configuration events, R06; its pauses) gets a caller type. The first rule that a
    `PayloadExecuted`, Compound `ProposalExecuted`, Sky `exec`, StarGuard `Exec`), whoever sent it. Permissionless
    execution by a keeper or anyone else is still the vote's change.
 2. `deployer`: the transaction created a contract.
-3. The target (`to`), then the sender (`from`), is an actor in `config/governance.yaml`: a `steward` (a risk
+3. The transaction was sent to a contract that batches calls (Safe's MultiSend or MultiSendCallOnly, listed in
+   `config/governance.yaml`): the targets of the calls it made, read from its input
+   (`source/governance_batches.parquet`), are matched against the actors, and if those named are all of one
+   type, that is the caller's. The Risk Council's signed Safe transactions, executed together by one of its
+   members, are found this way. The sender only relays them.
+4. The target (`to`), then the sender (`from`), is an actor in `config/governance.yaml`: a `steward` (a risk
    council acting through risk stewards within bounds a vote set), a `risk_oracle` (automated updates
    from a risk oracle, such as Aave's Edge injectors through Chainlink Automation), a `guardian` (emergency
    freezes, pauses, LTV cuts), `automation` (keepers running fixed rules, such as Spark's cap automator) or
    a `deployer`. Each actor carries its source and a confidence: `documented` (named so in the protocol's
    address book or registry, in its own configuration, or by Etherscan's verified contract name or public
    name tag) or `inferred` (from the account's own record).
-4. `deployer`: the market's own admin contract (its addresses provider or configurator, or Compound v3's
-   configurator) was called directly within seven days of the market's first change: the set-up at
-   launch.
-5. Otherwise `unknown`, with the target and sender in `evidence`.
+5. `deployer`: the market's own admin contract (its addresses provider or configurator; Compound v3's
+   configurator or the Comet's proxy admin, which its proxy's AdminChanged event names) was called directly
+   within seven days of the market's first change: the set-up at launch.
+6. Otherwise `unknown`, with the target, the sender and any batched calls' targets in `evidence`.
 
 A change of interest-rate parameters is flagged (`rate_change`), because H4's slope at the kink depends on
 who set it and when.
@@ -710,6 +727,55 @@ payloads that no proposal sent, the incidents and the titles fetched.
 
 **Commands.** `ch1runs governance` (logs, events, titles, actions, proposals, incidents; `--force`,
 `--no-titles`, `--retry-titles`), then `ch1runs qa governance`. It needs R04, R06 and R13.
+
+## Chunk 6, continued: wallet labels (R15; 0.6.2)
+
+**Modules.** `labels.py` (R15), `qa_labels.py` (its checks). The registries and lists that name contract wallets
+are in `config/labels.yaml`, each with its source. R15 needs the ledger (D1, chunk 7) and R06: it labels every
+wallet that held a position, each owner in D1 and each account with a Compound v3 position in R06 (some 240,000 on
+the real data).
+
+**Reading code over time.** One eth_call reads the code of up to 380 addresses at a block. It carries a small
+contract's creation code (69 bytes) followed by the addresses, and no `to`: the node runs the constructor on a
+copy of the state and returns what it returns, here a count and, for each address, its EXTCODEHASH and the
+first 32 bytes of its code. Nothing is deployed. The answer is returned as if it were the new contract's code, so
+EIP-170 caps it at 24,576 bytes, hence 380 addresses. Where an endpoint refuses calls without `to`, the same
+probe runs from an empty address given the probe's code by a state override (1,000 addresses a call). Before
+anything is read, both forms are tried on three known addresses and checked against eth_getCode; a form that
+disagrees is not used. A wallet's code is read at every month start from the month of its first event to the month
+after its last (about 1.6 million reads, some 4,300 calls). Where the code differs between two month starts, every
+day start of that month is read for the wallets that changed (one call for up to 380 wallets a day). Where the
+wallet had events that day, a binary search over those events places the change between two of them. So a
+wallet's label is right at every event even when its code changed that day: a counterfactual Safe that received
+aTokens before it was deployed, or an account that delegated by EIP-7702 between a deposit and a withdrawal.
+
+**Naming the code.** A designator (0xef0100 and an address) is an EIP-7702 delegation, recorded with its
+delegate. Each stretch of contract code is asked, at the last block it was read, through Multicall3:
+
+* VERSION() and getThreshold(): a Safe; masterCopy() among Safe's singletons (safe-deployments) makes it
+  `documented`, otherwise `inferred`;
+* Maker's DSProxyFactory `isProxy`, and Instadapp's InstaList `accountID`: a proxy wallet;
+* entryPoint() among the EntryPoints (v0.6 to v0.9): an ERC-4337 account;
+* asset() with totalAssets(): an ERC-4626 vault (`inferred`).
+
+An EIP-1167 minimal proxy is recorded with its implementation. A label in `config/labels.yaml` comes first, then
+the D3M and Liquidity Layer accounts of `config/markets.yaml`, then the recipients of a market's treasury mints
+(D1); the code's own description stays in `detail`. Exchanges are not recognised automatically (an open
+question for chunk 9); the 500 largest suppliers are checked by hand in chunk 8, and their labels go in
+`config/labels.yaml`.
+
+**Checks** (`ch1runs qa labels`): the wallets are those of D1 and R06 as they are now; every month start has
+the code of every wallet active around it; every read succeeded; the probe agrees with eth_getCode on a sample
+(20 reads with code, 20 without, and up to two changes a month); every change between two month starts is
+located to the day, and to the event where the wallet had events that day; every stretch of contract code has
+been asked what it is; every wallet has a label from before its first event to after its last; and the
+configured D3M and Liquidity Layer accounts are labelled as such. The report counts wallets and their events by
+type, Safes and ERC-4337 accounts by kind, and the most used EIP-7702 delegates. It also lists the 30 unnamed
+contracts with the most events, with the implementations of the minimal proxies among them, to be named in
+`config/labels.yaml` with a source.
+
+**Commands.** `ch1runs labels` (`--force`), then `ch1runs qa labels`. Each month's reads are stored as they
+are made, so a run that stops carries on where it stopped.
 
 ## Chunk 7: ledger of balance changes (D1; 0.5.0, revised in 0.5.1)
 
@@ -808,10 +874,8 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
 
 ## Chunks 6 (the rest) and 8 to 12 (planned)
 
-* **6. Transfers and labels.** Token transfers out of withdrawers' wallets within an hour of a
-  withdrawal (the rest of R12), from BigQuery's token transfers or logs, with the same guards; wallet labels
-  with validity intervals (R15: contract or not, Safe, ERC-4337, EIP-7702 delegation, vaults, treasuries,
-  exchanges, D3M, Liquidity Layer).
+* **6. Transfers.** Token transfers out of withdrawers' wallets within an hour of a withdrawal (the rest of
+  R12), from BigQuery's token transfers or logs, with the same guards.
 * **8. Positions and wallet status (D2, D3).** Spells of constant position per wallet and reserve;
   pure-supplier status across the three protocols; the 50-hour pure-supplier check by `eth_call`.
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
@@ -826,11 +890,11 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.6.1)
+## Module map (version 0.6.2)
 
 | Module | Role |
 | --- | --- |
-| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml` and `.env` into frozen settings |
+| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml`, `config/labels.yaml` and `.env` into frozen settings |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
 | `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call); an endpoint whose allowance is used up (HTTP 402) stops the command with exit status 75, never recorded as a failed read |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
@@ -860,6 +924,8 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
 | `stablecoins.py` | R12's issuance part: USDC and USDT mints and burns, and their total supply at each month's ends (chunk 6) |
 | `governance.py` | R18: governance logs and events, titles, proposals with their times, the caller of every configuration change, and the incidents (chunk 6) |
 | `qa_sources.py` | Checks and reports for R19, R12's issuance part and R18 (chunk 6) |
+| `labels.py` | R15: the wallets, their code read over time by a deployless probe, changes located to the day or the event, each contract's kind, and the labels (chunk 6) |
+| `qa_labels.py` | Checks and report for R15 (chunk 6) |
 | `ledger.py` | D1 for the Aave family: scaled balances event by event, the rounding of each implementation era found from the events, channels, attribution through intermediaries, hourly totals, monthly checkpoints |
 | `ledger_comet.py` | D1 for Compound v3: supply principals from the Transfers, the index from Comet's accrual replayed between R07's reads (or following utilisation), each account's uncertainty |
 | `qa_ledger.py` | Checks and report for D1 (chunk 7); the sample of routed withdrawals for the hand audit |

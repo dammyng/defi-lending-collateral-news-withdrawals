@@ -25,8 +25,33 @@ governance:
   sky_pause: "0xbE286431454714F511008713973d3B053A2d38f3"                    # MCD_PAUSE: executive spells
   spark_starguard: "0x6605aa120fe8b656482903E7757BaBF56947E45E"              # SPARK_STARGUARD, from late 2025
 
-# An IPFS gateway for the titles of Aave's proposals, whose text is on IPFS; leave empty to skip them.
-ipfs_gateway: "https://ipfs.io/ipfs/"
+# Contracts that make several calls for whoever calls them: Safe's MultiSend and MultiSendCallOnly (Safe
+# deployments 1.37.65, chain 1). A configuration change in a transaction sent to one of them is classified by the
+# targets of the calls it makes (read from the transaction's input), since its sender only relays them: the Risk
+# Council's signed Safe transactions, for example, executed together by one of its members.
+batchers:
+  multi_send_1_1_1: "0x8D29bE29923b68abfDD21e541b9374737B49cdAD"
+  multi_send_1_3_0: "0xA238CBeb142c10Ef7Ad8442C6D1f9E89e07e7761"
+  multi_send_1_3_0_eip155: "0x998739BFdAAdde7C933B942a68053933098f9EDa"
+  multi_send_call_only_1_3_0: "0x40A2aCCbd92BCA938b02010E17A5b8929b49130D"
+  multi_send_call_only_1_3_0_eip155: "0xA1dabEF33b3B82c7814B6D82A79e50F4AC44102B"
+  multi_send_1_4_1: "0x38869bf66a61cF6bDB996A6aE40D5853Fd43B526"
+  multi_send_call_only_1_4_1: "0x9641d764fc13c8B624c04430C7356C1C7C8102e2"
+  multi_send_1_5_0: "0x218543288004CD07832472D464648173c77D7eB7"
+  multi_send_call_only_1_5_0: "0xA83c336B20401Af773B6219BA5027174338D1836"
+
+# IPFS gateways for the titles of Aave's proposals, whose text is on IPFS, tried in turn for each document; an
+# empty list skips them. A title is a label for reading, never a variable. Each document is checked against the
+# hash on chain (the raw block's SHA-256, or the file's one-block encoding), so a gateway need not be trusted and
+# any can be added, such as a local IPFS node ("http://127.0.0.1:8080/ipfs/"). trustless-gateway.link is the IPFS
+# Foundation's gateway for clients that check what they get; ipfs.io and dweb.link share its servers, cache and
+# rate limits, so listing them as well adds nothing (docs.ipfs.tech/concepts/public-utilities, read 2026-10-23).
+# Aave's tooling (aave-cli) pins each document on Pinata, hence Pinata's public gateway; 4EVERLAND's is a third,
+# independent one. Plain path gateways only ("https://host/ipfs/"): nothing is sent but the CID.
+ipfs_gateways:
+  - "https://trustless-gateway.link/ipfs/"
+  - "https://gateway.pinata.cloud/ipfs/"
+  - "https://4everland.io/ipfs/"
 
 # Accounts behind configuration changes that are not votes, matched on the transaction's target (`match: to`)
 # or, for a deployer, its sender (`match: from`). A transaction that executes a governance decision (a

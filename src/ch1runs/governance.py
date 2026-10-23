@@ -29,19 +29,23 @@ Tables:
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
 import json
 import logging
 import re
+import threading
+import time
 from collections import Counter, defaultdict
 from typing import Any
+from urllib.parse import urlsplit
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
-from eth_abi import decode as abi_decode
 
+from ch1runs import __version__
 from ch1runs.abi import DecodeError, EventRegistry, decode_log, decode_return, encode_call, selector
 from ch1runs.logs import LogFetcher, normalise_topics
 from ch1runs.rpc import ExecutionReverted, RpcError
@@ -55,6 +59,7 @@ R18_EVENTS = "raw/R18_governance_events"
 R18_PROPOSALS = "raw/R18_proposals"
 R18_ACTIONS = "raw/R18_config_actions"
 R18_INCIDENTS = "raw/R18_incidents"
+BATCHES = ("source", "governance_batches.parquet")
 
 # Declarations as written in each protocol's interface (sources in config/governance.yaml).
 AAVE_V2 = [
@@ -107,8 +112,14 @@ EXECUTIONS = {("aave_v2_governance", "ProposalExecuted"), ("aave_v3_payloads_con
               ("sky_pause", "exec"), ("spark_starguard", "Exec")}
 RATE_EVENTS = {"RateDataUpdate", "ReserveInterestRateStrategyChanged", "ReserveInterestRateDataChanged"}
 LAUNCH_DAYS = 7  # a market's own admin contracts called directly within this many days of its first change: set-up
-IPFS_GIVE_UP = 10  # failures in a row after which the gateway is left alone until the next run
-SAVE_EVERY = 100  # titles fetched between saves
+IPFS_GIVE_UP = 25  # IPFS documents failed in a row (every gateway tried) after which the rest wait for the next run
+IPFS_TIMEOUT = 15.0  # seconds a gateway has to answer
+IPFS_WORKERS = 4  # IPFS documents read at a time
+IPFS_PER_SECOND = 4.0  # requests a second to any one gateway, at most
+IPFS_BLOCK = 262_144  # bytes in one block of a file added with IPFS's defaults
+IPFS_MAX_BYTES = 4_000_000  # more than any proposal's text
+SAVE_EVERY = 50  # titles read between saves (and progress lines)
+PROGRESS_SECONDS = 30.0  # and a progress line at least this often
 
 _TS = pa.timestamp("s", tz="UTC")
 
@@ -194,14 +205,36 @@ R18_EVENTS_SCHEMA = pa.schema([
 ])
 
 
+def _note_call(data: bytes) -> bytes:
+    """The call data in a LogNote's data (wad, fax), found by its offset and length."""
+    if len(data) < 96:
+        raise DecodeError(f"LogNote data has {len(data)} bytes")
+    offset = int.from_bytes(data[32:64], "big")
+    if offset + 32 > len(data):
+        raise DecodeError("LogNote's call data lies outside its data")
+    length = int.from_bytes(data[offset:offset + 32], "big")
+    if offset + 32 + length > len(data):
+        raise DecodeError("LogNote's call data is cut short")
+    return data[offset + 32:offset + 32 + length]
+
+
 def _pause_row(base: dict[str, Any], name: str, topics: list[str | None], data: str) -> dict[str, Any]:
     """A pause LogNote: the spell is the caller (`guy`), the action its first argument (`foo`); the call data
-    (`fax`) gives the plan's earliest execution time (eta)."""
+    (`fax`) gives the plan's earliest execution time (eta).
+
+    The call is plot, exec or drop(address usr, bytes32 tag, bytes fax, uint eta), whose usr, tag and eta are fixed
+    words at the head, so they are read there. The call data is the spell's own, and some spells (36 of 236 from
+    August 2022 on, all cast by December 2022) sent theirs with dirty padding after the inner `fax`, which a strict
+    ABI decoder refuses."""
     spell, action = "0x" + topics[1][-40:], "0x" + topics[2][-40:]
-    _wad, fax = abi_decode(["uint256", "bytes"], bytes.fromhex(data[2:]))
-    _usr, tag, _inner, eta = abi_decode(["address", "bytes32", "bytes", "uint256"], bytes(fax)[4:])
-    return {**base, "event": name, "item_kind": "spell", "item_id": spell, "spell_action": action, "eta_utc": int(eta),
-            "args_json": _json({"spell": spell, "action": action, "tag": "0x" + bytes(tag).hex(), "eta": int(eta)})}
+    body = _note_call(bytes.fromhex(data[2:]))[4:]
+    if len(body) < 128:
+        raise DecodeError(f"pause {name}: call data has {len(body) + 4} bytes, too few for its head")
+    usr, tag, eta = "0x" + body[12:32].hex(), body[32:64], int.from_bytes(body[96:128], "big")
+    if usr != action:
+        raise DecodeError(f"pause {name}: the call's usr {usr} is not the note's {action}")
+    return {**base, "event": name, "item_kind": "spell", "item_id": spell, "spell_action": action, "eta_utc": eta,
+            "args_json": _json({"spell": spell, "action": action, "tag": "0x" + tag.hex(), "eta": eta})}
 
 
 def _event_row(base: dict[str, Any], key: str, name: str, v: dict[str, Any]) -> dict[str, Any]:
@@ -290,15 +323,18 @@ def decode_governance(settings, client, store, *, force: bool = False) -> dict[s
 _B58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
-def ipfs_cid(digest: str) -> str:
-    """The IPFS CIDv0 of a SHA-256 digest (bytes32, as Aave's governance stores it): base58 of 0x1220 + digest."""
-    raw = bytes.fromhex("1220" + digest[2:])
+def _base58(raw: bytes) -> str:
     n = int.from_bytes(raw, "big")
     out = ""
     while n:
         n, r = divmod(n, 58)
         out = _B58[r] + out
     return "1" * (len(raw) - len(raw.lstrip(b"\0"))) + out
+
+
+def ipfs_cid(digest: str) -> str:
+    """The IPFS CIDv0 of a SHA-256 digest (bytes32, as Aave's governance stores it): base58 of 0x1220 + digest."""
+    return _base58(bytes.fromhex("1220" + digest[2:]))
 
 
 def ipfs_title(body: bytes) -> str | None:
@@ -327,73 +363,331 @@ def _read_string(data: bytes) -> str | None:
     return " ".join(str(text).split())[:300] or None
 
 
+def _host(url: str) -> str:
+    """A gateway's host (and port), as logged and reported: never its path or query."""
+    parts = urlsplit(str(url))
+    host = parts.hostname or str(url)
+    return f"{host}:{parts.port}" if parts.port else host
+
+
+def _varint(n: int) -> bytes:
+    out = bytearray()
+    while True:
+        low, n = n & 0x7F, n >> 7
+        out.append(low | (0x80 if n else 0))
+        if not n:
+            return bytes(out)
+
+
+def _read_varint(buf: bytes, i: int) -> tuple[int, int]:
+    n = shift = 0
+    while i < len(buf) and shift < 64:
+        b = buf[i]
+        i += 1
+        n |= (b & 0x7F) << shift
+        if not b & 0x80:
+            return n, i
+        shift += 7
+    raise ValueError("a varint runs past the end of the block")
+
+
+def _fields(buf: bytes):
+    """The fields of a protobuf message, as (number, value): an int for a varint, bytes for a length-delimited one."""
+    i = 0
+    while i < len(buf):
+        key, i = _read_varint(buf, i)
+        number, wire = key >> 3, key & 7
+        if wire == 0:
+            value, i = _read_varint(buf, i)
+        elif wire == 2:
+            size, i = _read_varint(buf, i)
+            if i + size > len(buf):
+                raise ValueError("a field runs past the end of the block")
+            value, i = buf[i:i + size], i + size
+        else:
+            raise ValueError(f"protobuf wire type {wire} in a dag-pb block")
+        yield number, value
+
+
+def unixfs_block(content: bytes) -> bytes:
+    """The block that `ipfs add` makes of a file of one block (up to 256 KiB, IPFS's default chunk; Aave's documents
+    are far smaller): a dag-pb node whose data is UnixFS {type: file, data, filesize}. The SHA-256 of this block is
+    the digest in the file's CIDv0, which is what Aave's governance stores."""
+    data = b"\x08\x02" + ((b"\x12" + _varint(len(content)) + content) if content else b"") + b"\x18" + \
+        _varint(len(content))
+    return b"\x0a" + _varint(len(data)) + data
+
+
+def unixfs_file(block: bytes) -> tuple[bytes, list[bytes]]:
+    """A dag-pb block of a UnixFS file: the bytes it holds itself, and the CIDs (binary) of the blocks whose bytes
+    follow them, in order."""
+    data, links = b"", []
+    for number, value in _fields(block):
+        if number == 2 and isinstance(value, bytes):  # PBLink {Hash = 1, Name = 2, Tsize = 3}
+            links.append(next((v for n, v in _fields(value) if n == 1 and isinstance(v, bytes)), b""))
+        elif number == 1 and isinstance(value, bytes):  # Data
+            data = value
+    kind, content = None, b""
+    for number, value in _fields(data):
+        if number == 1 and isinstance(value, int):
+            kind = value
+        elif number == 2 and isinstance(value, bytes):
+            content = value
+    if kind not in (0, 2):  # UnixFS raw or file
+        raise ValueError(f"not a file (UnixFS type {kind})")
+    return content, links
+
+
+def _link(cid: bytes) -> tuple[bytes, bool]:
+    """(SHA-256 digest, raw block?) of a link's CID: v0 (dag-pb), or v1 (dag-pb or raw)."""
+    if len(cid) == 34 and cid[:2] == b"\x12\x20":
+        return cid[2:], False
+    if len(cid) == 36 and cid[0] == 0x01 and cid[1] in (0x55, 0x70) and cid[2:4] == b"\x12\x20":
+        return cid[4:], cid[1] == 0x55
+    raise ValueError("a link that is not a SHA-256 CID")
+
+
+def _cid_text(digest: bytes, raw: bool) -> str:
+    if not raw:
+        return _base58(b"\x12\x20" + digest)
+    return "b" + base64.b32encode(b"\x01\x55\x12\x20" + digest).decode().lower().rstrip("=")
+
+
+class IpfsError(Exception):
+    """No configured gateway sent a document's bytes (each gateway's answer is in the message)."""
+
+
+class _Skip(Exception):
+    """One gateway did not send a block: the next one is asked."""
+
+
+class _Pace:
+    """At most `per_second` requests a second to one gateway, from all the workers together; `hold` keeps them all
+    back for a while (a 429's Retry-After)."""
+
+    def __init__(self, per_second: float):
+        self.interval = 1.0 / per_second if per_second > 0 else 0.0
+        self.next = 0.0
+        self.lock = threading.Lock()
+
+    def wait(self, stop: threading.Event) -> None:
+        with self.lock:
+            now = time.monotonic()
+            at = max(now, self.next)
+            self.next = at + self.interval
+        if at > now:
+            stop.wait(at - now)  # an interrupted run does not sit out the pause
+
+    def hold(self, seconds: float) -> bool:
+        with self.lock:
+            until = time.monotonic() + seconds
+            if until <= self.next + 1.0:
+                return False
+            self.next = until
+            return True
+
+
+def _retry_after(response) -> int:
+    value = str((getattr(response, "headers", None) or {}).get("retry-after", "")).strip()
+    return max(0, min(60, int(value))) if value.isdigit() else 10
+
+
+class IpfsReader:
+    """Reads an IPFS document by the SHA-256 digest that the chain holds (Aave's `ipfsHash`), from the configured
+    gateways in turn, and keeps only bytes that hash to it, as the IPFS Foundation advises for clients that check
+    what they get: it asks for the raw block (`?format=raw`, the trustless-gateway format) and accepts that block
+    if its SHA-256 is the digest, or, from a gateway that sends the file instead, the file if its one-block encoding
+    has that digest. No gateway has to be trusted: one that sends anything else is passed over.
+
+    Requests to each gateway are paced (`per_second`, shared by every worker), a 429 pauses that gateway for its
+    Retry-After (at most 60 s) and is tried again twice; any other failure moves on to the next gateway at once."""
+
+    def __init__(self, http, gateways, *, per_second: float = 0.0):
+        per_second = per_second or IPFS_PER_SECOND
+        self.http = http
+        self.gateways = [(str(g).rstrip("/") + "/", _host(g)) for g in gateways]
+        self.pace = {host: _Pace(per_second) for _, host in self.gateways}
+        self.stop = threading.Event()
+        self.served: Counter = Counter()  # documents, by the gateway that sent their first block
+        self._lock = threading.Lock()
+
+    def document(self, digest: bytes) -> bytes:
+        content, host = self._read(digest, False, 0)
+        with self._lock:
+            self.served[host] += 1
+        return content
+
+    def counts(self) -> dict[str, int]:
+        """Documents so far, by the gateway that sent them, most first (safe while workers run)."""
+        with self._lock:
+            return dict(self.served.most_common())
+
+    def _read(self, digest: bytes, raw: bool, depth: int) -> tuple[bytes, str]:
+        cid, problems = _cid_text(digest, raw), []
+        for base, host in self.gateways:
+            try:
+                body = self._get(base + cid, host)
+            except _Skip as exc:
+                problems.append(f"{host} {exc}")
+                continue
+            if hashlib.sha256(body).digest() == digest:  # the block itself
+                return (body if raw else self._file(body, depth)), host
+            if not raw and len(body) <= IPFS_BLOCK and hashlib.sha256(unixfs_block(body)).digest() == digest:
+                return body, host  # the file, from a gateway that does not send blocks
+            problems.append(f"{host} sent bytes that do not match the hash")
+        raise IpfsError("; ".join(problems) or "no gateway")
+
+    def _file(self, block: bytes, depth: int) -> bytes:
+        try:
+            content, links = unixfs_file(block)
+            parts, children = [content], [_link(c) for c in links]
+        except ValueError as exc:
+            raise IpfsError(str(exc)) from None
+        if children and depth >= 8:
+            raise IpfsError("a file nested deeper than a proposal's text can be")
+        for digest, raw in children:  # a file of several blocks: its bytes follow in the order of the links
+            parts.append(self._read(digest, raw, depth + 1)[0])
+            if sum(map(len, parts)) > IPFS_MAX_BYTES:
+                raise IpfsError("larger than a proposal's text can be")
+        return b"".join(parts)
+
+    def _get(self, url: str, host: str) -> bytes:
+        attempt = 0
+        while True:
+            self.pace[host].wait(self.stop)
+            if self.stop.is_set():
+                raise _Skip("stopped")
+            try:
+                r = self.http.get(url, params={"format": "raw"})
+            except Exception as exc:  # a timeout, a refused connection: the next gateway
+                raise _Skip(type(exc).__name__) from None
+            status = getattr(r, "status_code", 200)
+            if status == 200 and r.content:
+                if len(r.content) > IPFS_MAX_BYTES:
+                    raise _Skip("sent more than a proposal's text can be")
+                return r.content
+            if status == 429 and attempt < 2:
+                attempt += 1
+                wait_s = _retry_after(r)
+                if self.pace[host].hold(wait_s):
+                    log.info("governance titles: %s asks for fewer requests, so it rests for %d s", host, wait_s)
+                continue
+            raise _Skip(f"HTTP {status}" if status != 200 else "sent nothing")
+
+
 def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = False) -> dict[str, Any]:
-    """Titles that the events do not carry: Aave's from IPFS (through the configured gateway), a Sky spell's and a
-    Spark payload's from their `description()`. Kept in one file and fetched once each (failures again with
-    `retry_failed`)."""
+    """Titles that the events do not carry: a Sky spell's and a Spark payload's from their `description()`, then
+    Aave's from IPFS (IpfsReader: several documents at a time, each from the first gateway that sends bytes whose
+    hash is the one on chain). Kept in one file, saved as they come, and fetched once each (failures again with
+    `retry_failed`). Progress is logged every SAVE_EVERY titles and at least every PROGRESS_SECONDS."""
+    from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
+
     cfg = _settings(settings)
     events = store.read(store.partition(R18_EVENTS)).to_pylist()
     path = store.file(*TITLES)
     have = {r["key"]: r for r in store.read(path).to_pylist()} if path.is_file() else {}
     wanted: dict[str, tuple[str, Any]] = {}
     for e in events:
-        if e["event"] == "ProposalCreated" and e["ipfs_hash"]:
+        if e["event"] == "ProposalCreated" and e["ipfs_hash"] and int(e["ipfs_hash"], 16):
             wanted[f"ipfs:{e['ipfs_hash']}"] = ("ipfs", e["ipfs_hash"])
         elif e["item_kind"] in ("spell", "star_payload") and e["event"] in ("plot", "exec", "Plot", "Exec"):
             wanted.setdefault(f"description:{e['item_id']}", ("call", (e["item_id"], e["block_number"])))
     todo = {k: v for k, v in wanted.items() if k not in have or (retry_failed and have[k]["status"] != "ok")}
+    calls = sorted((k, v[1]) for k, v in todo.items() if v[0] == "call")
+    ipfs = sorted((k, v[1]) for k, v in todo.items() if v[0] == "ipfs") if cfg.ipfs_gateways else []
+    hosts = [_host(g) for g in cfg.ipfs_gateways]
+    total = len(calls) + len(ipfs)
+    if not total:
+        return {"step": "titles", "status": "skipped (complete)"}
+    log.info("governance titles: %d to read (%d descriptions; %d IPFS documents, from %s)", total, len(calls),
+             len(ipfs), ", ".join(hosts) or "no gateway")
     now = int(dt.datetime.now(dt.UTC).timestamp())
-    fetched = Counter()
-    owned = http is None and cfg.ipfs_gateway and any(kind == "ipfs" for kind, _ in todo.values())
-    if owned:
-        from ch1runs.http import HttpClient
-
-        http = HttpClient(per_second=2.0, timeout=30.0, max_retries=3)
+    fetched: Counter = Counter()
+    state = {"done": 0, "in_a_row": 0, "gave_up": False, "logged": time.monotonic(), "last_failure": ""}
+    reader = None
 
     def save() -> None:
         store.write(_table(sorted(have.values(), key=lambda r: r["key"]), TITLES_SCHEMA), path,
-                    name="source_governance_titles", params={"gateway": cfg.ipfs_gateway, "titles": len(have)})
+                    name="source_governance_titles",
+                    params={"gateways": hosts, "titles": len(have),
+                            "ipfs_check": "every IPFS title is from bytes whose SHA-256 is the on-chain ipfsHash"})
 
-    done, in_a_row, gave_up = 0, 0, False
+    def report() -> None:
+        counts = reader.counts() if reader else {}
+        served = f"; from {', '.join(f'{h} {n}' for h, n in counts.items())}" if counts else ""
+        log.info("governance titles: %d of %d read (%s%s)", state["done"], total,
+                 ", ".join(f"{k} {n}" for k, n in sorted(fetched.items())), served)
+        state["logged"] = time.monotonic()
+
+    def record(key: str, title: str | None, status: str) -> None:
+        have[key] = {"key": key, "title": title, "status": status, "fetched_utc": now}
+        fetched[status.split(":")[0]] += 1
+        state["done"] += 1
+        if state["done"] % SAVE_EVERY == 0:
+            save()  # an interrupted run keeps what it fetched
+            report()
+
+    owned = http is None and bool(ipfs)
+    if owned:
+        import httpx
+
+        http = httpx.Client(timeout=httpx.Timeout(IPFS_TIMEOUT, connect=10.0), follow_redirects=True,
+                            headers={"User-Agent": f"ch1runs/{__version__} (academic research)"})
+    pool = None
     try:
-        for key, (kind, arg) in sorted(todo.items()):
-            title, status = None, "ok"
-            if kind == "ipfs":
-                if not cfg.ipfs_gateway or http is None or gave_up:
-                    continue
-                try:
-                    title = ipfs_title(http.get(cfg.ipfs_gateway.rstrip("/") + "/" + ipfs_cid(arg)).content)
-                    status = "ok" if title else "no title"
-                except Exception as exc:  # a gateway that fails is recorded, never fatal
-                    status = f"failed: {type(exc).__name__}"
-                in_a_row = in_a_row + 1 if status.startswith("failed") else 0
-                if in_a_row >= IPFS_GIVE_UP:
-                    gave_up = True
-                    log.warning("the IPFS gateway %s failed %d times in a row: the remaining titles are left for the "
-                                "next run (set ipfs_gateway in config/governance.yaml to another gateway, and use "
-                                "--retry-titles for the failed ones)", cfg.ipfs_gateway, in_a_row)
-            else:
-                address, block = arg
-                try:
-                    title = _read_string(bytes.fromhex(client.eth_call(
-                        address, "0x" + encode_call("description()").hex(), block)[2:]))
-                    status = "ok" if title else "no description"
-                except ExecutionReverted:
-                    status = "no description"  # the contract has none
-                except RpcError as exc:
-                    status = f"failed: {type(exc).__name__}"
-            have[key] = {"key": key, "title": title, "status": status, "fetched_utc": now}
-            fetched[status.split(":")[0]] += 1
-            done += 1
-            if done % SAVE_EVERY == 0:
-                save()  # an interrupted run keeps what it fetched
+        for key, (address, block) in calls:
+            try:
+                title = _read_string(bytes.fromhex(client.eth_call(
+                    address, "0x" + encode_call("description()").hex(), block)[2:]))
+                record(key, title, "ok" if title else "no description")
+            except ExecutionReverted:
+                record(key, None, "no description")  # the contract has none
+            except RpcError as exc:
+                record(key, None, f"failed: {type(exc).__name__}")
+        if ipfs:
+            reader = IpfsReader(http, cfg.ipfs_gateways)
+            pool = ThreadPoolExecutor(max_workers=IPFS_WORKERS, thread_name_prefix="ipfs")
+        pending = {pool.submit(reader.document, bytes.fromhex(arg[2:])): key for key, arg in ipfs} if pool else {}
+        while pending:
+            finished, _rest = wait(pending, timeout=PROGRESS_SECONDS, return_when=FIRST_COMPLETED)
+            stop = None
+            for f in finished:
+                key, exc = pending.pop(f), f.exception()
+                if exc is None:
+                    title = ipfs_title(f.result())
+                    record(key, title, "ok" if title else "no title")
+                    state["in_a_row"] = 0
+                elif isinstance(exc, Exception):
+                    state["last_failure"] = f"failed: {exc}"[:240]
+                    record(key, None, state["last_failure"])
+                    state["in_a_row"] += 1
+                else:
+                    stop = stop or exc  # an interrupt raised in a worker: what came back is kept, then it stops
+            if stop is not None:
+                raise stop
+            if time.monotonic() - state["logged"] >= PROGRESS_SECONDS:
+                report()
+            if state["in_a_row"] >= IPFS_GIVE_UP and pending:
+                state["gave_up"] = True
+                log.warning("governance titles: %d IPFS documents failed in a row (the last: %s), so the other %d "
+                            "wait for the next run (add a gateway to ipfs_gateways in config/governance.yaml, then "
+                            "run `ch1runs governance --retry-titles`)", state["in_a_row"], state["last_failure"],
+                            len(pending))
+                break
     finally:
+        if reader:
+            reader.stop.set()  # workers waiting on a gateway's pace give up at once
+        if pool:
+            pool.shutdown(wait=False, cancel_futures=True)
         if owned:
             http.close()
-        if done:
+        if state["done"]:
             save()
-    out = {"step": "titles", "status": "built" if done else "skipped (complete)", **dict(fetched)}
-    if gave_up:
+            report()
+    out = {"step": "titles", "status": "built" if state["done"] else "skipped (complete)", **dict(fetched)}
+    if reader and reader.counts():
+        out["served_by"] = reader.counts()
+    if state["gave_up"]:
         out["ipfs_gave_up"] = True
     return out
 
@@ -453,13 +747,85 @@ def _tx_meta(store, hashes: set[str]) -> dict[str, dict[str, Any]]:
     return out
 
 
+MULTI_SEND = selector("multiSend(bytes)")
+
+BATCHES_SCHEMA = pa.schema([
+    pa.field("transaction_hash", pa.string(), nullable=False),
+    pa.field("batcher", pa.string(), nullable=False),
+    pa.field("status", pa.string(), nullable=False),           # ok, not found, or not a multiSend
+    pa.field("calls_json", pa.string()),                       # [{operation, to, value, selector}] in order
+])
+
+
+def decode_multisend(input_hex: str) -> list[dict[str, Any]] | None:
+    """The calls in a call to Safe's multiSend(bytes): each packed as operation (1 byte), to (20), value (32),
+    data length (32) and data. None if the input is not such a call."""
+    raw = bytes.fromhex(input_hex[2:] if input_hex.startswith("0x") else input_hex)
+    if raw[:4] != MULTI_SEND or len(raw) < 68:
+        return None
+    offset = int.from_bytes(raw[4:36], "big")
+    if 4 + offset + 32 > len(raw):
+        return None
+    length = int.from_bytes(raw[4 + offset:36 + offset], "big")
+    packed, calls, i = raw[36 + offset:36 + offset + length], [], 0
+    while i < len(packed):
+        if i + 85 > len(packed):
+            return None
+        size = int.from_bytes(packed[i + 53:i + 85], "big")
+        data = packed[i + 85:i + 85 + size]
+        if len(data) != size:
+            return None
+        calls.append({"operation": packed[i], "to": "0x" + packed[i + 1:i + 21].hex(),
+                      "value": str(int.from_bytes(packed[i + 21:i + 53], "big")),
+                      "selector": "0x" + data[:4].hex() if len(data) >= 4 else None})
+        i += 85 + size
+    return calls
+
+
+def fetch_batches(settings, client, store, *, force: bool = False) -> dict[str, Any]:
+    """The calls inside each configuration change's transaction that was sent to a batching contract (Safe's
+    MultiSend): read from the transaction's input, once each."""
+    cfg = _settings(settings)
+    if not cfg.batchers:
+        return {"step": "batches", "status": "no batchers configured"}
+    txs = config_changes(store)
+    meta = _tx_meta(store, set(txs))
+    want = sorted(tx for tx, m in meta.items() if m["to_address"] in cfg.batchers)
+    path = store.file(*BATCHES)
+    have = {r["transaction_hash"]: r for r in store.read(path).to_pylist()} if path.is_file() and not force else {}
+    todo = [tx for tx in want if tx not in have or have[tx]["status"] == "not found"]
+    if not todo and path.is_file() and not force:
+        return {"step": "batches", "status": "skipped (complete)", "transactions": len(want)}
+    answers = client.batch([("eth_getTransactionByHash", [tx]) for tx in todo], allow_null=True) if todo else []
+    for tx, a in zip(todo, answers, strict=True):
+        batcher = meta[tx]["to_address"]
+        calls = decode_multisend(a.get("input", "0x")) if a else None
+        status = "not found" if not a else ("ok" if calls is not None else "not a multiSend")
+        have[tx] = {"transaction_hash": tx, "batcher": batcher, "status": status,
+                    "calls_json": json.dumps(calls) if calls is not None else None}
+    rows = [have[tx] for tx in sorted(have)]
+    store.write(_table(rows, BATCHES_SCHEMA), path, name="source_governance_batches",
+                params={"transactions": len(rows), "batchers": sorted(cfg.batchers),
+                        "status": dict(Counter(r["status"] for r in rows)), "rpc_host": client.host})
+    return {"step": "batches", "status": "built", "transactions": len(rows), "read": len(todo)}
+
+
+def _batches(store) -> dict[str, list[dict[str, Any]]]:
+    path = store.file(*BATCHES)
+    if not path.is_file():
+        return {}
+    return {r["transaction_hash"]: json.loads(r["calls_json"]) for r in store.read(path).to_pylist()
+            if r["status"] == "ok"}
+
+
 def is_rate_change(t: dict[str, Any]) -> bool:
     return bool(RATE_EVENTS & set(t["events"])) or any("interest_rate" in p or p.endswith("_kink")
                                                        for p in t["parameters"])
 
 
 def classify(t: dict[str, Any], meta: dict[str, Any] | None, executions: dict[str, tuple], actors: dict,
-             admin: dict[tuple[str, str], int]) -> tuple[str, str, str]:
+             admin: dict[tuple[str, str], int], batches: dict[str, list[dict[str, Any]]] | None = None,
+             batchers: dict[str, str] | None = None) -> tuple[str, str, str]:
     """(caller type, actor, evidence) for one transaction that changed a configuration."""
     tx = t["transaction_hash"]
     if tx in executions:
@@ -470,13 +836,26 @@ def classify(t: dict[str, Any], meta: dict[str, Any] | None, executions: dict[st
     to, frm = meta["to_address"], meta["from_address"]
     if to is None:
         return "deployer", frm, "a contract creation"
+    batched = ""
+    if batchers and to in batchers:
+        calls = (batches or {}).get(tx)
+        if calls is None:
+            batched = f"; sent to {batchers[to]}, whose calls were not read"
+        else:
+            named = [(c["to"], actors[(c["to"], "to")]) for c in calls if (c["to"], "to") in actors]
+            kinds = {a.type for _addr, a in named}
+            if len(kinds) == 1:
+                address, actor = named[0]
+                return actor.type, actor.label, f"called by {batchers[to]}: {address} ({actor.source})"
+            batched = (f"; sent to {batchers[to]}, which called {', '.join(sorted({c['to'] for c in calls}))}"
+                       + ("" if not kinds else f" (named: {', '.join(sorted(kinds))})"))
     for address, match in ((to, "to"), (frm, "from")):
         actor = actors.get((address, match))
         if actor is not None:
             return actor.type, actor.label, f"{'target' if match == 'to' else 'sender'} {address} ({actor.source})"
     if any(t["block_number"] <= admin.get((m, to), -1) for m in t["markets"]):
         return "deployer", frm, f"the market's own admin contract {to} called directly at its launch"
-    return "unknown", "", f"target {to}, sender {frm}"
+    return "unknown", "", f"target {to}, sender {frm}{batched}"
 
 
 R18_ACTIONS_SCHEMA = pa.schema([
@@ -499,13 +878,16 @@ R18_ACTIONS_SCHEMA = pa.schema([
     pa.field("governance_kind", pa.string()),
     pa.field("governance_id", pa.string()),
     pa.field("evidence", pa.string()),
+    pa.field("inner_targets", pa.list_(pa.string()), nullable=False),  # a batched transaction's call targets
 ])
 
 
-def _admin_contracts(settings, txs: dict[str, dict[str, Any]]) -> dict[tuple[str, str], int]:
+def _admin_contracts(settings, txs: dict[str, dict[str, Any]],
+                     proxy_admins: dict[str, set[str]] | None = None) -> dict[tuple[str, str], int]:
     """(market, admin contract) -> the last block of the market's first LAUNCH_DAYS of configuration history: its
-    addresses provider and configurator (Compound v3's configurator, which all its markets share) called directly
-    before then were the deployer setting it up."""
+    addresses provider and configurator (Compound v3's configurator, which all its markets share, and the Comet's
+    proxy admin) called directly before then were the deployer setting it up."""
+    proxy_admins = proxy_admins or {}
     first: dict[str, int] = {}
     for t in txs.values():
         for m in t["markets"]:
@@ -518,6 +900,23 @@ def _admin_contracts(settings, txs: dict[str, dict[str, Any]]) -> dict[tuple[str
     for key, m in settings.comets.items():
         if key in first:
             out[(key, m.configurator)] = first[key] + blocks
+            for admin in proxy_admins.get(key, ()):
+                out[(key, admin)] = first[key] + blocks
+    return out
+
+
+def _comet_proxy_admins(store) -> dict[str, set[str]]:
+    """Each Comet's proxy admin, from its proxy's AdminChanged events (R06's configuration table)."""
+    from ch1runs.comet import R06_CONFIG
+
+    out: dict[str, set[str]] = defaultdict(set)
+    for path in store.files(R06_CONFIG):
+        tab = pq.read_table(path, columns=["market", "event", "args_json"])
+        tab = tab.filter(pc.equal(tab["event"], "AdminChanged"))
+        for r in tab.to_pylist():
+            new = json.loads(r["args_json"] or "{}").get("newAdmin")
+            if new:
+                out[r["market"]].add(new.lower())
     return out
 
 
@@ -533,10 +932,12 @@ def build_actions(settings, store, *, force: bool = False) -> dict[str, Any]:
     from ch1runs.comet import R06, R06_CONFIG
     from ch1runs.decode import R04
 
+    batches_path = store.file(*BATCHES)
     inputs = [events_path, *store.files(R04), *store.files(R06_CONFIG), *store.files(R06), *store.files(R13)]
+    inputs += [batches_path] if batches_path.is_file() else []
     expect = {"inputs_sha256": hashlib.sha256(",".join(str(store.manifest(p).get("sha256")) for p in inputs)
                                               .encode()).hexdigest(),
-              "actors": [[a.address, a.match, a.type] for a in cfg.actors]}
+              "actors": [[a.address, a.match, a.type] for a in cfg.actors], "batchers": sorted(cfg.batchers)}
     out = store.partition(R18_ACTIONS)
     if not force and store.is_complete(out, expect):
         return {"step": "actions", "status": "skipped (complete)"}
@@ -547,11 +948,12 @@ def build_actions(settings, store, *, force: bool = False) -> dict[str, Any]:
         if (e["contract_key"], e["event"]) in EXECUTIONS:
             executions[e["transaction_hash"]] = (e["contract_key"], e["item_kind"], e["item_id"])
     actors = {(a.address, a.match): a for a in cfg.actors}
-    admin = _admin_contracts(settings, txs)
+    admin = _admin_contracts(settings, txs, _comet_proxy_admins(store))
+    batches = _batches(store)
     rows = []
     for tx, t in sorted(txs.items(), key=lambda kv: (kv[1]["block_number"], kv[0])):
         m = meta.get(tx)
-        caller, actor, evidence = classify(t, m, executions, actors, admin)
+        caller, actor, evidence = classify(t, m, executions, actors, admin, batches, cfg.batchers)
         gov = executions.get(tx)
         rows.append({"block_number": t["block_number"], "block_time_utc": m["block_timestamp"] if m else None,
                      "hour_utc": t["hour_utc"], "transaction_hash": tx, "markets": sorted(t["markets"]),
@@ -560,7 +962,8 @@ def build_actions(settings, store, *, force: bool = False) -> dict[str, Any]:
                      "tx_from": m["from_address"] if m else None, "tx_to": m["to_address"] if m else None,
                      "selector": m["selector"] if m else None, "caller_type": caller, "actor": actor or None,
                      "governance_contract": gov[0] if gov else None, "governance_kind": gov[1] if gov else None,
-                     "governance_id": gov[2] if gov else None, "evidence": evidence})
+                     "governance_id": gov[2] if gov else None, "evidence": evidence,
+                     "inner_targets": sorted({c["to"] for c in batches.get(tx, [])})})
     counts = Counter(r["caller_type"] for r in rows)
     store.write(_table(rows, R18_ACTIONS_SCHEMA), out, name="R18_config_actions",
                 params={**expect, "transactions": len(rows), "caller_types": dict(counts),
@@ -600,13 +1003,44 @@ R18_PROPOSALS_SCHEMA = pa.schema([
 _QUEUE = {"ProposalQueued", "PayloadQueued", "plot", "Plot"}
 _EXEC = {"ProposalExecuted", "PayloadExecuted", "exec", "Exec"}
 _CANCEL = {"ProposalCanceled", "PayloadCancelled", "drop", "Drop"}
+# Governance v2.5 (November 2023 to January 2024): an Aave v2 proposal sent its payloads to Governance v3's payloads
+# controllers by calling this on the v3 core, with (chain, access level, payloads controller, payload id).
+FORWARD = "forwardPayloadForExecution((uint256,uint8,address,uint40))"
+LINK_RULES = "PayloadSent, v2.5 forwarding calls, queuing transaction (0.6.4)"  # a change rebuilds R18_proposals
+
+
+def forwarded(args_json: str | None) -> list[tuple[int, str, str]]:
+    """(chain, payloads controller, payload id) of every payload an Aave v2 proposal forwards (FORWARD), read from
+    the calls it was created with: a call with a signature carries the arguments alone, one without carries the
+    selector as well."""
+    try:
+        args = json.loads(args_json or "{}")
+    except ValueError:
+        return []
+    out = []
+    for sig, data in zip(args.get("signatures") or [], args.get("calldatas") or [], strict=False):
+        try:
+            raw = bytes.fromhex(str(data)[2:])
+        except ValueError:
+            continue
+        if not str(sig).replace(" ", ""):
+            if raw[:4] != selector(FORWARD):
+                continue
+            raw = raw[4:]
+        elif str(sig).replace(" ", "") != FORWARD:
+            continue
+        if len(raw) >= 128:
+            out.append((int.from_bytes(raw[:32], "big"), "0x" + raw[76:96].hex(), str(int.from_bytes(raw[96:128],
+                                                                                                    "big"))))
+    return out
 
 
 def build_proposals(settings, store, *, force: bool = False) -> dict[str, Any]:
     events_path, actions_path = store.partition(R18_EVENTS), store.partition(R18_ACTIONS)
     titles_path = store.file(*TITLES)
     inputs = [p for p in (events_path, actions_path, titles_path) if p.is_file()]
-    expect = {"inputs": {store.relative(p): store.manifest(p).get("sha256") for p in inputs}}
+    expect = {"inputs": {store.relative(p): store.manifest(p).get("sha256") for p in inputs},
+              "links": LINK_RULES}
     out = store.partition(R18_PROPOSALS)
     if not force and store.is_complete(out, expect):
         return {"step": "proposals", "status": "skipped (complete)"}
@@ -615,6 +1049,9 @@ def build_proposals(settings, store, *, force: bool = False) -> dict[str, Any]:
     items: dict[tuple[str, str, str], dict[str, Any]] = {}
     controller = (_settings(settings).contracts.get("aave_v3_payloads_controller") or "").lower()
     sent_by: dict[str, list[str]] = defaultdict(list)  # Ethereum payload id -> proposals that sent it
+    sent_by_v2: dict[str, list[str]] = defaultdict(list)  # the same, for Aave v2 proposals (Governance v2.5)
+    queued_in: dict[str, str] = {}  # Ethereum payload id -> the transaction that queued it
+    executed_in: dict[str, list[tuple[str, str]]] = defaultdict(list)  # transaction -> Aave proposals executed in it
     for e in store.read(events_path).to_pylist():
         k = (e["contract_key"], e["item_kind"], e["item_id"])
         it = items.setdefault(k, {"protocol": e["protocol"], "governor": k[0], "kind": k[1], "id": k[2],
@@ -628,13 +1065,22 @@ def build_proposals(settings, store, *, force: bool = False) -> dict[str, Any]:
                 it["title"] = titles.get(f"ipfs:{e['ipfs_hash']}")
             if e["title"]:
                 it["title"] = e["title"]
+            if e["contract_key"] == "aave_v2_governance":
+                for chain, payloads_controller, payload in forwarded(e.get("args_json")):
+                    it["linked"].add(f"payload {chain}:{payloads_controller}:{payload}")
+                    if chain == 1 and payloads_controller == controller:
+                        sent_by_v2[payload].append(e["item_id"])
         elif name in _QUEUE:
             it["queued_utc"] = t
             for f in ("eta_utc", "deadline_utc"):
                 if e[f] is not None:
                     it[f] = e[f]
+            if k[0] == "aave_v3_payloads_controller":
+                queued_in[k[2]] = e["transaction_hash"]
         elif name in _EXEC:
             it.update(executed_utc=t, executed_tx=e["transaction_hash"], executed_block=e["block_number"])
+            if k[0] in ("aave_v2_governance", "aave_v3_governance"):
+                executed_in[e["transaction_hash"]].append((k[0], k[2]))
         elif name in _CANCEL:
             it["cancelled_utc"] = t
         elif name == "ProposalFailed":
@@ -647,14 +1093,31 @@ def build_proposals(settings, store, *, force: bool = False) -> dict[str, Any]:
             it["spell_action"] = e["spell_action"]
         if e["item_kind"] in ("spell", "star_payload") and not it.get("title"):
             it["title"] = titles.get(f"description:{e['item_id']}")
-    proposal_titles = {it["id"]: it.get("title") for k, it in items.items() if k[0] == "aave_v3_governance"}
-    for (key, _kind, item), it in items.items():
-        if key == "aave_v3_payloads_controller":
-            for p in sent_by.get(item, []):
-                it["linked"].add(f"proposal {p}")
-                it.setdefault("title", None)
-                if not it["title"]:
-                    it["title"] = proposal_titles.get(p)
+    # An Ethereum payload's proposals: those that sent it (PayloadSent; for a v2 proposal, its forwarding calls),
+    # or, if none did, the one proposal executed in the transaction that queued it. On Ethereum the message needs
+    # no bridge, so a payload is queued as its proposal executes; a v2 proposal whose forwarding call sits inside a
+    # payload contract shows no call of its own. A transaction that executes several proposals links none this
+    # way. The title is that of the proposal that executed the payload, if it is among them.
+    senders: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for payload, ps in sent_by.items():
+        senders[payload] |= {("aave_v3_governance", p) for p in ps}
+    for payload, ps in sent_by_v2.items():
+        senders[payload] |= {("aave_v2_governance", p) for p in ps}
+    titles_of = {(k[0], k[2]): it.get("title") for k, it in items.items()
+                 if k[0] in ("aave_v2_governance", "aave_v3_governance")}
+    for (key, _kind, payload), it in items.items():
+        if key != "aave_v3_payloads_controller":
+            continue
+        executing = set(executed_in.get(queued_in.get(payload, ""), []))
+        found = senders.get(payload) or (executing if len(executing) == 1 else set())
+        for governor, p in sorted(found, key=lambda gp: (gp not in executing, gp)):
+            it["linked"].add(f"{'proposal' if governor == 'aave_v3_governance' else 'v2 proposal'} {p}")
+            if not it.get("title"):
+                it["title"] = titles_of.get((governor, p))
+            sender = items.get((governor, "proposal", p))
+            if sender is not None and controller:
+                sender["linked"].add(f"payload 1:{controller}:{payload}")
+    for it in items.values():
         a = actions.get(it.get("executed_tx"))
         if a is not None:
             it["markets_changed"].update(a["markets"])
@@ -729,6 +1192,7 @@ def build_governance(settings, client, store, hour_index, *, force: bool = False
     out.append(decode_governance(settings, client, store, force=force))
     if titles:
         out.append(fetch_titles(settings, client, store, retry_failed=retry_titles))
+    out.append(fetch_batches(settings, client, store, force=force))
     out.append(build_actions(settings, store, force=force))
     out.append(build_proposals(settings, store, force=force))
     out.append(build_incidents(settings, client, store, force=force))

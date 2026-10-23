@@ -4,11 +4,14 @@ transactions (R13), classified by who made them."""
 
 import dataclasses
 import datetime as dt
+import hashlib
 import json
+import time
 
 import pytest
 from eth_abi import encode
 
+from ch1runs import governance
 from ch1runs.abi import AAVE_EXECUTION_ACTION, parse_event, selector
 from ch1runs.comet import R06, R06_CONFIG, R06_CONFIG_SCHEMA, R06_SCHEMA
 from ch1runs.config import Incident, Source, _load_incidents
@@ -17,6 +20,7 @@ from ch1runs.governance import (
     AAVE_V3_CORE,
     AAVE_V3_PAYLOADS,
     COMPOUND,
+    FORWARD,
     PAUSE_CALLS,
     R18_ACTIONS,
     R18_EVENTS,
@@ -25,12 +29,21 @@ from ch1runs.governance import (
     R18_PROPOSALS,
     STARGUARD,
     TITLES,
+    TITLES_SCHEMA,
+    IpfsError,
+    IpfsReader,
+    _pause_row,
     _table,
+    _varint,
     build_governance,
+    build_proposals,
+    decode_multisend,
     description_title,
     fetch_titles,
     ipfs_cid,
     ipfs_title,
+    unixfs_block,
+    unixfs_file,
 )
 from ch1runs.qa_sources import qa_governance
 from ch1runs.rpc import AllowanceExhausted
@@ -47,11 +60,21 @@ PAUSE = "0xbe286431454714f511008713973d3b053a2d38f3"
 STAR = "0x6605aa120fe8b656482903e7757babf56947e45e"
 COUNCIL = "0x47c71dfeb55ebaa431ae3fbf99ea50e0d3d30fa8"
 REGISTRY = "0x6593c7de001fc8542bb1703532ee1e5aa0d458fd"
+MULTISEND = "0x40a2accbd92bca938b02010e17a5b8929b49130d"  # Safe's MultiSendCallOnly 1.3.0
+PROXY_ADMIN = "0x1ec63b5883c3481134fd50d5daebc83ecd2e8779"  # Compound's CometProxyAdmin
 GUARDIAN = "0x2cfe3ec4d5a6811f4b8067f0de7e47dfa938aa30"
 SPELL, ACTION, STAR_PAYLOAD = "0x" + "5e" * 20, "0x" + "ac" * 20, "0x" + "57" * 20
 EOA, OTHER = "0x" + "e0" * 20, "0x" + "0e" * 20
 USDC, WETH = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48", "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
-IPFS = "0x" + "1c" * 32
+DOC = b'{"title": "Raise USDC kink on Core"}'  # the proposal's IPFS document
+
+
+def digest(body):
+    """The on-chain ipfsHash of a one-block document: the SHA-256 of its dag-pb block."""
+    return "0x" + hashlib.sha256(unixfs_block(body)).hexdigest()
+
+
+IPFS = digest(DOC)
 
 
 def ev(declarations, name):
@@ -62,6 +85,13 @@ def t(x):
     return "0x" + word(x)
 
 
+def multisend(calls):
+    """The input of multiSend(bytes) for calls [(to, data)]: each packed as operation, to, value, length, data."""
+    packed = b"".join(b"\x00" + bytes.fromhex(to[2:]) + (0).to_bytes(32, "big") + len(data).to_bytes(32, "big") + data
+                      for to, data in calls)
+    return "0x" + (selector("multiSend(bytes)") + encode(["bytes"], [packed])).hex()
+
+
 def tx(n):
     return "0x" + f"{n:064x}"
 
@@ -69,16 +99,16 @@ def tx(n):
 class Client(FakeClient):
     """The fake chain, answering eth_getTransactionByHash for the transactions it knows."""
 
-    def __init__(self, chain, txs):
+    def __init__(self, chain, txs, inputs=None):
         super().__init__(chain)
-        self.txs = txs
+        self.txs, self.inputs = txs, inputs or {}
 
     def batch(self, requests, *, allow_null=False):
         out = []
         for method, params in requests:
             assert method == "eth_getTransactionByHash"
             block = self.txs.get(params[0])
-            out.append({"blockNumber": hex(block)} if block else None)
+            out.append({"blockNumber": hex(block), "input": self.inputs.get(params[0], "0x")} if block else None)
         return out
 
 
@@ -101,7 +131,8 @@ def world(settings, store, *, unknown_rate=False, incidents=None):
                                  "pq": (1, 7), "pexec": (2, 8), "council": (1, 9), "oracle": (1, 11),
                                  "deploy": (1, 3), "guardian": (2, 3), "bravo": (1, 4), "bravo_q": (1, 12),
                                  "bravo_x": (2, 13), "plot": (1, 14), "cast": (2, 15), "splot": (2, 16),
-                                 "sexec": (3, 1), "unknown": (2, 20), "pause": (2, 21)}.items()}
+                                 "sexec": (3, 1), "unknown": (2, 20), "pause": (2, 21), "batch": (2, 5),
+                                 "admin": (1, 10)}.items()}
     pc_created, pc_queued, pc_exec = (ev(AAVE_V3_PAYLOADS, n) for n in ("PayloadCreated", "PayloadQueued",
                                                                          "PayloadExecuted"))
     created, queued, executed, sent = (ev(AAVE_V3_CORE, n) for n in ("ProposalCreated", "ProposalQueued",
@@ -140,7 +171,9 @@ def world(settings, store, *, unknown_rate=False, incidents=None):
                 "0x" + "22" * 32 + word(chain.timestamp(b["splot"]) + 86400), tx=tx(9)),
         raw_log(b["sexec"], 9, STAR, [s_exec.topic0, t(STAR_PAYLOAD)], "0x", tx=tx(16)),
     ]
-    client = Client(chain, {tx(14): b["deploy"]})
+    exec_tx = selector("execTransaction(address,uint256,bytes,uint8,uint256,uint256,uint256,address,address,bytes)")
+    client = Client(chain, {tx(14): b["deploy"], tx(22): b["batch"]},
+                    {tx(22): multisend([(COUNCIL, exec_tx + b"\x01" * 40), (COUNCIL, exec_tx + b"\x02" * 40)])})
     client.logs = logs
     client.register(SPELL, selector("description()"),
                     lambda a, blk_: encode(["string"], ["2024-03-02 MakerDAO Executive Spell"]))
@@ -156,6 +189,7 @@ def world(settings, store, *, unknown_rate=False, incidents=None):
         (tx(15), b["cast"], "sparklend", USDC, "ReserveFrozen", "frozen", EOA, SPELL),
         (tx(16), b["sexec"], "sparklend", WETH, "SupplyCapChanged", "supply_cap", EOA, OTHER),
         (tx(17), b["guardian"], "aave_core", WETH, "ReserveFrozen", "frozen", EOA, GUARDIAN),
+        (tx(22), b["batch"], "aave_core", USDC, "RateDataUpdate", "variable_rate_slope1", EOA, MULTISEND),
     ]
     if unknown_rate:
         changes.append((tx(19), b["unknown"], "aave_core", WETH, "RateDataUpdate", "base_variable_borrow_rate", EOA,
@@ -173,7 +207,10 @@ def world(settings, store, *, unknown_rate=False, incidents=None):
         by_market.setdefault(r["market"], []).append(r)
     for m, rows in by_market.items():
         store.write(table(rows, R04_SCHEMA), store.partition(R04, market=m, month="2024-03"), name="R04")
-    store.write(table([{**common(tx(18), b["bravo_x"], "comet_usdc", "0x" + "c3" * 20, "SetSupplyKink"),
+    store.write(table([{**common(tx(21), b["admin"], "comet_usdc", "0x" + "c3" * 20, "AdminChanged"),
+                        "contract_role": "comet", "parameter": "admin",
+                        "args_json": json.dumps({"newAdmin": PROXY_ADMIN, "previousAdmin": "0x" + "00" * 20})},
+                       {**common(tx(18), b["bravo_x"], "comet_usdc", "0x" + "c3" * 20, "SetSupplyKink"),
                         "contract_role": "configurator", "parameter": "supply_kink", "args_json": "{}"}],
                       R06_CONFIG_SCHEMA), store.partition(R06_CONFIG, market="comet_usdc", month="2024-03"),
                 name="R06_config")
@@ -181,7 +218,7 @@ def world(settings, store, *, unknown_rate=False, incidents=None):
                         "supply_paused": True}], R06_SCHEMA),
                 store.partition(R06, market="comet_usdc", month="2024-03"), name="R06")
     meta = [(h, block, f, to) for h, block, _m, _a, _e, _p, f, to in changes] + [
-        (tx(18), b["bravo_x"], EOA, BRAVO), (tx(20), b["pause"], EOA, OTHER)]
+        (tx(18), b["bravo_x"], EOA, BRAVO), (tx(20), b["pause"], EOA, OTHER), (tx(21), b["admin"], EOA, PROXY_ADMIN)]
     store.write(table([{"block_number": block, "block_timestamp": chain.timestamp(block), "transaction_index": 1,
                         "transaction_hash": h, "from_address": f, "to_address": to, "selector": "0x12345678",
                         "value_wei": 0, "gas_limit": 1, "effective_gas_price": 1, "base_fee_per_gas": 1, "gas_used": 1,
@@ -211,9 +248,46 @@ class FakeHttp:
         self.body = body
         self.urls = []
 
-    def get(self, url):
+    def get(self, url, params=None):
         self.urls.append(url)
         return type("R", (), {"content": self.body})()
+
+
+class Resp:
+    def __init__(self, status, content=b"", headers=None):
+        self.status_code, self.content, self.headers = status, content, headers or {}
+
+
+class Gateway:
+    """A fake IPFS gateway with these documents: each sent as the file (`mode="file"`), as its block (`"raw"`) or as
+    other bytes (`"wrong"`); 404 for any other CID. `answer(n)` may replace the n-th answer (a Resp) or raise."""
+
+    def __init__(self, docs, mode="file", answer=None):
+        self.docs = {ipfs_cid(digest(b)): b for b in docs}
+        self.mode, self.answer, self.urls = mode, answer, []
+
+    def get(self, url, params=None):
+        self.urls.append(url)
+        if self.answer and (r := self.answer(len(self.urls))) is not None:
+            return r
+        body = self.docs.get(url.rsplit("/", 1)[1])
+        if body is None:
+            return Resp(404)
+        return Resp(200, {"file": body, "raw": unixfs_block(body), "wrong": body + b" "}[self.mode])
+
+
+class Web:
+    """Several fake gateways, by host."""
+
+    def __init__(self, **gateways):
+        self.gateways = gateways
+
+    def get(self, url, params=None):
+        return self.gateways[url.split("/")[2]].get(url, params)
+
+
+def fast(monkeypatch):
+    monkeypatch.setattr(governance, "IPFS_PER_SECOND", 1000.0)  # no pacing in tests
 
 
 def test_helpers():
@@ -224,6 +298,77 @@ def test_helpers():
     assert ipfs_title(b"---\ntitle: Freeze CRV\nauthor: y\n---\nbody") == "Freeze CRV"
     assert ipfs_title(b"not json") is None
     assert description_title("\n\n# Title one\nbody") == "Title one"
+
+
+def test_documents_are_encoded_as_ipfs_encodes_them():
+    # the CIDs that `ipfs add` gives these files (IPFS's own examples)
+    assert ipfs_cid(digest(b"hello world\n")) == "QmT78zSuBmuS4z925WZfrqQ1qHaJ56DQaTfyMUF7F8ff5o"
+    assert ipfs_cid(digest(b"")) == "QmbFMke1KXqnYyBBWxB74N4c5SBnJMVAiMNRcGu6x1AwQH"
+    # Aave v3 proposal 300 (Ethereum): its ipfsHash on chain, and the CID of its text in BGD's governance cache
+    assert ipfs_cid("0x2ca79386fa0a3522378c246e869033e49c153e99b23d4519a3f90e8efef9e191") == \
+        "QmRLxrTbNk91gQQv65DDJsCkXNbuBQJwUfLaGxFekg8Ezk"
+    assert unixfs_file(unixfs_block(b"abc")) == (b"abc", [])
+    assert governance._cid_text(b"\x00" * 32, True).startswith("bafkrei")  # CIDv1, raw, SHA-256, base32
+    with pytest.raises(ValueError, match="not a file"):
+        unixfs_file(b"\x0a\x02\x08\x01")  # a directory
+
+
+def test_the_reader_keeps_only_bytes_that_match_the_hash(monkeypatch):
+    fast(monkeypatch)
+    one, two = b'{"title": "One"}', b"---\ntitle: Two\n---\nbody"
+    web = Web(**{"a.example": Gateway([one, two], "wrong"), "b.example": Gateway([one], "raw"),
+                 "c.example": Gateway([one, two])})
+    reader = IpfsReader(web, ["https://a.example/ipfs/", "https://b.example/ipfs", "https://c.example/ipfs/"])
+    assert reader.document(bytes.fromhex(digest(one)[2:])) == one  # a sends other bytes; b's block matches
+    assert reader.document(bytes.fromhex(digest(two)[2:])) == two  # b has none; c sends the file, which matches
+    assert reader.served == {"b.example": 1, "c.example": 1}
+    with pytest.raises(IpfsError, match=r"^a\.example HTTP 404; b\.example HTTP 404; c\.example HTTP 404$"):
+        reader.document(bytes.fromhex(digest(b"three")[2:]))
+
+    def down(n):
+        raise TimeoutError
+
+    reader = IpfsReader(Web(**{"a.example": Gateway([one], answer=down), "b.example": Gateway([one], "wrong")}),
+                        ["https://a.example/ipfs/", "https://b.example/ipfs/"])
+    with pytest.raises(IpfsError, match=r"^a\.example TimeoutError; b\.example sent bytes that do not match"):
+        reader.document(bytes.fromhex(digest(one)[2:]))
+
+
+def test_the_reader_joins_a_file_of_several_blocks(monkeypatch):
+    fast(monkeypatch)
+    leaf1, leaf2 = unixfs_block(b"first half, "), b"second half"  # a dag-pb leaf, and a raw one (CIDv1)
+    d1, d2 = hashlib.sha256(leaf1).digest(), hashlib.sha256(leaf2).digest()
+
+    def link(cid, size):
+        body = b"\x0a" + _varint(len(cid)) + cid + b"\x12\x00\x18" + _varint(size)
+        return b"\x12" + _varint(len(body)) + body
+
+    data = b"\x08\x02\x18" + _varint(23) + b"\x20" + _varint(12) + b"\x20" + _varint(11)
+    root = link(b"\x12\x20" + d1, len(leaf1)) + link(b"\x01\x55\x12\x20" + d2, len(leaf2)) + \
+        b"\x0a" + _varint(len(data)) + data
+    d0 = hashlib.sha256(root).digest()
+    blocks = {governance._cid_text(d0, False): root, governance._cid_text(d1, False): leaf1,
+              governance._cid_text(d2, True): leaf2}
+
+    class Blocks:
+        def get(self, url, params=None):
+            assert params == {"format": "raw"}
+            block = blocks.get(url.rsplit("/", 1)[1])
+            return Resp(200, block) if block else Resp(404)
+
+    assert IpfsReader(Blocks(), ["https://blocks.example/ipfs/"]).document(d0) == b"first half, second half"
+
+
+def test_the_reader_rests_a_gateway_that_asks_for_fewer_requests(monkeypatch):
+    fast(monkeypatch)
+    one = b'{"title": "One"}'
+    busy = Gateway([one], answer=lambda n: Resp(429, headers={"retry-after": "0"}) if n == 1 else None)
+    assert IpfsReader(busy, ["https://busy.example/ipfs/"]).document(bytes.fromhex(digest(one)[2:])) == one
+    assert len(busy.urls) == 2
+    always = Gateway([one], answer=lambda n: Resp(429, headers={"retry-after": "0"}))
+    with pytest.raises(IpfsError, match="HTTP 429"):
+        IpfsReader(always, ["https://busy.example/ipfs/"]).document(bytes.fromhex(digest(one)[2:]))
+    assert len(always.urls) == 3  # asked three times, then left
 
 
 def test_governance_offline(settings, store):
@@ -239,7 +384,7 @@ def test_governance_offline(settings, store):
 
     http = FakeHttp(b'{"title": "Raise USDC kink on Core"}')
     assert fetch_titles(s, client, store, http)["ok"] == 2  # the proposal's IPFS document and the spell's description
-    assert http.urls == ["https://ipfs.io/ipfs/" + ipfs_cid(IPFS)]
+    assert http.urls == ["https://trustless-gateway.link/ipfs/" + ipfs_cid(IPFS)]
     out = build_governance(s, client, store, hidx, titles=False)
     assert [o["status"] for o in out if o["step"] == "proposals"] == ["built"]
 
@@ -264,7 +409,10 @@ def test_governance_offline(settings, store):
     assert caller == {tx(11): ("vote", "aave_v3_payloads_controller"), tx(12): ("steward", None),
                       tx(13): ("risk_oracle", None), tx(14): ("deployer", None), tx(15): ("vote", "sky_pause"),
                       tx(16): ("vote", "spark_starguard"), tx(17): ("guardian", None),
-                      tx(18): ("vote", "compound_governor_bravo"), tx(20): ("unknown", None)}
+                      tx(18): ("vote", "compound_governor_bravo"), tx(20): ("unknown", None),
+                      tx(21): ("deployer", None), tx(22): ("steward", None)}
+    assert actions[tx(22)]["inner_targets"] == [COUNCIL] and "multi_send_call_only_1_3_0" in actions[tx(22)]["evidence"]
+    assert "admin contract" in actions[tx(21)]["evidence"]
     assert actions[tx(12)]["actor"].startswith("Aave Risk Council")
     assert actions[tx(18)]["rate_change"] and actions[tx(13)]["rate_change"] and not actions[tx(12)]["rate_change"]
     assert actions[tx(20)]["events"] == ["PauseAction"]
@@ -273,7 +421,7 @@ def test_governance_offline(settings, store):
     assert inc[0]["first_tx_block"] == b["deploy"] and len(inc[0]["sources"]) == 2
     assert qa_governance(s, store, hidx)
     report = json.loads((s.reports_dir / "qa" / "chunk6_governance.json").read_text())
-    assert check(report, "rate parameters")["detail"].startswith("0 of 3 rate changes")
+    assert check(report, "rate parameters")["detail"].startswith("0 of 4 rate changes")
     assert report["tables"]["Unidentified callers"][0]["target"] == OTHER
     assert all(o["status"] == "skipped (complete)" for o in build_governance(s, client, store, hidx, titles=False))
 
@@ -323,43 +471,117 @@ def test_incident_rules(settings):
 
 
 def _proposals(store, n):
+    docs = [b'{"title": "Proposal %d"}' % i for i in range(n)]
     rows = [{"protocol": "aave", "contract_key": "aave_v3_governance", "contract": CORE, "block_number": 100 + i,
              "block_time_utc": dt.datetime(2024, 3, 1, tzinfo=dt.UTC), "transaction_hash": f"0x{i:064x}",
              "transaction_index": 0, "log_index": 0, "event": "ProposalCreated", "item_kind": "proposal",
-             "item_id": str(i), "ipfs_hash": f"0x{i + 1:064x}"} for i in range(n)]
+             "item_id": str(i), "ipfs_hash": digest(docs[i])} for i in range(n)]
     store.write(_table(rows, R18_EVENTS_SCHEMA), store.partition(R18_EVENTS), name="R18_governance_events")
+    return docs
 
 
-def test_titles_leave_a_failing_gateway_and_keep_what_they_fetched(settings, store):
-    s = dataclasses.replace(settings, governance=dataclasses.replace(settings.governance,
-                                                                     ipfs_gateway="https://gw.example/ipfs/"))
-    _proposals(store, 25)
+def _one_gateway(settings):
+    return dataclasses.replace(settings, governance=dataclasses.replace(settings.governance,
+                                                                        ipfs_gateways=("https://gw.example/ipfs/",)))
 
-    class Down:
-        calls = 0
 
-        def get(self, url):
-            Down.calls += 1
-            raise RuntimeError("gateway down")
+def test_titles_leave_failing_gateways_and_keep_what_they_fetched(settings, store, monkeypatch):
+    fast(monkeypatch)
+    monkeypatch.setattr(governance, "IPFS_WORKERS", 1)  # one at a time, so that the count is known
+    s, docs = _one_gateway(settings), _proposals(store, 40)
 
-    out = fetch_titles(s, None, store, Down())
-    assert out["ipfs_gave_up"] and Down.calls == 10  # ten failures in a row, then the gateway is left alone
+    def down(n):
+        time.sleep(0.01)
+        raise ConnectionError("gateway down")
+
+    out = fetch_titles(s, None, store, Gateway(docs, answer=down))
     titles = store.read(store.file(*TITLES)).to_pylist()
-    assert len(titles) == 10 and {t["status"] for t in titles} == {"failed: RuntimeError"}
-    assert fetch_titles(s, None, store, FakeHttp(b'{"title": "T"}'))["ok"] == 15  # the ones not tried
-    assert fetch_titles(s, None, store, FakeHttp(b'{"title": "T"}'), retry_failed=True)["ok"] == 10
-    assert {t["status"] for t in store.read(store.file(*TITLES)).to_pylist()} == {"ok"}
+    assert out["ipfs_gave_up"] and 25 <= len(titles) <= 27 and out["failed"] == len(titles)
+    assert {t["status"] for t in titles} == {"failed: gw.example ConnectionError"}
+    monkeypatch.setattr(governance, "IPFS_WORKERS", 4)
+    out = fetch_titles(s, None, store, Gateway(docs))
+    assert out["ok"] == 40 - len(titles) and out["served_by"] == {"gw.example": 40 - len(titles)}  # those not tried
+    assert fetch_titles(s, None, store, Gateway(docs, "raw"), retry_failed=True)["ok"] == len(titles)
+    final = store.read(store.file(*TITLES)).to_pylist()
+    assert {t["status"] for t in final} == {"ok"} and {t["title"] for t in final} == {f"Proposal {i}" for i in range(40)}
+    assert fetch_titles(s, None, store, Gateway(docs)) == {"step": "titles", "status": "skipped (complete)"}
 
-    class RunsOut:
-        calls = 0
 
-        def get(self, url):
-            RunsOut.calls += 1
-            if RunsOut.calls > 3:
-                raise AllowanceExhausted("HTTP 402", code=402)
-            return type("R", (), {"content": b'{"title": "U"}'})()
+def test_titles_are_kept_when_a_run_stops(settings, store, monkeypatch):
+    fast(monkeypatch)
+    monkeypatch.setattr(governance, "IPFS_WORKERS", 1)
+    s, docs = _one_gateway(settings), _proposals(store, 10)
 
-    store.file(*TITLES).unlink()
+    def runs_out(n):
+        if n > 3:
+            raise AllowanceExhausted("HTTP 402", code=402)  # not an Exception, as an interrupt is not
+
     with pytest.raises(AllowanceExhausted):
-        fetch_titles(s, None, store, RunsOut())
-    assert [t["title"] for t in store.read(store.file(*TITLES)).to_pylist()] == ["U"] * 3  # kept when stopped
+        fetch_titles(s, None, store, Gateway(docs, answer=runs_out))
+    titles = store.read(store.file(*TITLES)).to_pylist()
+    assert len(titles) == 3 and {t["status"] for t in titles} == {"ok"}  # kept when stopped
+
+
+def test_aave_v2_proposals_are_linked_to_the_payloads_they_forwarded(settings, store):
+    """Governance v2.5 (November 2023 to January 2024): a v2 proposal forwards its payloads by its own calls, or by
+    a payload contract's; on Ethereum the payload is queued in the transaction that executes the proposal."""
+    poly = "0x401b5d0294e23637c18fcc38b1bca814cda2637c"  # Polygon's payloads controller
+
+    def fwd(chain, controller, payload):
+        return "0x" + encode(["uint256", "uint8", "address", "uint40"], [chain, 1, controller, payload]).hex()
+
+    def row(key, event, kind, item, n, block, **kw):
+        return {"protocol": "aave", "contract_key": key, "contract": CORE, "block_number": block,
+                "block_time_utc": dt.datetime(2023, 11, 1, tzinfo=dt.UTC) + dt.timedelta(hours=block),
+                "transaction_hash": tx(n), "transaction_index": 0, "log_index": block, "event": event,
+                "item_kind": kind, "item_id": item, **kw}
+
+    own = json.dumps({"targets": [CORE, CORE], "signatures": [FORWARD, ""],
+                      "calldatas": [fwd(1, PC, 7), "0x" + selector(FORWARD).hex() + fwd(137, poly, 3)[2:]]})
+    nested = json.dumps({"targets": [OTHER], "signatures": ["execute()"], "calldatas": ["0x"]})
+    v2, pc = "aave_v2_governance", "aave_v3_payloads_controller"
+    rows = [row(v2, "ProposalCreated", "proposal", "356", 31, 1, args_json=own, ipfs_hash=IPFS),
+            *[row(v2, "ProposalCreated", "proposal", p, 31 + i, 1 + i, args_json=nested)
+              for i, p in enumerate(("416", "417", "418"), start=1)],
+            *[row(pc, "PayloadCreated", "payload", p, 35 + i, 5 + i) for i, p in enumerate(("7", "8", "9"))],
+            row(v2, "ProposalExecuted", "proposal", "356", 40, 10), row(pc, "PayloadQueued", "payload", "7", 40, 10),
+            row(v2, "ProposalExecuted", "proposal", "416", 41, 11), row(pc, "PayloadQueued", "payload", "8", 41, 11),
+            row(v2, "ProposalExecuted", "proposal", "417", 42, 12), row(v2, "ProposalExecuted", "proposal", "418", 42, 12),
+            row(pc, "PayloadQueued", "payload", "9", 42, 12)]
+    store.write(_table(rows, R18_EVENTS_SCHEMA), store.partition(R18_EVENTS), name="R18_governance_events")
+    store.write(_table([{"key": f"ipfs:{IPFS}", "title": "Forward payload 7", "status": "ok",
+                         "fetched_utc": dt.datetime(2026, 10, 23, tzinfo=dt.UTC)}], TITLES_SCHEMA),
+                store.file(*TITLES), name="source_governance_titles")
+    assert build_proposals(settings, store)["status"] == "built"
+    props = {(p["governor"], p["id"]): p for p in store.read(store.partition(R18_PROPOSALS)).to_pylist()}
+    assert props[(v2, "356")]["linked"] == [f"payload 137:{poly}:3", f"payload 1:{PC}:7"]  # both its calls
+    assert (props[(pc, "7")]["linked"], props[(pc, "7")]["title"]) == (["v2 proposal 356"], "Forward payload 7")
+    assert props[(pc, "8")]["linked"] == ["v2 proposal 416"]  # by the transaction that queued it
+    assert props[(v2, "416")]["linked"] == [f"payload 1:{PC}:8"]
+    assert props[(pc, "9")]["linked"] == []  # two proposals executed in that transaction: neither is taken
+
+
+def test_a_spell_call_with_dirty_padding_still_gives_its_time():
+    """As 36 of the real pause notes from August 2022: the spell's call data pads its 4-byte inner `fax`
+    (execute()) with bytes of code, not zeros. A strict ABI decoder refuses it; the head's words still hold."""
+    from eth_abi import decode as abi_decode
+
+    eta, tag = 1_700_000_000, b"\x22" * 32
+    head = encode(["address", "bytes32", "uint256", "uint256"], [ACTION, tag, 128, eta])
+    junk = bytes.fromhex("5234801561001057600080fd5b506004361061008857600035600035")[:28]  # code, where 0s belong
+    inner = (4).to_bytes(32, "big") + selector("execute()") + junk
+    fax = selector(PAUSE_CALLS["plot"]) + head + inner
+    with pytest.raises(Exception, match=r"[Pp]adding"):
+        abi_decode(["address", "bytes32", "bytes", "uint256"], fax[4:])
+    topic0 = "0x" + selector(PAUSE_CALLS["plot"]).hex() + "00" * 28
+    row = _pause_row({}, "plot", [topic0, t(SPELL), t(ACTION), "0x" + tag.hex()],
+                     "0x" + encode(["uint256", "bytes"], [0, fax]).hex())
+    assert row["eta_utc"] == eta and row["item_id"] == SPELL and row["spell_action"] == ACTION
+    assert json.loads(row["args_json"])["tag"] == "0x" + tag.hex()
+
+
+def test_multisend_calls_are_read():
+    calls = decode_multisend(multisend([(COUNCIL, b"\x6a\x76\x12\x02" + b"\x00" * 8), (GUARDIAN, b"")]))
+    assert [(c["to"], c["selector"], c["operation"]) for c in calls] == [(COUNCIL, "0x6a761202", 0), (GUARDIAN, None, 0)]
+    assert decode_multisend("0x12345678") is None
+    assert decode_multisend(multisend([(COUNCIL, b"\x01\x02")])[:-24]) is None  # cut into the call itself

@@ -280,7 +280,8 @@ class GovernanceConfig:
 
     contracts: dict[str, str]  # key -> address
     actors: tuple[Actor, ...]
-    ipfs_gateway: str | None = None
+    ipfs_gateways: tuple[str, ...] = ()  # tried in turn for each IPFS document
+    batchers: dict[str, str] = field(default_factory=dict)  # address -> label: contracts that batch others' calls
 
 
 @dataclass(frozen=True)
@@ -304,6 +305,31 @@ class Incident:
     assets: tuple[str, ...] = ()
     episode: str | None = None
     note: str = ""
+
+
+LABEL_TYPES = ("plain", "safe", "erc4337_account", "eip7702_delegated", "proxy_wallet", "vault", "treasury",
+               "exchange", "d3m", "liquidity_layer", "contract")
+
+
+@dataclass(frozen=True)
+class ManualLabel:
+    address: str
+    type: str
+    detail: str
+    source: str
+
+
+@dataclass(frozen=True)
+class LabelsConfig:
+    """Wallet labels (R15, chunk 6): the registries and lists that name contract wallets (config/labels.yaml)."""
+
+    safe_singletons: dict[str, str]   # singleton address -> Safe version
+    entry_points: dict[str, str]      # EntryPoint address -> version
+    dsproxy_factory: str | None
+    instadapp_list: str | None
+    manual: tuple[ManualLabel, ...] = ()
+    per_call: int = 380
+    per_call_override: int = 1000
 
 
 @dataclass(frozen=True)
@@ -333,6 +359,7 @@ class Settings:
     issuance: tuple[IssuanceToken, ...] = ()
     governance: GovernanceConfig | None = None
     incidents: tuple[Incident, ...] = ()
+    labels: LabelsConfig | None = None
 
     @property
     def index_start(self) -> dt.date:
@@ -556,8 +583,46 @@ def _load_governance(raw: dict[str, Any]) -> GovernanceConfig:
     twice = [a for a, n in seen.items() if n > 1]
     if twice:
         raise SystemExit(f"config/governance.yaml: {twice[0][0]} is listed twice")
-    gateway = str(raw.get("ipfs_gateway") or "").strip() or None
-    return GovernanceConfig(contracts, tuple(actors), gateway)
+    gateways = raw.get("ipfs_gateways") or ([raw["ipfs_gateway"]] if raw.get("ipfs_gateway") else [])
+    gateways = tuple(str(g).strip() for g in gateways if str(g).strip())
+    batchers = {_checked_address(v, f"config/governance.yaml batchers.{k}"): str(k)
+                for k, v in (raw.get("batchers") or {}).items()}
+    return GovernanceConfig(contracts, tuple(actors), gateways, batchers)
+
+
+def _load_labels(raw: dict[str, Any]) -> LabelsConfig:
+    """config/labels.yaml."""
+    where = "config/labels.yaml"
+    singletons: dict[str, str] = {}
+    for version, addresses in (raw.get("safe_singletons") or {}).items():
+        for a in addresses if isinstance(addresses, list) else [addresses]:
+            singletons[_checked_address(a, f"{where} safe_singletons.{version}")] = str(version)
+    entry_points = {_checked_address(a, f"{where} entry_points.{v}"): str(v)
+                    for v, a in (raw.get("entry_points") or {}).items()}
+    manual = []
+    for i, m in enumerate(raw.get("manual") or ()):
+        at = f"{where} manual[{i}]"
+        if m.get("type") not in LABEL_TYPES:
+            raise SystemExit(f"{at}: type must be one of {', '.join(LABEL_TYPES)}")
+        if not m.get("source"):
+            raise SystemExit(f"{at}: give the source checked")
+        manual.append(ManualLabel(_checked_address(m["address"], at), str(m["type"]),
+                                  " ".join(str(m.get("detail", "")).split()), " ".join(str(m["source"]).split())))
+    twice = [a for a, n in Counter(m.address for m in manual).items() if n > 1]
+    if twice:
+        raise SystemExit(f"{where}: {twice[0]} is labelled twice by hand")
+    probe = raw.get("probe") or {}
+    per_call, per_override = int(probe.get("per_call", 380)), int(probe.get("per_call_override", 1000))
+    if not 1 <= per_call <= 383:
+        raise SystemExit(f"{where}: probe.per_call must be 1 to 383 (EIP-170 caps a create call's answer)")
+    if not 1 <= per_override <= 1500:
+        raise SystemExit(f"{where}: probe.per_call_override must be 1 to 1500")
+
+    def optional(key):
+        return _checked_address(raw[key], f"{where} {key}") if raw.get(key) else None
+
+    return LabelsConfig(singletons, entry_points, optional("dsproxy_factory"), optional("instadapp_list"),
+                        tuple(manual), per_call, per_override)
 
 
 def _load_incidents(raw: dict[str, Any], episodes: tuple[Episode, ...],
@@ -691,6 +756,7 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
                   if (cfg_dir / "governance.yaml").is_file() else None)
     incidents = (_load_incidents(_read_yaml(cfg_dir / "incidents.yaml"), episodes, set(markets) | set(comets))
                  if (cfg_dir / "incidents.yaml").is_file() else ())
+    labels = _load_labels(_read_yaml(cfg_dir / "labels.yaml")) if (cfg_dir / "labels.yaml").is_file() else None
 
     data_dir = Path(os.environ.get("CH1RUNS_DATA_DIR") or root_path / "data").expanduser().resolve()
     reports_dir = Path(os.environ.get("CH1RUNS_REPORTS_DIR") or root_path / "reports").expanduser().resolve()
@@ -720,4 +786,5 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         issuance=issuance,
         governance=governance,
         incidents=incidents,
+        labels=labels,
     )

@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 5, R12's issuance, R13, R18 and R19 of chunk 6, and chunk 7)
+# Data dictionary (chunks 1 to 5, R12's issuance, R13, R15, R18 and R19 of chunk 6, and chunk 7)
 
-Every table built by version 0.6.1, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.6.2, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -784,6 +784,82 @@ and the `first` 20: block, log index, transaction, address), `days`, `days_beyon
 apart), `day_differences`, `sample_pool` and `sampled` (the transactions compared field by field with the
 endpoint) and `rpc_host`.
 
+## R15: wallet labels (chunk 6, 0.6.2)
+
+Built by `ch1runs labels` for every wallet that held a position in the studied markets: each owner in the
+ledger (D1) and each account whose Compound v3 position an R06 event moves (Supply's `dst`, Withdraw's `src`, both
+ends of Transfer and TransferCollateral, SupplyCollateral's `dst`, WithdrawCollateral's `src`, the absorbed
+borrower). Code is read with a deployless eth_call, which returns each address's EXTCODEHASH and the first 32 bytes
+of its code (docs/pipeline.md). A code hash is `0x00…00` for an address with no account, and the hash of empty code
+(`0xc5d2…a470`) for an account without code; both mean no code.
+
+### `raw/R15_universe/part-0.parquet`
+
+One row per wallet · key `address`. Columns: `address`, `first_block` and `last_block` (its first and last event
+in D1 or R06), `events` (int64: rows in D1 and R06), `markets` (list), `treasury_of` (list of the markets whose
+treasury mints it received, D1's channel `treasury_mint`).
+
+### `raw/R15_code_probes/month=YYYY-MM/part-0.parquet`
+
+The code at the month's start T, at B(T), for every wallet whose span covers it (from the month of its first event
+to the month after its last) · key (`address`). Columns: `address`, `block_number`, `code_hash`, `first_word` (both
+null if the read failed). Manifest `params`: `block`, `boundary_utc`, `addresses`, `addresses_sha256`, `failed`,
+`mode` (`create` or `override`), `rpc_host`.
+
+### `raw/R15_code_changes/month=YYYY-MM/part-0.parquet`
+
+Each change of code found between the month's start and the next month's · key (`address`, `first_new_block`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `address` | string | |
+| `last_old_block`, `first_new_block` | int64 | The last block read with the old code and the first read with the new one: the change lies in between (post-state of each block) |
+| `old_hash`, `old_word`, `new_hash`, `new_word` | string | The code before and after |
+| `precision` | string | `day`: located by the day starts of the month; `event`: further, between two of the wallet's events that day |
+| `events_that_day` | int32 | The wallet's events between the two day starts |
+
+Manifest `params`: `changed` (wallets whose code differed at the two month starts), `changes`, `failed`,
+`probe_calls`.
+
+### `raw/R15_interface_probes/part-0.parquet`
+
+What each stretch of contract code answered, asked once at the last block it was read with that code (Multicall3) ·
+key (`address`, `code_hash`). Columns: `address`, `code_hash`, `block_number`, `safe_version` (VERSION(), when it
+is a Safe version), `safe_threshold` (getThreshold()), `master_copy` (masterCopy()), `entry_point`
+(entryPoint()), `vault_asset` (asset(), when totalAssets() also answers), `is_dsproxy` (DSProxyFactory.isProxy),
+`dsa_id` (InstaList.accountID; null when 0), `answers_json` (each call's success and return data).
+
+### `raw/R15_probe_check/part-0.parquet`
+
+Probes compared with eth_getCode: the 20 month-start probes with code and the 20 without whose SHA-256 of
+address and block is smallest, and up to two changes a month (their first block with the new code). Columns:
+`address`, `block_number`, `code_hash`, `first_word`, `get_code_hash`, `get_code_word` (from eth_getCode's code),
+`agrees` (bool).
+
+### `raw/R15_wallet_labels/part-0.parquet`
+
+One row per wallet and stretch of time with one label · key (`address`, `interval`). A wallet's events lie
+between its first row's `observed_from_block` and its last row's `valid_to_block`; the label at block b is the
+row with `valid_from_block` ≤ b ≤ `valid_to_block` (`valid_from_block` null for the first row).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `address`, `interval` | string, int32 | `interval` counts the wallet's stretches from 0 |
+| `valid_from_block` | int64 | The first block the label can hold from: one after the last block read with the code before (null for the first stretch, held since before the first read) |
+| `observed_from_block` | int64 | The first block read with this code |
+| `valid_to_block`, `still_valid` | int64, bool | The last block of the stretch; for the last one, the last block read, with `still_valid` true |
+| `valid_from_utc`, `valid_to_utc` | timestamp | The hours (R01) of those blocks |
+| `from_precision` | string | `first_read`, `day` or `event` (R15_code_changes) |
+| `is_contract` | bool | Code that is not an EIP-7702 designator |
+| `type` | string | `plain` (no code), `eip7702_delegated`, `safe`, `erc4337_account`, `proxy_wallet` (DSProxy, Instadapp DSA), `vault` (ERC-4626), `treasury` (a market's treasury), `d3m`, `liquidity_layer`, `contract` (code of no kind named here), or a hand-checked type such as `exchange` |
+| `detail` | string | For example `Safe 1.3.0 (singleton 0x…)`, `ERC-4337 account (EntryPoint v0.7)`, `DSProxy`, `ERC-4626 vault of 0x…`, `delegates to 0x…`, `minimal proxy of 0x…` |
+| `code_hash`, `delegate`, `implementation` | string | The code hash; an EIP-7702 delegate; the implementation of an EIP-1167 minimal proxy |
+| `source`, `confidence` | string | What named it, and `documented` (the chain, a protocol's registry or configuration), `inferred` (interfaces alone: ERC-4626 vaults, Safes on other singletons) or `manual` (config/labels.yaml) |
+
+Precedence: a label in `config/labels.yaml`, then D3M and Liquidity Layer (config/markets.yaml), then treasury,
+then the code's own: designator, Safe, DSProxy, Instadapp DSA, ERC-4337 account, vault, other contract. A
+treasury or configured account keeps its code's description in `detail`.
+
 ## R18: governance actions and incidents (chunk 6, 0.6.1)
 
 Built by `ch1runs governance` from the governance contracts in `config/governance.yaml`, whose logs are read
@@ -801,8 +877,17 @@ The logs of one governance contract, as returned (the raw-log layout above). Key
 The titles that the events do not carry, each fetched once · key `key`. Columns: `key`
 (`ipfs:<digest>` for an Aave proposal, whose text is on IPFS; `description:<address>` for a Sky spell or a
 Spark payload, from its `description()`), `title` (at most 300 characters, white space collapsed), `status`
-(`ok`, `no title`, `no description`, or `failed: <error>`), `fetched_utc`. `--retry-titles` fetches the
-failed ones again; `--no-titles` skips the step.
+(`ok`, `no title`, `no description`, or `failed: <what each gateway answered>`), `fetched_utc`. An Aave title
+is kept only from bytes whose SHA-256 is the proposal's `ipfs_hash`: the raw IPFS block, or the file whose
+one-block encoding (as `ipfs add` makes it) has that digest; the manifest's `gateways` lists the gateways
+used. `--retry-titles` fetches the failed ones again; `--no-titles` skips the step.
+
+### `source/governance_batches.parquet`
+
+The calls inside each configuration change's transaction that was sent to a batching contract
+(`config/governance.yaml`, `batchers`), read once from the transaction's input · key `transaction_hash`.
+Columns: `transaction_hash`, `batcher`, `status` (`ok`, `not found`, or `not a multiSend`), `calls_json` (the
+calls in order: `operation`, 0 a call and 1 a delegatecall; `to`; `value`; `selector`).
 
 ### `raw/R18_governance_events/part-0.parquet`
 
@@ -836,7 +921,7 @@ One row per proposal, payload or spell · key (`governor`, `kind`, `id`) · sort
 | `creator` | string | |
 | `created_utc`, `queued_utc`, `eta_utc`, `deadline_utc`, `executed_utc`, `cancelled_utc`, `failed_utc` | timestamp | The block time of each step. For a spell, `queued_utc` is its `plot` and `eta_utc` the earliest time it could be cast |
 | `created_tx`, `executed_tx`, `executed_block` | string, string, int64 | |
-| `linked` | list of string | An Aave v3 proposal's payloads (`payload <chain>:<controller>:<id>`); an Ethereum payload's proposals (`proposal <id>`) |
+| `linked` | list of string | An Aave proposal's payloads (`payload <chain>:<controller>:<id>`: a v3 proposal's from PayloadSent, a v2 proposal's from the `forwardPayloadForExecution` calls it was created with, under Governance v2.5, November 2023 to January 2024); an Ethereum payload's proposals (`proposal <id>` for v3, `v2 proposal <id>` for v2): those that sent it, or, if none names it, the one proposal executed in the transaction that queued it |
 | `markets_changed`, `reserves_changed`, `config_changes` | list of string, list of string, int32 | What changed in the transaction that executed it (from `R18_config_actions`); reserves as `<market>:<asset>` |
 | `ipfs_hash`, `spell_action` | string | |
 
@@ -858,6 +943,7 @@ changes are R04's rows (Aave Core, Aave Prime, SparkLend), `R06_comet_config_log
 | `actor` | string | The actor's label in `config/governance.yaml`; for a vote, the decision (`<contract> <kind> <id>`); for a deployer found by the launch rule, the sender |
 | `governance_contract`, `governance_kind`, `governance_id` | string | The decision executed in the transaction, if any |
 | `evidence` | string | Why the caller type was given |
+| `inner_targets` | list of string | For a transaction sent to a batching contract (Safe's MultiSend), the targets of the calls it made |
 
 ### `raw/R18_incidents/part-0.parquet`
 
@@ -1043,7 +1129,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R12, R13, R18, R19), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R12, R13, R15, R18, R19), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
@@ -1055,7 +1141,7 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 `reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
 `chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`, `chunk6_tx_meta.md|json`,
 `chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
-`chunk7_ledger.md|json`: checks with pass or fail and summary tables.
+`chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`: checks with pass or fail and summary tables.
 `reports/ledger/attribution_audit.csv` and `.md`: the 100 routed withdrawals drawn for the hand audit, with
 the instructions; the checker fills in `correct` (`yes` or `no`) and `note`. Columns: `n`, `market`,
 `reserve` (symbol), `hour_utc`, `block_number`, `transaction_hash`, `etherscan` (link), `owner`,

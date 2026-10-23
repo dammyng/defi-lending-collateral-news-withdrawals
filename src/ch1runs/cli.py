@@ -666,6 +666,18 @@ def cmd_governance(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_labels(settings: Settings, args) -> int:
+    from ch1runs.labels import build_wallet_labels
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    with _client(settings) as client:
+        out = build_wallet_labels(settings, client, store, hour_index, force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all already complete")
+    return 0
+
+
 def cmd_ledger(settings: Settings, args) -> int:
     from ch1runs.ledger import build_ledger
     from ch1runs.timeindex import HourIndex
@@ -773,6 +785,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 7 (ledger) not run yet: its checks are skipped")
         else:
             ok &= qa_ledger(settings, store)
+    if args.which in ("labels", "all"):
+        from ch1runs.labels import R15
+        from ch1runs.qa_labels import qa_labels
+
+        if args.which == "all" and not store.partition(R15).is_file():
+            print("chunk 6 (wallet labels) not run yet: its checks are skipped")
+        else:
+            ok &= qa_labels(settings, store, HourIndex.from_store(store))
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -923,6 +943,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--retry-titles", action="store_true", help="try the titles that failed before again")
     s.set_defaults(func=cmd_governance)
 
+    s = sub.add_parser("labels", help="chunk 6: wallet labels R15 (contract or not, and of what kind, over time), "
+                                      "for the wallets of the ledger D1 and of Compound v3's positions")
+    s.add_argument("--force", action="store_true", help="read and rebuild even if complete")
+    s.set_defaults(func=cmd_labels)
+
     s = sub.add_parser("ledger", help="chunk 7: the ledger of balance changes D1, from R02, R03, R06, R07 and R13 "
                                       "(offline)")
     s.add_argument("--market", action="append", help="limit to a market, Aave-family or Compound v3 (repeatable)")
@@ -935,7 +960,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
-                                     "governance", "ledger", "all"])
+                                     "governance", "ledger", "labels", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

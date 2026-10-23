@@ -6,9 +6,9 @@ state (R05) for Aave v3 Core, Aave v3 Prime and SparkLend; Compound v3 (R06,
 R07) and Sky's savings rates, vaults and balances (R08, R09); and exchange and
 on-chain prices (R10, R11). Chunk 6 adds transaction metadata (R13) from
 Google's public BigQuery dataset, checked against the logs read from the chain,
-Morpho Blue's borrows (R19), USDC and USDT issuance (part of R12), and
-governance actions with the incident list (R18). Chunk 7 builds the ledger of
-balance changes (D1).
+Morpho Blue's borrows (R19), USDC and USDT issuance (part of R12), governance
+actions with the incident list (R18), and wallet labels (R15). Chunk 7 builds
+the ledger of balance changes (D1).
 """
 
-__version__ = "0.6.1"
+__version__ = "0.6.4"

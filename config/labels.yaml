@@ -1,0 +1,47 @@
+# Wallet labels (R15, chunk 6): the registries and lists that name contract wallets, each with its source.
+#
+# Sources (opened 23 Oct 2026):
+#   Safe: @safe-global/safe-deployments 1.37.65 (src/assets/v*/gnosis_safe*.json, safe*.json: networkAddresses
+#     for chain 1, canonical and eip155 deployments)
+#   EntryPoints: viem 2.57.10 (account-abstraction/constants/address.ts); eth-infinitism/account-abstraction
+#     README (v0.8)
+#   DSProxy: Sky's chainlog, PROXY_FACTORY (sky-ecosystem/spells-mainnet, src/test/addresses_mainnet.sol);
+#     dapphub/ds-proxy (src/proxy.sol: DSProxyFactory.isProxy)
+#   Instadapp DSA: Instadapp/dsa-connect (src/addresses/mainnet/core.ts: list); Instadapp/dsa-contracts
+#     (contracts/registry/list.sol: InstaList.accountID)
+#   D3M and Spark Liquidity Layer: config/markets.yaml (sky.ilks of kind d3m; sky.holders)
+
+# The probe: one deployless eth_call per block reads the code of many addresses. In create mode (no `to`) the
+# answer is returned as the code of a contract that is never deployed, so EIP-170 caps it at 24,576 bytes: 383
+# addresses. In override mode the probe's code is placed at an empty address for the call (a state override),
+# which some endpoints do not offer; the build uses whichever the endpoint answers correctly.
+probe:
+  per_call: 380
+  per_call_override: 1000
+
+# Safe's own singletons (master copies) on Ethereum, by version.
+safe_singletons:
+  "1.0.0": ["0xb6029EA3B2c51D09a50B53CA8012FeEB05bDa35A"]
+  "1.1.1": ["0x34CfAC646f301356fAa8B21e94227e3583Fe3F5F"]
+  "1.2.0": ["0x6851D6fDFAfD08c0295C392436245E5bc78B0185"]
+  "1.3.0": ["0xd9Db270c1B5E3Bd161E8c8503c55cEABeE709552", "0x69f4D1788e39c87893C980c06EdF4b7f686e2938",
+            "0x3E5c63644E683549055b9Be8653de26E0B4CD36E", "0xfb1bffC9d739B8D520DaF37dF666da4C687191EA"]
+  "1.4.1": ["0x41675C099F32341bf84BFc5382aF534df5C7461a", "0x29fcB43b46531BcA003ddC8FCB67FFE91900C762"]
+  "1.5.0": ["0xFf51A5898e281Db6DfC7855790607438dF2ca44b", "0xEdd160fEBBD92E350D4D398fb636302fccd67C7e"]
+
+# ERC-4337 EntryPoints, by version: an account whose entryPoint() is one of these is an ERC-4337 account.
+entry_points:
+  "0.6": "0x5FF137D4b0FDCD49DcA30c7CF57E578a026d2789"
+  "0.7": "0x0000000071727De22E5E9d8BAf0edAc6f37da032"
+  "0.8": "0x4337084D9E255Ff0702461CF8895CE9E3b5Ff108"
+  "0.9": "0x433709009B8330FDa32311DF1C2AFA402eD8D009"
+
+# Registries that say whether an address is one of their proxy wallets.
+dsproxy_factory: "0xA26e15C895EFc0616177B7c1e7270A4C7D51C997"   # isProxy(address)
+instadapp_list: "0x4c8a1BEb8a87765788946D6B19C6C6355194AbEb"    # accountID(address), 0 if not a DSA
+
+# Labels checked by hand (chunk 8: the 500 largest suppliers), which take precedence over the rest:
+#   - {address: "0x…", type: exchange, detail: "…", source: "…"}
+# Types: plain, safe, erc4337_account, eip7702_delegated, proxy_wallet, vault, treasury, exchange, d3m,
+# liquidity_layer, contract.
+manual: []

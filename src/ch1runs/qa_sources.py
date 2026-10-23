@@ -290,7 +290,7 @@ def qa_governance(settings, store, hour_index) -> bool:
     actions = store.read(store.partition(R18_ACTIONS)).to_pylist() if store.partition(R18_ACTIONS).is_file() else []
     order = _order_problems(proposals)
     unsent = [p for p in proposals if p["governor"] == "aave_v3_payloads_controller" and p.get("executed_utc")
-              and not any(x.startswith("proposal ") for x in p["linked"])]
+              and not any(x.startswith(("proposal ", "v2 proposal ")) for x in p["linked"])]
     not_in_r13 = store.manifest(store.partition(R18_ACTIONS)).get("params", {}).get("not_in_r13", 0) \
         if actions else 0
     unknown_rates = [a for a in actions if a["rate_change"] and a["caller_type"] == "unknown"]
@@ -343,7 +343,8 @@ def qa_governance(settings, store, hour_index) -> bool:
             continue
         u = unknown.setdefault((a["tx_to"], a["selector"]), {
             "target": a["tx_to"] or "", "selector": a["selector"] or "", "transactions": 0, "rate_changes": 0,
-            "first": None, "last": None, "markets": set(), "events": Counter()})
+            "first": None, "last": None, "markets": set(), "events": Counter(), "calls_to": set()})
+        u["calls_to"].update(a.get("inner_targets") or ())
         u["transactions"] += 1
         u["rate_changes"] += a["rate_change"]
         u["first"] = min(u["first"] or a["hour_utc"], a["hour_utc"])
@@ -371,10 +372,11 @@ def qa_governance(settings, store, hour_index) -> bool:
         "Configuration changes by caller type (transactions)": [
             {"market": m, **{t: c[t] for t in types}} for m, c in sorted(by_market.items())],
         "Unidentified callers": [
-            {**{k: v for k, v in u.items() if k not in ("markets", "events", "first", "last")},
+            {**{k: v for k, v in u.items() if k not in ("markets", "events", "first", "last", "calls_to")},
              "first": f"{u['first']:%Y-%m-%d}", "last": f"{u['last']:%Y-%m-%d}",
              "markets": ", ".join(sorted(u["markets"])),
-             "events": ", ".join(e for e, _ in u["events"].most_common(4))}
+             "events": ", ".join(e for e, _ in u["events"].most_common(4)),
+             "calls_to (batched)": ", ".join(sorted(u["calls_to"])[:6])}
             for u in sorted(unknown.values(), key=lambda u: -u["transactions"])[:30]],
         "Rate changes by the risk oracle, by reserve": [
             {**o, "first": f"{o['first']:%Y-%m-%d %H:%M}", "last": f"{o['last']:%Y-%m-%d %H:%M}"}
@@ -388,6 +390,10 @@ def qa_governance(settings, store, hour_index) -> bool:
         "Incidents with a problem": bad_incidents,
     }
     if titles_path.is_file():
-        status = Counter(r["status"].split(":")[0] for r in store.read(titles_path).to_pylist())
+        rows = store.read(titles_path).to_pylist()
+        status = Counter(r["status"].split(":")[0] for r in rows)
         tables["Titles fetched"] = [{"status": k, "count": v} for k, v in sorted(status.items())]
+        failures = Counter(r["status"] for r in rows if r["status"].startswith("failed"))
+        tables["Titles that failed, by what each gateway answered (most common 10)"] = [
+            {"answer": k, "count": v} for k, v in failures.most_common(10)]
     return _write(settings, "chunk6_governance", "Chunk 6: governance actions and incidents (R18)", checks, tables)
