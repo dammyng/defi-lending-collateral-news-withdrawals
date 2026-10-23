@@ -28,6 +28,10 @@ COMET_CONFIGURATION = ("(address,address,address,address,address," + ",".join(["
 # Morpho Blue (morpho-org/morpho-blue, src/interfaces/IMorpho.sol): a market's id is a bytes32 (`type Id is
 # bytes32`), and MarketParams(loanToken, collateralToken, oracle, irm, lltv) is a struct.
 MORPHO_MARKET_PARAMS = "(address,address,address,address,uint256)"
+# Aave Governance v3 (bgd-labs/aave-governance-v3): AccessControl is an enum, and a payload's ExecutionAction is
+# (target, withDelegateCall, accessLevel, value, signature, callData). Aave Governance v2 names its executors by
+# their interface, IExecutorWithTimelock.
+AAVE_EXECUTION_ACTION = "(address,bool,uint8,uint256,string,bytes)"
 
 # Solidity types in declarations that the ABI encodes as something simpler.
 TYPE_ALIASES = {
@@ -37,6 +41,9 @@ TYPE_ALIASES = {
     "Configuration": COMET_CONFIGURATION,
     "Id": "bytes32",
     "MarketParams": MORPHO_MARKET_PARAMS,
+    "PayloadsControllerUtils.AccessControl": "uint8",
+    "ExecutionAction[]": AAVE_EXECUTION_ACTION + "[]",
+    "IExecutorWithTimelock": "address",
 }
 
 _STATIC = re.compile(r"^(address|bool|u?int\d*|bytes([1-9]|[12]\d|3[0-2]))$")
@@ -82,6 +89,9 @@ class EventSpec:
 
 def canonical_type(raw: str) -> str:
     t = TYPE_ALIASES.get(raw, raw)
+    array = re.fullmatch(r"(u?int)((\[\d*\])+)", t)  # uint[] is uint256[] in a signature, as uint is uint256
+    if array:
+        return array.group(1) + "256" + array.group(2)
     if t == "uint":
         return "uint256"
     if t == "int":

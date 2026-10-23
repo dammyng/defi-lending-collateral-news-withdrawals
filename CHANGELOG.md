@@ -3,6 +3,40 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.6.1, 23 Oct 2026
+
+Chunk 6 continues with R18: governance actions and the incident list. It needs R04, R06 and R13, already
+built; nothing built before needs rebuilding.
+
+- R18 (`ch1runs governance`, `ch1runs qa governance`): the logs of seven governance contracts, read once
+  over the whole hour index with topic filters. These are Aave's Governance v2, Governance v3's core and
+  Ethereum's payloads controller, Compound's GovernorBravo and the Compound Governor, Sky's pause (the
+  anonymous LogNote of each spell scheduled and cast) and Spark's StarGuard. From them: every event with
+  its block time; every proposal, payload and spell with the time of each step and its title (Aave's from
+  IPFS, Compound's from the description, a spell's or Spark payload's from `description()`); and the
+  markets and reserves changed by the transaction that executed it. Titles are saved as they come; a
+  gateway that fails ten times in a row is left until the next run (`--retry-titles` tries the failed ones).
+- R18_config_actions: every transaction that changed a market's configuration (R04; Compound v3's
+  configuration events and pauses, R06), with its caller type. The type is `vote` when a decision was
+  executed in it, whoever sent it. Otherwise it comes from the target or sender, matched against the named
+  accounts in `config/governance.yaml` (`steward`, `risk_oracle`, `guardian`, `automation`, `deployer`,
+  each with its source and confidence); a market's own admin contract called directly at its launch counts
+  as `deployer`; anything else is `unknown`. Interest-rate changes are flagged. `qa governance` requires
+  every one to have a known caller, and lists the busiest unidentified callers to name.
+- `config/governance.yaml`: the contracts, and 19 accounts with their sources. One of them is Compound v3's
+  pause guardian, set in every Comet's configuration (found in R06_comet_config_logs).
+- `config/incidents.yaml` and R18_incidents: eight incidents, coded by a rule stated at the top of the file
+  (ezETH's depeg, Radiant, Bybit, the crash of 10 October 2025, Balancer v2, Stream and Elixir, Aave's
+  wstETH oracle, Kelp's rsETH bridge). Each has a start to the minute, at least two sources, and the
+  studied markets directly exposed. Where there is one, it also names its first transaction on Ethereum;
+  the build reads that transaction from the endpoint, and `qa governance` requires it within an hour of the
+  start. A source's date is optional (some pages show none), and an unknown market key stops the
+  configuration from loading.
+- docs/decisions.md: three entries for the design's deviations log (R18's sources, the caller types, the
+  rule for incidents), and three open questions (hours in which withdrawals were paused; oracle parameters
+  outside R04 and R06; borrowing against rsETH in Compound v3 after the exploit).
+- 180 tests.
+
 ## 0.6.0, 22 Oct 2026
 
 Chunk 6 continues with two tables that need only the chain: Morpho Blue's borrows (R19), for the

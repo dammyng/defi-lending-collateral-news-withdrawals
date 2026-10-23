@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 5, R12's issuance, R13 and R19 of chunk 6, and chunk 7)
+# Data dictionary (chunks 1 to 5, R12's issuance, R13, R18 and R19 of chunk 6, and chunk 7)
 
-Every table built by version 0.6.0, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.6.1, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -784,6 +784,88 @@ and the `first` 20: block, log index, transaction, address), `days`, `days_beyon
 apart), `day_differences`, `sample_pool` and `sampled` (the transactions compared field by field with the
 endpoint) and `rpc_host`.
 
+## R18: governance actions and incidents (chunk 6, 0.6.1)
+
+Built by `ch1runs governance` from the governance contracts in `config/governance.yaml`, whose logs are read
+with topic filters over the whole hour index, and from the configuration changes already in R04 and R06.
+
+### `source/governance_logs/contract=<key>/part-0.parquet`
+
+The logs of one governance contract, as returned (the raw-log layout above). Keys: `aave_v2_governance`,
+`aave_v3_governance`, `aave_v3_payloads_controller`, `compound_governor_bravo`, `compound_governor`,
+`sky_pause`, `spark_starguard`. The manifest records `from_block`, `to_block`, `address`, `topics`,
+`requests` and `rpc_host`.
+
+### `source/governance_titles.parquet`
+
+The titles that the events do not carry, each fetched once · key `key`. Columns: `key`
+(`ipfs:<digest>` for an Aave proposal, whose text is on IPFS; `description:<address>` for a Sky spell or a
+Spark payload, from its `description()`), `title` (at most 300 characters, white space collapsed), `status`
+(`ok`, `no title`, `no description`, or `failed: <error>`), `fetched_utc`. `--retry-titles` fetches the
+failed ones again; `--no-titles` skips the step.
+
+### `raw/R18_governance_events/part-0.parquet`
+
+One row per governance event · key (`block_number`, `log_index`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `protocol` | string | | `aave`, `compound`, `sky` or `spark` |
+| `contract_key`, `contract` | string | | The contract's key in `config/governance.yaml` and its address |
+| `block_number`, `block_time_utc` | int64, timestamp | | The block and its time (from the endpoint) |
+| `transaction_hash`, `transaction_index`, `log_index` | string, int32, int32 | | |
+| `event` | string | | As the interface names it: for example `ProposalCreated`, `ProposalQueued`, `ProposalExecuted`, `PayloadSent`, `PayloadExecuted`; for the Sky pause, the function its LogNote records (`plot`, `exec`, `drop`); for StarGuard `Plot`, `Exec`, `Drop` |
+| `item_kind`, `item_id` | string | | What the event is about: `proposal` (its id), `payload` (Aave's payload id on Ethereum), `spell` (the spell's address) or `star_payload` (the Spark payload's address) |
+| `creator` | string | | Who created the proposal or payload |
+| `ipfs_hash` | string | | Aave's proposal text: a SHA-256 digest, whose IPFS address is CIDv0 (base58 of 0x1220 and the digest) |
+| `eta_utc` | timestamp | | The earliest execution time: Aave v2's and Compound's when queued, a spell's when scheduled (`plot`) |
+| `deadline_utc` | timestamp | | StarGuard: the latest time a plotted payload may run |
+| `chain_id`, `payload_id`, `payloads_controller` | int64, string, string | | Aave v3 `PayloadSent`: where the proposal sent each payload |
+| `spell_action` | string | | Sky: the address the spell runs (its `action`) |
+| `title` | string | | Compound: the first line of the proposal's description |
+| `args_json` | string | | The event's decoded arguments, integers as strings |
+
+### `raw/R18_proposals/part-0.parquet`
+
+One row per proposal, payload or spell · key (`governor`, `kind`, `id`) · sorted by creation time.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `protocol`, `governor`, `kind`, `id` | string | As `protocol`, `contract_key`, `item_kind` and `item_id` above |
+| `title` | string | Aave: from IPFS (an Ethereum payload takes its proposal's); Compound: from the description; Sky and Spark: from `description()` |
+| `creator` | string | |
+| `created_utc`, `queued_utc`, `eta_utc`, `deadline_utc`, `executed_utc`, `cancelled_utc`, `failed_utc` | timestamp | The block time of each step. For a spell, `queued_utc` is its `plot` and `eta_utc` the earliest time it could be cast |
+| `created_tx`, `executed_tx`, `executed_block` | string, string, int64 | |
+| `linked` | list of string | An Aave v3 proposal's payloads (`payload <chain>:<controller>:<id>`); an Ethereum payload's proposals (`proposal <id>`) |
+| `markets_changed`, `reserves_changed`, `config_changes` | list of string, list of string, int32 | What changed in the transaction that executed it (from `R18_config_actions`); reserves as `<market>:<asset>` |
+| `ipfs_hash`, `spell_action` | string | |
+
+### `raw/R18_config_actions/part-0.parquet`
+
+One row per transaction that changed a lending market's configuration · key `transaction_hash`. The
+changes are R04's rows (Aave Core, Aave Prime, SparkLend), `R06_comet_config_logs` and Compound v3's
+`PauseAction` events (R06).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `block_number`, `block_time_utc`, `hour_utc` | int64, timestamp, timestamp | |
+| `transaction_hash` | string | |
+| `markets`, `reserves` | list of string | Markets and `<market>:<asset>` reserves whose configuration changed |
+| `events`, `parameters`, `changes` | list of string, list of string, int32 | The events, R04's and R06's parameter names, and the number of rows |
+| `rate_change` | bool | A change of interest-rate parameters: a rate-strategy event (`RateDataUpdate`, `ReserveInterestRateStrategyChanged`, `ReserveInterestRateDataChanged`) or a parameter whose name contains `interest_rate` or ends in `_kink` |
+| `tx_from`, `tx_to`, `selector` | string | From R13 |
+| `caller_type` | string | `vote`, `steward`, `risk_oracle`, `guardian`, `automation`, `deployer` or `unknown` (the rules are in docs/pipeline.md) |
+| `actor` | string | The actor's label in `config/governance.yaml`; for a vote, the decision (`<contract> <kind> <id>`); for a deployer found by the launch rule, the sender |
+| `governance_contract`, `governance_kind`, `governance_id` | string | The decision executed in the transaction, if any |
+| `evidence` | string | Why the caller type was given |
+
+### `raw/R18_incidents/part-0.parquet`
+
+One row per incident in `config/incidents.yaml` · key `key` · sorted by start. Columns: `key`, `title`,
+`start_utc`, `first_tx`, `first_tx_block` and `first_tx_time_utc` (read from the endpoint; null when the
+incident has no Ethereum transaction or the endpoint does not know it), `markets`, `assets`, `episode`,
+`sources` (list of `publisher`, `title`, `date`, `url`; `date` is null when the page shows none), `note`.
+
 ## R19: Morpho Blue borrows (chunk 6, 0.6.0)
 
 For the pure-supplier check: a wallet with Morpho Blue debt is not a pure supplier in the design's check
@@ -961,7 +1043,7 @@ Every `x.parquet` has `x.parquet.json`:
 | `sha256` | SHA-256 of the Parquet file |
 | `created_utc` | When it was written |
 | `code` | Package version, git commit, whether the working tree had uncommitted changes, Python, platform and pyarrow versions |
-| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R12, R13, R19), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
+| `params` | What was asked for: block range, months, boundaries, counts of unknown or failed logs, and, for files read from the endpoint (R01, raw and registry logs, the registries, R05, R07 to R09, R11 and its Balancer and Uniswap v4 tables, R12, R13, R18, R19), its scheme and host; R10 records the URL it downloaded, BigQuery's answers the dataset, the query's SHA-256 and the job |
 | `inputs` | Files read, each with its SHA-256 at the time: for example R02 to R04 list the month's raw logs, the month's R01 file and the address registry |
 
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
@@ -972,8 +1054,8 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 
 `reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
 `chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`, `chunk6_tx_meta.md|json`,
-`chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk7_ledger.md|json`: checks with pass or
-fail and summary tables.
+`chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
+`chunk7_ledger.md|json`: checks with pass or fail and summary tables.
 `reports/ledger/attribution_audit.csv` and `.md`: the 100 routed withdrawals drawn for the hand audit, with
 the instructions; the checker fills in `correct` (`yes` or `no`) and `note`. Columns: `n`, `market`,
 `reserve` (symbol), `hour_utc`, `block_number`, `transaction_hash`, `etherscan` (link), `owner`,

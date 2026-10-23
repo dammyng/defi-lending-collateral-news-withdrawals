@@ -6,16 +6,20 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.6.0 (22 October 2026).** Chunks 1 to 5 of 12, three tables of chunk 6 and chunk 7 are
-written and pass 174 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
-contracts, stablecoins, DEX pools, exchange files and a fake BigQuery; no network). Chunks 1 to 5, R13 and
+**Status, version 0.6.1 (23 October 2026).** Chunks 1 to 5 of 12, four tables of chunk 6 and chunk 7 are
+written and pass 180 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
+contracts, stablecoins, governance contracts, DEX pools, exchange files and a fake BigQuery; no network).
+Chunks 1 to 5, R13 and
 chunk 7 have been run against Ethereum up to September 2026 (from January 2023; chunk 4, R13 and the
 Compound v3 ledger from August 2022) and pass their checks, the hand audit of the ledger's attribution
 included: Aave Core's, Aave Prime's and SparkLend's balances add up to the contracts' totals exactly at every
 hour, and every Compound v3 market's within 6 x 10^-10. 0.6.0 adds two more of chunk 6's tables, to be run:
 Morpho Blue's borrows (R19), for the pure-supplier check, and USDC and USDT issuance (the issuance part of
-R12), for the net-issuance control, each held exactly to the contracts' own figures. The rest of chunk 6 and
-chunks 8 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+R12), for the net-issuance control, each held exactly to the contracts' own figures. 0.6.1 adds R18: every
+Aave, Compound, Sky and Spark proposal, payload and spell with its times, who stood behind every change to a
+market's configuration (a vote, a risk steward, a risk oracle, a guardian, automation or the deployer), and
+a hand-coded list of incidents with their sources, also to be run. The rest of chunk 6 and chunks 8 to 12 are
+planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -24,7 +28,7 @@ chunks 8 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
 | 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass; R07 extended back to August 2022 (22 Oct 2026) |
 | 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run (17 Oct 2026), checks pass (with 0.5.1's rule on fees, 22 Oct) |
-| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); then token transfers, wallet labels, governance and incidents | R12, R13, R15, R18, R19 | R13 run (17 Oct 2026), checks pass; R19 and issuance to run (0.6.0); the rest planned |
+| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); governance actions and incidents R18; then token transfers and wallet labels | R12, R13, R15, R18, R19 | R13 run (17 Oct 2026), checks pass; R19 and issuance (0.6.0) and R18 (0.6.1) to run; the rest planned |
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
 | 8 to 12 | Positions, panels, checks, analysis | R14, R16, R17, D2 to D9 | Planned |
 
@@ -47,7 +51,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 137 offline tests, about half a minute, no network (one skipped without the BigQuery client)
+make test         # 180 offline tests, about 40 seconds, no network (one skipped without the BigQuery client)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -94,7 +98,9 @@ ch1-liquidity-runs/
 │   ├── markets.yaml        market and Sky addresses, with sources and the dates checked
 │   ├── prices.yaml         assets to price, exchange pairs, reference tokens, DEX and oracle addresses
 │   ├── episodes.yaml       named stress episodes, left out of the price agreement checks
-│   └── sources.yaml        Morpho Blue and the stablecoins read in chunk 6, with sources
+│   ├── sources.yaml        Morpho Blue and the stablecoins read in chunk 6, with sources
+│   ├── governance.yaml     governance contracts, and the accounts that change configurations without a vote
+│   └── incidents.yaml      hand-coded incidents, each with its sources (R18)
 ├── src/ch1runs/            the package (one module per step; see docs/pipeline.md)
 ├── tests/                  offline tests: fake chain, fake RPC, simulated markets (tests/worlds.py)
 ├── docs/
@@ -201,6 +207,9 @@ partitions of the columns they read, the calldata column above all: an estimated
 $10 to $25 at $6.25 per TiB before the free TiB a month. `ch1runs tx-meta --dry-run` gives the exact
 figure, free, before anything is billed. R19 and R12's issuance part (0.6.0) need a few hundred to a few
 thousand `eth_getLogs` (filtered on the events used) and a handful of `eth_call` bundles a month: minutes.
+R18 (0.6.1) needs a few hundred `eth_getLogs` for the seven governance contracts, a few thousand block
+headers, a few hundred `eth_call` for the spells' and payloads' descriptions, and one request to the IPFS
+gateway for each Aave proposal (under a thousand, at two a second): under an hour.
 
 `RPC_MAX_RPS` (in `.env`) caps the rate in calls per second, counting each call inside a batch, because
 providers meter them one by one. At the default of 10, chunks 1 to 3 need roughly 12 to 16 hours of
@@ -369,6 +378,23 @@ ch1runs qa issuance         # mints less burns against the change in total suppl
 
 Each command takes `--start-month`, `--end-month` and `--force`, and skips months already complete.
 
+### Governance actions and incidents (chunk 6, 0.6.1)
+
+R18 reads the governance contracts in `config/governance.yaml` over the whole hour index, and joins them to
+the configuration changes of R04 and R06 through R13, so it needs chunks 2, 4 and R13 first:
+
+```bash
+ch1runs governance          # logs, events, titles (IPFS and description()), actions, proposals, incidents
+ch1runs qa governance       # times in order, every rate change's caller known, incidents on chain
+```
+
+`--no-titles` skips the titles (no IPFS requests), `--retry-titles` fetches again the ones that failed,
+and `--force` rebuilds everything. Set `ipfs_gateway` in `config/governance.yaml` to another gateway if the
+default is slow. If `qa governance` lists unidentified callers of rate changes, name them in
+`config/governance.yaml` with a source and a confidence, then run `ch1runs governance` again (only the
+actions and proposals are rebuilt). `config/incidents.yaml` is hand-coded; its rule for what is listed is at
+the top of the file, and every incident needs at least two sources.
+
 **After changing `extraction.end`** (for the prospective run in week 26), run `ch1runs hours`, then
 `ch1runs registry` and `ch1runs comet-registry`, then the other steps: the registries must cover the
 longer window, and the later steps stop with a message if they do not. Months already extracted are kept.
@@ -422,6 +448,11 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | R19 Morpho Blue borrows | `raw/R19_morpho_borrows/month=…/` | borrow, repayment or liquidation | 6 |
 | R19 Morpho Blue markets | `raw/R19_morpho_markets/month=…/` | market | 6 |
 | R19 month-end reads | `raw/R19_morpho_reads/month=…/` | market, or sampled position, at the month's end | 6 |
+| Governance raw logs and titles | `source/governance_logs/contract=…/`, `source/governance_titles.parquet` | log, as returned; title | 6 |
+| R18 governance events | `raw/R18_governance_events/` | governance event | 6 |
+| R18 proposals | `raw/R18_proposals/` | proposal, payload or spell | 6 |
+| R18 configuration actions | `raw/R18_config_actions/` | transaction that changed a configuration | 6 |
+| R18 incidents | `raw/R18_incidents/` | incident | 6 |
 | D1 ledger | `derived/D1_ledger/market=…/month=…/` | balance change | 7 |
 | D1 hourly totals | `derived/D1_hourly_totals/market=…/month=…/` | token × hour start | 7 |
 | D1 balances at month end | `derived/D1_state/market=…/month=…/` | token × wallet | 7 |
@@ -439,7 +470,7 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|ledger|all` reads the data, never changes it, and writes
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|all` reads the data, never changes it, and writes
 `reports/qa/<check>.md` (to read) and `.json` (for scripts). The command exits with status 1 if any check
 fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
 
@@ -454,6 +485,7 @@ fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
 | 6, R13 | every month with stored lending logs has R13, built from the stored logs as they are now; every transaction of those logs in R13, once; no lending log in BigQuery (or in a receipt read from the endpoint) missing from the stored logs; daily counts of lending logs within 0.1% of BigQuery's (the design's coverage check); 12 transactions a month agreeing with the endpoint in every field; transactions with lending logs succeeded; gas used within the limit; the effective gas price equal to the base fee plus the tip EIP-1559 allows |
 | 6, R19 | every month from Morpho Blue's deployment has its logs, R19 and month-end reads, built from the current inputs; every log decoded and every read succeeded; at every month's end, each market's borrow shares from the events equal the contract's `totalBorrowShares`, and up to 25 sampled positions the contract's, exactly; no position below zero; borrows and repayments every month |
 | 6, R12 issuance | every month has its logs, rows and total-supply reads, built from the current inputs; every log decoded and every read succeeded; each month, each token's mints less its burns (and USDT's destroyed funds) equal the change in its total supply, exactly |
+| 6, R18 | every governance contract's logs read over the whole hour index, and R18 built from them; every log decoded; every contract has events; each proposal's, payload's and spell's times in order; every transaction that changed a configuration in R13; every change of interest-rate parameters with a known caller; every incident with at least two sources and its first transaction, if named, on chain within an hour of its start |
 | 7 | every month of every market has its ledger, built from its current inputs; wallets' scaled aToken balances sum to R05's scaled total supply at every hour, exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every Mint and Burn matches a pool action; no balance below zero; every rounding test fits Aave's rule of its implementation; Compound v3: the gap between the principals and R07's total supply base moving, hour to hour, by no more than the error the ledger declares, and within 10^-6 of it, none below zero beyond the index's possible error; 100 routed withdrawals checked by hand, all correct, and five of each of the ten busiest routers |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other

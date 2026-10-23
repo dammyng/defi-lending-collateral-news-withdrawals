@@ -10,6 +10,7 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -258,6 +259,53 @@ class IssuanceToken:
     standard: str   # fiat_token (Circle: Mint, Burn) or tether (Tether: Issue, Redeem, DestroyedBlackFunds)
 
 
+ACTOR_TYPES = ("steward", "risk_oracle", "guardian", "automation", "deployer")
+
+
+@dataclass(frozen=True)
+class Actor:
+    """An account behind configuration changes that are not votes (config/governance.yaml)."""
+
+    address: str
+    match: str        # "to" (the transaction's target) or "from" (its sender)
+    type: str         # one of ACTOR_TYPES
+    label: str
+    source: str
+    confidence: str   # documented or inferred
+
+
+@dataclass(frozen=True)
+class GovernanceConfig:
+    """Governance contracts (R18, chunk 6) and the actors behind other configuration changes."""
+
+    contracts: dict[str, str]  # key -> address
+    actors: tuple[Actor, ...]
+    ipfs_gateway: str | None = None
+
+
+@dataclass(frozen=True)
+class Source:
+    publisher: str
+    title: str
+    date: dt.date | None  # None when the page shows no date
+    url: str
+
+
+@dataclass(frozen=True)
+class Incident:
+    """A hand-coded incident (config/incidents.yaml): its start, first on-chain transaction and sources."""
+
+    key: str
+    title: str
+    start: dt.datetime
+    sources: tuple[Source, ...]
+    first_tx: str | None = None
+    markets: tuple[str, ...] = ()
+    assets: tuple[str, ...] = ()
+    episode: str | None = None
+    note: str = ""
+
+
 @dataclass(frozen=True)
 class Settings:
     root: Path
@@ -283,6 +331,8 @@ class Settings:
     bigquery: BigQueryConfig | None = None
     morpho: MorphoConfig | None = None
     issuance: tuple[IssuanceToken, ...] = ()
+    governance: GovernanceConfig | None = None
+    incidents: tuple[Incident, ...] = ()
 
     @property
     def index_start(self) -> dt.date:
@@ -474,6 +524,81 @@ def _load_sources(raw: dict[str, Any]) -> tuple[MorphoConfig | None, tuple[Issua
     return morpho, tuple(tokens)
 
 
+def _checked_address(value: Any, where: str) -> str:
+    """An address from a configuration file: mixed case must be a valid EIP-55 checksum, so that a typo stops."""
+    from eth_utils import is_checksum_address
+
+    text = str(value).strip()
+    if text != text.lower() and not is_checksum_address(text):
+        raise SystemExit(f"{where}: {text} is not a valid checksummed address (write it in lower case, or fix it)")
+    return norm_address(text)
+
+
+def _load_governance(raw: dict[str, Any]) -> GovernanceConfig:
+    """config/governance.yaml."""
+    contracts = {str(k): _checked_address(v, f"config/governance.yaml governance.{k}")
+                 for k, v in (raw.get("governance") or {}).items()}
+    actors = []
+    for i, a in enumerate(raw.get("actors") or ()):
+        where = f"config/governance.yaml actors[{i}]"
+        if a.get("type") not in ACTOR_TYPES:
+            raise SystemExit(f"{where}: type must be one of {', '.join(ACTOR_TYPES)}")
+        if a.get("match", "to") not in ("to", "from"):
+            raise SystemExit(f"{where}: match must be `to` or `from`")
+        if a.get("confidence") not in ("documented", "inferred"):
+            raise SystemExit(f"{where}: confidence must be `documented` or `inferred`")
+        if not a.get("label") or not a.get("source"):
+            raise SystemExit(f"{where}: give a label and a source")
+        actors.append(Actor(_checked_address(a["address"], where), str(a.get("match", "to")), str(a["type"]),
+                            " ".join(str(a["label"]).split()), " ".join(str(a["source"]).split()),
+                            str(a["confidence"])))
+    seen = Counter((a.address, a.match) for a in actors)
+    twice = [a for a, n in seen.items() if n > 1]
+    if twice:
+        raise SystemExit(f"config/governance.yaml: {twice[0][0]} is listed twice")
+    gateway = str(raw.get("ipfs_gateway") or "").strip() or None
+    return GovernanceConfig(contracts, tuple(actors), gateway)
+
+
+def _load_incidents(raw: dict[str, Any], episodes: tuple[Episode, ...],
+                    markets: set[str] | None = None) -> tuple[Incident, ...]:
+    """config/incidents.yaml: every incident needs a start, a title and at least two sources with links."""
+    known = {e.key for e in episodes}
+    out = []
+    for key, v in (raw.get("incidents") or {}).items():
+        where = f"config/incidents.yaml {key}"
+        start = v.get("start")
+        if isinstance(start, dt.datetime):
+            start = start if start.tzinfo else start.replace(tzinfo=dt.UTC)
+        else:
+            try:
+                start = dt.datetime.fromisoformat(str(start).replace("Z", "+00:00"))
+            except ValueError:
+                raise SystemExit(f"{where}: start must be a UTC time such as 2026-04-18T17:35:00Z") from None
+        sources = []
+        for s in v.get("sources") or ():
+            if not s.get("url") or not s.get("publisher"):
+                raise SystemExit(f"{where}: every source needs a publisher and a url")
+            sources.append(Source(str(s["publisher"]), " ".join(str(s.get("title", "")).split()),
+                                  parse_date(s["date"]) if s.get("date") else None, str(s["url"])))
+        if len(sources) < 2:
+            raise SystemExit(f"{where}: give at least two sources (design, R18)")
+        tx = v.get("first_tx")
+        if tx is not None and not re.fullmatch(r"0x[0-9a-fA-F]{64}", str(tx)):
+            raise SystemExit(f"{where}: first_tx must be a transaction hash")
+        episode = v.get("episode")
+        if episode is not None and str(episode) not in known:
+            raise SystemExit(f"{where}: episode {episode!r} is not in config/episodes.yaml")
+        unknown = sorted(set(map(str, v.get("markets") or ())) - markets) if markets is not None else []
+        if unknown:
+            raise SystemExit(f"{where}: {', '.join(unknown)} not a market in config/markets.yaml")
+        out.append(Incident(str(key), " ".join(str(v["title"]).split()), start.astimezone(dt.UTC), tuple(sources),
+                            str(tx).lower() if tx else None, tuple(str(m) for m in v.get("markets") or ()),
+                            tuple(str(a) for a in v.get("assets") or ()), str(episode) if episode else None,
+                            " ".join(str(v.get("note", "")).split())))
+    return tuple(sorted(out, key=lambda i: i.start))
+
+
 def _load_episodes(raw: dict[str, Any]) -> tuple[Episode, ...]:
     pad = dt.timedelta(hours=int(raw.get("pad_hours", 0)))
     out = []
@@ -562,6 +687,10 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
     episodes = _load_episodes(_read_yaml(cfg_dir / "episodes.yaml")) if (cfg_dir / "episodes.yaml").is_file() else ()
     morpho, issuance = (_load_sources(_read_yaml(cfg_dir / "sources.yaml")) if (cfg_dir / "sources.yaml").is_file()
                         else (None, ()))
+    governance = (_load_governance(_read_yaml(cfg_dir / "governance.yaml"))
+                  if (cfg_dir / "governance.yaml").is_file() else None)
+    incidents = (_load_incidents(_read_yaml(cfg_dir / "incidents.yaml"), episodes, set(markets) | set(comets))
+                 if (cfg_dir / "incidents.yaml").is_file() else ())
 
     data_dir = Path(os.environ.get("CH1RUNS_DATA_DIR") or root_path / "data").expanduser().resolve()
     reports_dir = Path(os.environ.get("CH1RUNS_REPORTS_DIR") or root_path / "reports").expanduser().resolve()
@@ -589,4 +718,6 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         bigquery=_load_bigquery(study.get("bigquery")),
         morpho=morpho,
         issuance=issuance,
+        governance=governance,
+        incidents=incidents,
     )

@@ -1,0 +1,261 @@
+# Incidents (R18, chunk 6): discrete events with a timed trigger, each with at least two sources.
+#
+# Drafted on 23 Oct 2026 from the sources listed, all opened that day, and checked against this pipeline's own
+# tables where those say more (R05, R06, R07, R13). For the author to review before the list is frozen with
+# data v2.0: once the analysis has looked at outcomes, adding or dropping an incident is a deviation.
+#
+# What is listed. An incident is an exploit, oracle failure, depeg, custodial loss or trading-venue failure
+# outside the studied markets' own governance. It must be named in the design's stress episodes
+# (config/episodes.yaml), and a source or the chain must time its trigger to the minute.
+# These episodes have no incident:
+#   crash_2024_08_05, liquidations_2025_02_03, tariff_crash_2025_04 and liquidations_2026_01 are market-wide
+#     sell-offs with no single trigger time;
+#   eth_withdrawals_2025_07 and weth_utilisation_2026_02 are behaviour in the studied markets themselves,
+#     which the data measure;
+#   wbtc_custody_2024: BitGo's announcement is dated 9 Aug 2024, but no source found gives its time of day.
+# Governance responses (freezes, pauses, LTV and cap cuts) are in R18's own tables, not here.
+#
+# Fields.
+#   start     UTC, to the minute or second. It is the first transaction's time when there is one on Ethereum,
+#             otherwise the time a source gives for the trigger (see the note).
+#   first_tx  The incident's own first transaction on Ethereum. `ch1runs governance` reads its block and time
+#             from the endpoint, and `ch1runs qa governance` requires that time to be within an hour of
+#             `start`. It is left out when the trigger was off chain or on another chain.
+#   markets   Studied markets directly exposed: they listed an impaired asset as collateral at the start
+#             (R05, R07), or the incident stopped them working.
+#   assets    The assets at the centre of the incident.
+#   episode   Its key in config/episodes.yaml.
+#   sources   At least two. `date` is the page's own date, and is left out when the page shows none.
+
+incidents:
+  ezeth_depeg_2024_04_24:
+    title: "Renzo's ezETH loses its peg to ETH as its first airdrop season ends; liquidations on Morpho and Gearbox"
+    start: 2024-04-24T02:25:00Z
+    markets: []
+    assets: [ezETH]
+    episode: ezeth_depeg_2024_04
+    sources:
+      - publisher: "Gauntlet (Morpho forum)"
+        title: "Gauntlet LRT Core Vault Market Update 4/24/2024 (ezETH price volatility)"
+        date: 2024-04-25
+        url: "https://forum.morpho.org/t/gauntlet-lrt-core-vault-market-update-4-24-2024-ezeth-price-volatility/578"
+      - publisher: "Cointelegraph"
+        title: "Renzo's ezETH depegs to $688 following end of airdrop farming window"
+        date: 2024-04-24
+        url: "https://cointelegraph.com/news/renzo-ezeth-depegs-688-airdrop"
+      - publisher: "The Defiant"
+        title: "Renzo's Restaked ETH Depegs to $700 As Season 1 of Airdrop Ends"
+        date: 2024-04-24
+        url: "https://thedefiant.io/renzo-s-restaked-eth-depegs-to-usd700-as-season-1-of-airdrop-ends"
+    note: >-
+      Start: the ezETH/WETH oracle of Morpho's markets first fell below 1.0 at 02:25 UTC. The last liquidation
+      was at 13:00:47 UTC (Gauntlet). The episode's label says "from about 02:45"; this source puts it 20
+      minutes earlier. A depeg has no single first transaction; Morpho's first liquidation was
+      0x1db42f2f538137669c3a8502066007fd27ba6c6d0578f7f42844b8887a69a8f2 (Gauntlet). ezETH was then listed in
+      no studied market (R05, R07); weETH, another restaking token, was in Aave Core.
+
+  radiant_2024_10_16:
+    title: "Radiant Capital, a fork of Aave v2, loses about $50m on Arbitrum and BNB Chain through its compromised multisig"
+    start: 2024-10-16T17:09:18Z
+    markets: []
+    assets: []
+    episode: radiant_2024_10_16
+    sources:
+      - publisher: "Hacken"
+        title: "Radiant's Automated Incident Response Was Not Ready for Access Control Attack"
+        url: "https://hacken.io/insights/radiant-hack-review/"
+      - publisher: "The Block"
+        title: "Radiant Capital appears to suffer $51 million exploit on its BNB Chain and Arbitrum instances"
+        date: 2024-10-16
+        url: "https://theblock.co/post/321606/radiant-capital-appears-to-suffer-51-million-exploit-on-its-bnb-chain-and-arbitrum-instances"
+    note: >-
+      The first malicious transaction was on Arbitrum at 17:09:18 UTC
+      (0x7856552db409fe51e17339ab1e0e1ce9c85d68bf0f4de4c110fc4e372ea02fb1), followed by BNB Chain. Radiant's
+      Ethereum pool was paused at 17:09:35 UTC
+      (0xa5dc1b97d72d11940d186596cb7478dedc27c8812c9d3bdf78eba5e8cf4f1006) and lost nothing (Hacken). The
+      Block, citing Ancilia, dates the backdoor contract's deployment to about 17:09 UTC. No studied market was
+      involved; the incident is a test of spill-over from an Aave fork.
+
+  bybit_hack_2025_02_21:
+    title: "Bybit's Ethereum cold wallet, a Safe, taken over and drained of about $1.46bn of ETH and staked ETH"
+    start: 2025-02-21T14:13:35Z
+    first_tx: "0x46deef0f52e3a983b67abf4714448a41dd7ffd6d32d32da69d62081c68ad7882"
+    markets: []
+    assets: [ETH, stETH, mETH]
+    episode: bybit_hack_2025_02_21
+    sources:
+      - publisher: "SlowMist (republished by DeFiHackLabs)"
+        title: "SlowMist: Hacker Techniques and Questions Behind Bybit's Nearly $1.5 Billion Theft"
+        url: "https://defihacklabs.substack.com/p/slowmist-hacker-techniques-and-questions"
+      - publisher: "Cointelegraph"
+        title: "Bybit exchange hacked, over $1.4 billion in ETH-related tokens drained"
+        date: 2025-02-21
+        url: "https://www.cointelegraph.com/news/bybit-exchange-hacked"
+      - publisher: "BleepingComputer"
+        title: "Lazarus hacked Bybit via breached Safe{Wallet} developer machine"
+        date: 2025-02-26
+        url: "https://www.bleepingcomputer.com/news/security/lazarus-hacked-bybit-via-a-breached-safe-wallet-developer-machine/"
+    note: >-
+      first_tx is the transaction that replaced the Safe's logic with the attacker's, signed by three of its
+      owners (SlowMist). The funds left in later transactions. Bybit's own statement, quoted by
+      BleepingComputer, puts its detection at about 12:30 UTC, which is before this transaction; the check
+      against the chain settles the time.
+
+  crash_2025_10_10:
+    title: "A tariff threat against China posted at 20:50 UTC sets off the largest liquidation cascade on record; USDe trades near $0.65 on Binance"
+    start: 2025-10-10T20:50:00Z
+    markets: []
+    assets: [USDe]
+    episode: crash_2025_10_10
+    sources:
+      - publisher: "Galaxy Research"
+        title: "Crypto's Most Violent Flash Crash Yet"
+        date: 2025-10-15
+        url: "https://www.galaxy.com/insights/research/cryptos-flash-crash-liquidation-binance-adl-auto-deleveraging"
+      - publisher: "BIT"
+        title: "October 10: Who's to Blame for Crypto's $19 Billion Crash?"
+        date: 2026-09-04
+        url: "https://www.bit.com/knowledge-hub/october-10-crypto-crash-binance-usde"
+    note: >-
+      Galaxy dates the post that set off the cascade to 20:50 UTC; BIT dates an earlier tariff post to 14:57
+      UTC and puts about $6.9bn of liquidations between 20:50 and 21:30 UTC. On Binance, USDe fell below $1
+      from 21:20 UTC and was lowest between 21:42 and 21:51 UTC, when wBETH and BNSOL also fell about 80%
+      (Galaxy). Aave prices USDe at USDT's price (Galaxy). The dislocation was on Binance's books, so no
+      studied market is listed, although USDe was collateral in Aave Core and the USDS Comet and sUSDe in Aave
+      Core and Prime (R05, R07).
+
+  balancer_v2_2025_11_03:
+    title: "Balancer v2's Composable Stable Pools drained through a rounding error, about $128m across chains"
+    start: 2025-11-03T07:46:00Z
+    first_tx: "0x6ed07db1a9fe5c0794d44cd36081d6a6df103fab868cdd75d581e3bd23bc9742"
+    markets: []
+    assets: [osETH, wstETH, WETH, rETH, rsETH, frxETH]
+    episode: stream_elixir_2025_11
+    sources:
+      - publisher: "Balancer"
+        title: "Nov 3 Exploit Post-Mortem"
+        date: 2025-11-18
+        url: "https://medium.com/balancer-protocol/nov-3-exploit-post-mortem-51dcbeb6b020"
+      - publisher: "Check Point Research"
+        title: "How an Attacker Drained $128M from Balancer Through Rounding Error Exploitation"
+        date: 2025-11-05
+        url: "https://research.checkpoint.com/2025/how-an-attacker-drained-128m-from-balancer-through-rounding-error-exploitation/"
+      - publisher: "QuillAudits"
+        title: "The Balancer Hack 2025 (Explained)"
+        date: 2025-11-07
+        url: "https://www.quillaudits.com/blog/hack-analysis/the-balancer-hack"
+    note: >-
+      Balancer dates the first malicious transactions to 07:46 UTC on Ethereum, Arbitrum, Base, Optimism and
+      Polygon at once. first_tx is the exploit contract's construction, which ran the theft (Check Point,
+      QuillAudits). The funds were withdrawn in
+      0xd155207261712c35fa3d472ed1e51bfcd816e616dd4f517fa5959836f5b48569. Balancer paused its v6 pools at 08:07
+      UTC. The pools, not the tokens, were exploited, so no studied market is listed; osETH was collateral in
+      Aave Core and the WETH Comet (R05, R07).
+
+  stream_elixir_2025_11_04:
+    title: "Stream Finance discloses a $93m loss by an outside fund manager and stops withdrawals; xUSD and Elixir's deUSD lose their pegs; Compound pauses withdrawals from three stablecoin Comets"
+    start: 2025-11-04T03:55:00Z
+    markets: [comet_usdc, comet_usds, comet_usdt]
+    assets: [xUSD, deUSD, sdeUSD]
+    episode: stream_elixir_2025_11
+    sources:
+      - publisher: "The Block"
+        title: "Stream Finance halts withdrawals and deposits after $93 million loss disclosed"
+        date: 2025-11-04
+        url: "https://www.theblock.co/post/377400/stream-finance-halts-withdrawals-93-million-loss"
+      - publisher: "BlockEden"
+        title: "Anatomy of a $285M DeFi Contagion: The Stream Finance xUSD Collapse"
+        date: 2025-11-08
+        url: "https://blockeden.xyz/blog/2025/11/08/m-defi-contagion/"
+      - publisher: "Web3 Is Going Just Great (archived post by Stream Finance)"
+        title: "Archived tweet"
+        url: "https://www.web3isgoinggreat.com/archive/2025-11-04-0/0"
+      - publisher: "The Block"
+        title: "Elixir sunsets deUSD synthetic stablecoin following Stream Finance unwinding, aims for full redemptions"
+        date: 2025-11-06
+        url: "https://www.theblock.co/post/377961/elixir-sunsets-deusd-synthetic-stablecoin-following-stream-finance-unwinding-aims-full-redemptions"
+      - publisher: "The Defiant"
+        title: "Compound Resumes Withdrawals from USDC, USDS Markets"
+        date: 2025-11-06
+        url: "https://thedefiant.io/news/defi/compound-resumes-withdrawals-from-usdc-usds-markets-after-gauntlet-proposal"
+    note: >-
+      Start: Stream's post is archived as "Tweeted at 10:55 PM · Nov 3, 2025" with no time zone. It is read here
+      as US Eastern, so 03:55 UTC on 4 Nov, because The Block (05:01 UTC) calls it late Monday night and
+      BlockEden puts it in the early hours UTC of 4 Nov. xUSD had begun to slip on the afternoon of 3 Nov
+      (BlockEden). deUSD and sdeUSD were collateral in the USDC, USDS and USDT Comets: on 1 Nov there were about
+      7.8m, 6.1m and 8.0m deUSD and 4.9m, 2.4m and 5.0m sdeUSD (R07). Compound's pause guardian paused
+      withdrawals from all three at 19:57:23 UTC on 4 Nov
+      (0x16fad54883db273e52be49541c2c845b4ea01e81cf34c951e6292cf2238c3022). Withdrawals resumed for USDC and
+      USDS at 19:47:35 UTC on 6 Nov (0x652f423b3dc854a084a4ad8615da33334c80053957f3561fdcae53c34b4c98fb) and
+      for USDT at 17:18:11 UTC on 7 Nov (0x5f96b7c10c831a41e318e6f821519afdba1e3ec313725213d56c3ad17d492cdf)
+      (R06, R13); The Defiant's "since yesterday" is looser. Elixir announced deUSD's end on 6 Nov (The Block).
+
+  wsteth_capo_2026_03_10:
+    title: "An update to Aave's wstETH price adapter (CAPO) caps its exchange rate about 2.85% too low; about $27m of E-Mode positions liquidated in Core and Prime"
+    start: 2026-03-10T11:46:00Z
+    first_tx: "0xfbafeaa8c58dd6d79f88cdf5604bd25760964bc8fc0e834fe381bb1d96d3db95"
+    markets: [aave_core, aave_prime]
+    assets: [wstETH]
+    episode: wsteth_oracle_2026_03_10
+    sources:
+      - publisher: "Chaos Labs (Aave governance forum)"
+        title: "Post-Mortem: Exchange Rate Misallignment on wstETH Core and Prime Instances"
+        date: 2026-03-10
+        url: "https://governance.aave.com/t/post-mortem-exchange-rate-misallignment-on-wsteth-core-and-prime-instances/24269"
+      - publisher: "Rekt"
+        title: "Aave - Rekt"
+        date: 2026-03-13
+        url: "https://alpha.rekt.news/aave-rekt"
+      - publisher: "The Block"
+        title: "Aave suffers oracle glitch, triggering $26 million in unfair wstETH liquidations"
+        date: 2026-03-10
+        url: "https://www.theblock.co/post/393121/aave-oracle-glitch-wsteth"
+      - publisher: "Cointelegraph"
+        title: "How a 2.85% Price Error Triggered $27M in Liquidations on Aave"
+        date: 2026-03-16
+        url: "https://cointelegraph.com/features/how-a-2-85-price-error-triggered-27m-in-liquidations-on-aave"
+    note: >-
+      first_tx is the parameter update that Chaos Labs' Edge risk engine pushed at 11:46 UTC. BGD Labs'
+      AgentHub executed it one block later through Chainlink Automation in
+      0x32c64151469cf2202cbc9581139c6de7b34dae2012eba9daf49311265dfe5a1e (Rekt; the time is Rekt's alone).
+      10,938 wstETH were liquidated across 34 accounts (Chaos Labs). The adapter is part of Aave's price
+      oracle, so the update is in neither R04 nor R06, and R18's action table does not see it (decisions.md,
+      open questions). SparkLend, which also lists wstETH (R05), is not among the instances Chaos Labs names.
+
+  rseth_kelp_2026_04_18:
+    title: "Kelp DAO's LayerZero bridge releases 116,500 rsETH (about $292m) to an attacker, who borrows WETH against it on Aave and Compound"
+    start: 2026-04-18T17:35:00Z
+    first_tx: "0x1ae232da212c45f35c1525f851e4c41d529bf18af862d9ce9fd40bf709db4222"
+    markets: [aave_core, aave_prime, sparklend, comet_usdc, comet_weth, comet_wsteth]
+    assets: [rsETH, WETH, wstETH]
+    episode: rseth_exploit_2026_04
+    sources:
+      - publisher: "The Block"
+        title: "Kelp DAO's rsETH bridge apparently exploited for roughly $292 million in LayerZero-based attack"
+        date: 2026-04-18
+        url: "https://www.theblock.co/post/397988/kelp-daos-rseth-bridge-apparently-exploited-for-roughly-292-million-in-layerzero-based-attack"
+      - publisher: "CoinDesk"
+        title: "2026's biggest crypto exploit: $292 million gets drained from Kelp DAO with wrapped ether stranded across 20 chains"
+        date: 2026-04-18
+        url: "https://www.coindesk.com/tech/2026/04/19/2026-s-biggest-crypto-exploit-kelp-dao-hit-for-usd292-million-with-wrapped-ether-stranded-across-20-chains"
+      - publisher: "DeFi Prime"
+        title: "The KelpDAO rsETH Exploit: $292M Minted From a 1-of-1 Bridge"
+        date: 2026-04-18
+        url: "https://defiprime.com/kelpdao-rseth-exploit"
+      - publisher: "LlamaRisk (Aave governance forum)"
+        title: "rsETH incident — 2026-04-18"
+        date: 2026-04-18
+        url: "https://governance.aave.com/t/rseth-incident-2026-04-18/24481"
+    note: >-
+      Kelp's pauser multisig paused its contracts at 18:21 UTC
+      (0x4f52256ab6c8ab95d30cf994e0264f1de27e089764bb011824d5ddd47d9a1698), and two later attempts reverted at
+      18:26 and 18:28 UTC (The Block). Aave's Guardian began freezing rsETH at 18:52 UTC, in Core with
+      0xd40b8b3b5f5b0d7a5cba4b0d49a83a174eecf27d20b7c9ad2bb23a867d1c7176 and in Prime with
+      0x3467a8664730401c666f3fe47c40751334f7419858ee715ce0dd292a1d4593f9 (LlamaRisk); WETH's LTV was later
+      set to zero in both (R05). From 17:39:47 to 17:51:47 UTC, account
+      0xeba786c9517a4823a5cfd9c72e4e80bf8168129b supplied 26,000 rsETH to the WETH Comet and 9,000 to the
+      wstETH Comet, borrowed 11,962.6 WETH and 3,905.8 wstETH, and took back 13,573 and 4,000 rsETH (R06,
+      R13). That fits DeFi Prime's report of attacker positions on Compound v3, though it is not the address
+      that received the rsETH (0x8B1b6c9A6DB1304000412dd21Ae6A70a82d60D3b). rsETH was also collateral in the
+      USDC Comet; every Comet's rsETH cap was cut to zero during April (R07). SparkLend's rsETH reserve was
+      already frozen on 1 Apr (R05).

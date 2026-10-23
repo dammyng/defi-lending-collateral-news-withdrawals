@@ -232,3 +232,162 @@ def qa_issuance(settings, store, hour_index) -> bool:
     ]
     return _write(settings, "chunk6_issuance", "Chunk 6: USDC and USDT issuance (R12)", checks,
                   {"Token-months (amounts in millions)": rows})
+
+
+# ---------------------------------------------------------------------------- governance (R18)
+
+def _order_problems(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Proposals, payloads and spells whose times are out of order: created after queued, queued after executed,
+    or executed before its earliest time (eta) or after its deadline."""
+    out = []
+    for r in rows:
+        c, q, e = r.get("created_utc"), r.get("queued_utc"), r.get("executed_utc")
+        why = []
+        if c and q and q < c:
+            why.append("queued before created")
+        if q and e and e < q:
+            why.append("executed before queued")
+        if e and r.get("eta_utc") and e < r["eta_utc"]:
+            why.append("executed before its earliest time")
+        if e and r.get("deadline_utc") and e > r["deadline_utc"]:
+            why.append("executed after its deadline")
+        if why:
+            out.append({"governor": r["governor"], "kind": r["kind"], "id": r["id"], "problem": "; ".join(why)})
+    return out
+
+
+def qa_governance(settings, store, hour_index) -> bool:
+    from ch1runs.governance import R18_ACTIONS, R18_EVENTS, R18_INCIDENTS, R18_PROPOSALS, SOURCE, TITLES, topics_for
+    from ch1runs.logs import normalise_topics
+
+    cfg = settings.governance
+    if cfg is None:
+        raise SystemExit("config/governance.yaml is missing")
+    events_path = store.partition(R18_EVENTS)
+    if not store.is_complete(events_path):
+        raise SystemExit("R18 missing: run `ch1runs governance` (chunk 6).")
+    lo, hi = hour_index.block_range(hour_index.first_unix, hour_index.last_unix)
+    stale = []
+    for key, address in sorted(cfg.contracts.items()):
+        if not store.is_complete(store.partition(SOURCE, contract=key),
+                                 {"from_block": lo, "to_block": hi, "address": address,
+                                  "topics": normalise_topics(topics_for(key))}):
+            stale.append(key)
+    ev_params = store.manifest(events_path).get("params", {})
+    sources_now = {k: store.manifest(store.partition(SOURCE, contract=k)).get("sha256") for k in sorted(cfg.contracts)}
+    if ev_params.get("sources") != sources_now:
+        stale.append("R18_governance_events")
+    for path, name in ((store.partition(R18_ACTIONS), "R18_config_actions"),
+                       (store.partition(R18_PROPOSALS), "R18_proposals")):
+        if not store.is_complete(path):
+            stale.append(name)
+    counts: Counter = Counter()
+    for k, n in ev_params.get("events", {}).items():
+        counts[k.split(" ")[0]] += n
+    silent = [k for k in sorted(cfg.contracts) if not counts.get(k)]
+    proposals = store.read(store.partition(R18_PROPOSALS)).to_pylist() if store.partition(R18_PROPOSALS).is_file() \
+        else []
+    actions = store.read(store.partition(R18_ACTIONS)).to_pylist() if store.partition(R18_ACTIONS).is_file() else []
+    order = _order_problems(proposals)
+    unsent = [p for p in proposals if p["governor"] == "aave_v3_payloads_controller" and p.get("executed_utc")
+              and not any(x.startswith("proposal ") for x in p["linked"])]
+    not_in_r13 = store.manifest(store.partition(R18_ACTIONS)).get("params", {}).get("not_in_r13", 0) \
+        if actions else 0
+    unknown_rates = [a for a in actions if a["rate_change"] and a["caller_type"] == "unknown"]
+    incidents = store.read(store.partition(R18_INCIDENTS)).to_pylist() if store.partition(R18_INCIDENTS).is_file() \
+        else []
+    bad_incidents = []
+    for i in incidents:
+        why = []
+        if len(i["sources"]) < 2:
+            why.append("fewer than two sources")
+        if i["first_tx"] and i["first_tx_time_utc"] is None:
+            why.append("its first transaction was not found on chain")
+        elif i["first_tx"] and abs((i["first_tx_time_utc"] - i["start_utc"]).total_seconds()) >= 3600:
+            why.append(f"starts {i['start_utc']:%Y-%m-%d %H:%M}, its first transaction at "
+                       f"{i['first_tx_time_utc']:%Y-%m-%d %H:%M}")
+        if why:
+            bad_incidents.append({"incident": i["key"], "problem": "; ".join(why)})
+    checks = [
+        {"check": "every governance contract's logs were read over the whole hour index, and R18 built from them",
+         "pass": not stale, "detail": f"{len(cfg.contracts)} contracts" + (
+             f"; {', '.join(stale)} to build again (run `ch1runs governance`)" if stale else "")},
+        {"check": "every log decoded", "pass": ev_params.get("unknown_logs", 0) == 0 and ev_params.get(
+            "decode_errors", 0) == 0,
+         "detail": f"{ev_params.get('unknown_logs', 0)} unknown, {ev_params.get('decode_errors', 0)} that did not "
+                   "decode"},
+        {"check": "every governance contract has events (its address and topics are right)", "pass": not silent,
+         "detail": f"{len(silent)} without" + (f": {', '.join(silent)}" if silent else "")},
+        {"check": "each proposal's, payload's and spell's times are in order (created, queued, earliest time, "
+                  "executed, deadline)", "pass": not order,
+         "detail": f"{len(order)} of {len(proposals)} out of order"},
+        {"check": "every transaction that changed a market's configuration is in R13", "pass": not_in_r13 == 0,
+         "detail": f"{not_in_r13} of {len(actions)} missing"},
+        {"check": "every change of interest-rate parameters has a known caller (vote, steward, risk oracle, "
+                  "guardian, automation or deployer)", "pass": bool(actions) and not unknown_rates,
+         "detail": f"{len(unknown_rates)} of {sum(a['rate_change'] for a in actions)} rate changes unidentified"
+                   + ("; add their targets to config/governance.yaml with a source" if unknown_rates else "")},
+        {"check": "every incident has a start and at least two sources, and its first transaction (if named) is on "
+                  "chain within the hour of its start", "pass": bool(incidents) and not bad_incidents,
+         "detail": f"{len(incidents)} incidents, {len(bad_incidents)} with a problem" if incidents
+                   else "no incidents listed (config/incidents.yaml)"},
+    ]
+    by_market: dict[str, Counter] = defaultdict(Counter)
+    for a in actions:
+        for m in a["markets"]:
+            by_market[m][a["caller_type"]] += 1
+    types = ["vote", "steward", "risk_oracle", "guardian", "automation", "deployer", "unknown"]
+    unknown: dict[tuple, dict] = {}
+    for a in actions:
+        if a["caller_type"] != "unknown":
+            continue
+        u = unknown.setdefault((a["tx_to"], a["selector"]), {
+            "target": a["tx_to"] or "", "selector": a["selector"] or "", "transactions": 0, "rate_changes": 0,
+            "first": None, "last": None, "markets": set(), "events": Counter()})
+        u["transactions"] += 1
+        u["rate_changes"] += a["rate_change"]
+        u["first"] = min(u["first"] or a["hour_utc"], a["hour_utc"])
+        u["last"] = max(u["last"] or a["hour_utc"], a["hour_utc"])
+        u["markets"].update(a["markets"])
+        u["events"].update(a["events"])
+    oracle: dict[str, dict] = {}
+    for a in actions:
+        if a["caller_type"] == "risk_oracle" and a["rate_change"]:
+            for r in a["reserves"]:
+                o = oracle.setdefault(r, {"reserve": r, "first": a["hour_utc"], "last": a["hour_utc"], "changes": 0})
+                o["first"], o["last"] = min(o["first"], a["hour_utc"]), max(o["last"], a["hour_utc"])
+                o["changes"] += 1
+    items: dict[str, Counter] = defaultdict(Counter)
+    for p in proposals:
+        g = items[f"{p['governor']} {p['kind']}"]
+        g["items"] += 1
+        g["executed"] += bool(p.get("executed_utc"))
+        g["cancelled"] += bool(p.get("cancelled_utc"))
+        g["with_config_changes"] += p["config_changes"] > 0
+        g["without_title"] += not p.get("title")
+    titles_path = store.file(*TITLES)
+    tables = {
+        "Governance items": [{"governor_kind": k, **dict(v)} for k, v in sorted(items.items())],
+        "Configuration changes by caller type (transactions)": [
+            {"market": m, **{t: c[t] for t in types}} for m, c in sorted(by_market.items())],
+        "Unidentified callers": [
+            {**{k: v for k, v in u.items() if k not in ("markets", "events", "first", "last")},
+             "first": f"{u['first']:%Y-%m-%d}", "last": f"{u['last']:%Y-%m-%d}",
+             "markets": ", ".join(sorted(u["markets"])),
+             "events": ", ".join(e for e, _ in u["events"].most_common(4))}
+            for u in sorted(unknown.values(), key=lambda u: -u["transactions"])[:30]],
+        "Rate changes by the risk oracle, by reserve": [
+            {**o, "first": f"{o['first']:%Y-%m-%d %H:%M}", "last": f"{o['last']:%Y-%m-%d %H:%M}"}
+            for o in sorted(oracle.values(), key=lambda o: o["first"])],
+        "Times out of order (first 50)": order[:50],
+        "Executed Aave payloads that no proposal sent (Ethereum)": [
+            {"payload": p["id"], "executed": f"{p['executed_utc']:%Y-%m-%d %H:%M}", "title": p.get("title") or ""}
+            for p in unsent[:50]],
+        "Incidents": [{"incident": i["key"], "start": f"{i['start_utc']:%Y-%m-%d %H:%M}", "title": i["title"],
+                       "first_tx": i["first_tx"] or "", "sources": len(i["sources"])} for i in incidents],
+        "Incidents with a problem": bad_incidents,
+    }
+    if titles_path.is_file():
+        status = Counter(r["status"].split(":")[0] for r in store.read(titles_path).to_pylist())
+        tables["Titles fetched"] = [{"status": k, "count": v} for k, v in sorted(status.items())]
+    return _write(settings, "chunk6_governance", "Chunk 6: governance actions and incidents (R18)", checks, tables)

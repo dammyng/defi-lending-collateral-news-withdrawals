@@ -653,6 +653,19 @@ def cmd_stablecoin_supply(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_governance(settings: Settings, args) -> int:
+    from ch1runs.governance import build_governance
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    with _client(settings) as client:
+        out = build_governance(settings, client, store, hour_index, force=args.force, titles=not args.no_titles,
+                               retry_titles=args.retry_titles)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all already complete")
+    return 0
+
+
 def cmd_ledger(settings: Settings, args) -> int:
     from ch1runs.ledger import build_ledger
     from ch1runs.timeindex import HourIndex
@@ -744,6 +757,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 6 (stablecoin issuance) not run yet: its checks are skipped")
         else:
             ok &= qa_issuance(settings, store, HourIndex.from_store(store))
+    if args.which in ("governance", "all"):
+        from ch1runs.governance import R18_EVENTS
+        from ch1runs.qa_sources import qa_governance
+
+        if args.which == "all" and not store.partition(R18_EVENTS).is_file():
+            print("chunk 6 (governance) not run yet: its checks are skipped")
+        else:
+            ok &= qa_governance(settings, store, HourIndex.from_store(store))
     if args.which in ("ledger", "all"):
         from ch1runs.ledger import D1
         from ch1runs.qa_ledger import qa_ledger
@@ -895,6 +916,13 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--force", action="store_true", help="fetch and rebuild months that are already complete")
         s.set_defaults(func=func)
 
+    s = sub.add_parser("governance", help="chunk 6: governance actions R18 (proposals, payloads and spells; who made "
+                                          "each configuration change; incidents)")
+    s.add_argument("--force", action="store_true", help="fetch and rebuild even if complete")
+    s.add_argument("--no-titles", action="store_true", help="do not fetch titles (IPFS, spells' descriptions)")
+    s.add_argument("--retry-titles", action="store_true", help="try the titles that failed before again")
+    s.set_defaults(func=cmd_governance)
+
     s = sub.add_parser("ledger", help="chunk 7: the ledger of balance changes D1, from R02, R03, R06, R07 and R13 "
                                       "(offline)")
     s.add_argument("--market", action="append", help="limit to a market, Aave-family or Compound v3 (repeatable)")
@@ -907,7 +935,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
-                                     "ledger", "all"])
+                                     "governance", "ledger", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

@@ -1,0 +1,89 @@
+# Governance contracts (R18, chunk 6) and the accounts that change configurations without a vote.
+#
+# Sources (opened 22 and 23 Oct 2026):
+#   Aave: bgd-labs/aave-address-book (src/GovernanceV3Ethereum.sol, AaveV3Ethereum.sol, AaveV3EthereumLido.sol,
+#     GhoEthereum.sol, MiscEthereum.sol), and its npm releases 1.27.0 to 4.38.1 for accounts since replaced;
+#     events from aave/governance-v2 (contracts/interfaces/IAaveGovernanceV2.sol) and
+#     bgd-labs/aave-governance-v3 (src/interfaces/IGovernanceCore.sol,
+#     src/contracts/payloads/interfaces/IPayloadsControllerCore.sol), the topics checked against logs cached by
+#     @bgd-labs/aave-v3-governance-cache 1.0.11
+#   Compound: GovernorBravo, compound-finance/compound-protocol (contracts/Governance/GovernorBravoInterfaces.sol);
+#     the Compound Governor that replaced it (Etherscan: proxy verified with contracts/CompoundGovernor.sol,
+#     created 23 Jan 2025, block 21,688,680), whose OpenZeppelin events have the same signatures
+#   Sky: the chainlog in sky-ecosystem/spells-mainnet (src/test/addresses_mainnet.sol: MCD_PAUSE,
+#     SPARK_STARGUARD, CRON_STARGUARD_JOB); dapphub/ds-pause and ds-note (the pause's anonymous LogNote);
+#     sky-ecosystem/star-guard (src/StarGuard.sol)
+#   Spark: sparkdotfi/spark-address-registry (src/Ethereum.sol)
+#   Chainlink: docs.chain.link, Automation, supported networks (the Ethereum registry)
+
+governance:
+  aave_v2_governance: "0xEC568fffba86c094cf06b22134B23074DFE2252c"           # AaveGovernanceV2, to Jan 2024
+  aave_v3_governance: "0x9AEE0B04504CeF83A65AC3f0e838D0593BCb2BC7"           # GovernanceV3 (GovernanceCore)
+  aave_v3_payloads_controller: "0xdAbad81aF85554E9ae636395611C58F7eC1aAEc5"  # Ethereum's payloads controller
+  compound_governor_bravo: "0xc0Da02939E1441F497fd74F78cE7Decb17B66529"      # to Feb 2025
+  compound_governor: "0x309a862bbC1A00e45506cB8A802D1ff10004c8C0"            # from Feb 2025
+  sky_pause: "0xbE286431454714F511008713973d3B053A2d38f3"                    # MCD_PAUSE: executive spells
+  spark_starguard: "0x6605aa120fe8b656482903E7757BaBF56947E45E"              # SPARK_STARGUARD, from late 2025
+
+# An IPFS gateway for the titles of Aave's proposals, whose text is on IPFS; leave empty to skip them.
+ipfs_gateway: "https://ipfs.io/ipfs/"
+
+# Accounts behind configuration changes that are not votes, matched on the transaction's target (`match: to`)
+# or, for a deployer, its sender (`match: from`). A transaction that executes a governance decision (a
+# proposal, payload or spell executed in it) is a vote whoever sent it, so the Chainlink registries below
+# count only for the transactions that execute none.
+#   type: steward (a risk council acting through a risk steward, within bounds set by a vote),
+#         risk_oracle (automated updates from a risk oracle), guardian (emergency freezes, pauses, LTV cuts),
+#         automation (rules run by keepers, such as Spark's cap automator), deployer (set-up at launch).
+#   confidence: documented (named so in the protocol's address book or registry, or in Etherscan's public
+#         name tag or verified contract name), or inferred (from the account's own record; see the label).
+actors:
+  # --- Aave
+  - {address: "0x47c71dFEB55Ebaa431Ae3fbF99Ea50e0D3d30fA8", match: to, type: steward, confidence: documented,
+     label: "Aave Risk Council (Safe), through Aave's risk stewards",
+     source: "aave-address-book AaveV3Ethereum.RISK_COUNCIL, AaveV3EthereumLido.RISK_COUNCIL"}
+  - {address: "0x8513e6F37dBc52De87b166980Fa3F50639694B60", match: to, type: steward, confidence: documented,
+     label: "GHO Risk Council (Safe), through GHO's stewards",
+     source: "aave-address-book GhoEthereum.RISK_COUNCIL"}
+  - {address: "0x320A4e54e3641A7a9dAF47016a93CDe6F848A340", match: to, type: steward, confidence: inferred,
+     label: "Safe (1.3.0, created 6 Aug 2024) that set only GHO's rate and caps in Core and Prime, Dec 2024 to Jun 2025",
+     source: "Etherscan (Safe proxy); R04 and R13"}
+  - {address: "0x4b752551fC6345A7de82F76fd7a5015CA16d1a74", match: to, type: steward, confidence: inferred,
+     label: "Safe that set GHO's rate in Core and Prime (Sep 2026)", source: "R04 and R13"}
+  - {address: "0xb291232F480F41c75802C4a60F1D2AC03404Afef", match: to, type: steward, confidence: inferred,
+     label: "aaverisk.eth (Safe 1.4.1, created 24 Apr 2026)", source: "Etherscan (ENS name)"}
+  - {address: "0x6593c7De001fC8542bB1703532EE1E5aA0D458fD", match: to, type: risk_oracle, confidence: documented,
+     label: "Chainlink Automation registry, through which Aave's Edge risk-oracle injectors run",
+     source: "docs.chain.link Automation supported networks (Ethereum registry); aave-address-book AaveV3Ethereum.EDGE_INJECTOR_RATES"}
+  - {address: "0x02777053d6764996e594c3E88AF1D58D5363a2e6", match: to, type: automation, confidence: documented,
+     label: "Chainlink Automation registry 1.x (KeeperRegistry)", source: "Etherscan (verified contract name)"}
+  - {address: "0x0b93082D9b3C7C97fAcd250082899BAcf3af3885", match: to, type: risk_oracle, confidence: inferred,
+     label: "Chainlink KeystoneForwarder, through which automated workflows report (from Sep 2026)",
+     source: "Etherscan (verified contract name)"}
+  - {address: "0x2CFe3ec4d5a6811f4B8067F0DE7e47DfA938Aa30", match: to, type: guardian, confidence: documented,
+     label: "Aave Protocol Guardian (Safe)", source: "aave-address-book MiscEthereum.PROTOCOL_GUARDIAN"}
+  - {address: "0xCA76Ebd8617a03126B6FB84F9b1c1A0fB71C2633", match: to, type: guardian, confidence: documented,
+     label: "Aave Protocol Guardian before 2025 (Safe)",
+     source: "aave-address-book npm 1.27.0 to 4.x: EMERGENCY_ADMIN, PROTOCOL_GUARDIAN"}
+  - {address: "0x53cb4BB8F61fa45405dC75F476FaDAd801e653D9", match: to, type: guardian, confidence: documented,
+     label: "Aave Recovery Guardian (Safe 1.4.1, created 30 Apr 2026)", source: "Etherscan (public name tag)"}
+  - {address: "0xf71fc92e2949ccF6A5Fd369a0b402ba80Bc61E02", match: from, type: deployer, confidence: inferred,
+     label: "Sent Aave Core's listing payloads at its launch (27 Jan 2023)", source: "R13"}
+  - {address: "0x020E4359255f907DF480EbFfc8a7b7beac0c0216", match: from, type: deployer, confidence: inferred,
+     label: "Deployed Aave Prime (Lido market), Jul 2024", source: "R13"}
+  # --- Spark
+  - {address: "0x44efFc473e81632B12486866AA1678edbb7BEeC3", match: to, type: guardian, confidence: documented,
+     label: "SparkLend Freezer multisig", source: "spark-address-registry SPARKLEND_FREEZER_MULTISIG"}
+  - {address: "0x3CACa7b48D0573D793d3b0279b5F0029180E83b6", match: to, type: automation, confidence: documented,
+     label: "Gelato Network's keepers, calling Spark's cap automator", source: "Etherscan (public name tag)"}
+  - {address: "0x2276f52afba7Cf2525fd0a050DF464AC8532d0ef", match: to, type: automation, confidence: documented,
+     label: "Spark's cap automator (CapAutomator), called directly", source: "Etherscan (verified contract name)"}
+  - {address: "0x8a25A24EDE9482C4Fc0738F99611BE58F1c839AB", match: to, type: automation, confidence: inferred,
+     label: "Spark ALM relayer multisig, calling the cap automator (from Mar 2026)",
+     source: "spark-address-registry ALM_RELAYER_MULTISIG"}
+  - {address: "0xd1236a6A111879d9862f8374BA15344b6B233Fbd", match: from, type: deployer, confidence: inferred,
+     label: "Deployed and set up SparkLend (7 Mar 2023)", source: "R13"}
+  # --- Compound v3
+  - {address: "0xbbf3f1421D886E9b2c5D716B5192aC998af2012c", match: to, type: guardian, confidence: documented,
+     label: "Compound v3 pause guardian (Safe), set in the configuration of all five Comets",
+     source: "Comet configuration pauseGuardian (R06_comet_config_logs, SetConfiguration)"}
