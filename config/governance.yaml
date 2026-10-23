@@ -43,12 +43,15 @@ batchers:
 # IPFS gateways for the titles of Aave's proposals, whose text is on IPFS, tried in turn for each document; an
 # empty list skips them. A title is a label for reading, never a variable. Each document is checked against the
 # hash on chain (the raw block's SHA-256, or the file's one-block encoding), so a gateway need not be trusted and
-# any can be added, such as a local IPFS node ("http://127.0.0.1:8080/ipfs/"). trustless-gateway.link is the IPFS
-# Foundation's gateway for clients that check what they get; ipfs.io and dweb.link share its servers, cache and
-# rate limits, so listing them as well adds nothing (docs.ipfs.tech/concepts/public-utilities, read 2026-10-23).
-# Aave's tooling (aave-cli) pins each document on Pinata, hence Pinata's public gateway; 4EVERLAND's is a third,
-# independent one. Plain path gateways only ("https://host/ipfs/"): nothing is sent but the CID.
+# any can be added. First, an IPFS node of one's own (Kubo or IPFS Desktop, whose gateway is on port 8080): it
+# fetches each text from the network itself, with no public service's rate limit, and where none runs it is left
+# out after five refused connections, which take no time. trustless-gateway.link is the IPFS Foundation's gateway
+# for clients that check what they get; ipfs.io and dweb.link share its servers, cache and rate limits, so listing
+# them as well adds nothing (docs.ipfs.tech/concepts/public-utilities, read 2026-10-23). Aave's tooling (aave-cli)
+# pins each document on Pinata, hence Pinata's public gateway; 4EVERLAND's is another, independent one. Plain path
+# gateways only ("https://host/ipfs/"): nothing is sent but the CID.
 ipfs_gateways:
+  - "http://127.0.0.1:8080/ipfs/"
   - "https://trustless-gateway.link/ipfs/"
   - "https://gateway.pinata.cloud/ipfs/"
   - "https://4everland.io/ipfs/"

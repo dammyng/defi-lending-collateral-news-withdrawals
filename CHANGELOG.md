@@ -3,6 +3,31 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.6.5, 23 Oct 2026
+
+A fix for R18's titles, from the first run of 0.6.4. It read about 300 of the 810 texts, then slowed to a few a
+minute while failures climbed. trustless-gateway.link could not be reached from the network the run used (it
+served nothing, and every failure shows a ConnectError), 4EVERLAND served 43 and timed out on others, and Pinata,
+which served the rest, began to answer 429 after about 250. The client capped every rest at a minute and kept its
+pace, so Pinata kept refusing.
+
+- A 429's Retry-After is honoured in full, or 30 s if it gives none; a gateway that asks for more than 15 minutes
+  is left out of the run, with the time it may be asked again. Each new rest halves that gateway's pace (two
+  requests a second at first, one every 30 s at the slowest), and 20 answers in a row speed it up by half again.
+  A text is asked of a gateway that refuses up to six times, each after its rest, so a slowdown no longer fails
+  texts.
+- A gateway that cannot be reached five times in a row is left out of the run. One whose next request is more than
+  5 s off is asked after the others, so a resting gateway does not hold back those that answer. Once every
+  gateway is left out, the step stops, and the texts not yet asked wait for the next run rather than being failed.
+- `config/governance.yaml` lists an IPFS node of one's own first (`http://127.0.0.1:8080/ipfs/`, Kubo's or IPFS
+  Desktop's gateway): it fetches each text from the network itself, with no public service's limit. Such a node
+  gets 20 requests a second and 120 s to answer; where none runs, it is left out after five refused connections,
+  which take no time. The other gateways now have 30 s rather than 15.
+- Six texts at a time (four before). The progress line gives the time left at the pace so far.
+- `--retry-titles` asks again only for the titles that failed, not for texts that have no title or contracts that
+  have no `description()`; those answers cannot change.
+- 198 tests.
+
 ## 0.6.4, 23 Oct 2026
 
 A fix for R18's titles, found on the first run: the eight Aave proposal texts read through ipfs.io in 51 minutes

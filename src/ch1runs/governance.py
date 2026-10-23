@@ -38,6 +38,7 @@ import re
 import threading
 import time
 from collections import Counter, defaultdict
+from email.utils import parsedate_to_datetime
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -113,9 +114,18 @@ EXECUTIONS = {("aave_v2_governance", "ProposalExecuted"), ("aave_v3_payloads_con
 RATE_EVENTS = {"RateDataUpdate", "ReserveInterestRateStrategyChanged", "ReserveInterestRateDataChanged"}
 LAUNCH_DAYS = 7  # a market's own admin contracts called directly within this many days of its first change: set-up
 IPFS_GIVE_UP = 25  # IPFS documents failed in a row (every gateway tried) after which the rest wait for the next run
-IPFS_TIMEOUT = 15.0  # seconds a gateway has to answer
-IPFS_WORKERS = 4  # IPFS documents read at a time
-IPFS_PER_SECOND = 4.0  # requests a second to any one gateway, at most
+IPFS_TIMEOUT = 30.0  # seconds a gateway has to start answering (one that must fetch a text from the network is slow)
+IPFS_WORKERS = 6  # IPFS documents read at a time
+IPFS_PER_SECOND = 2.0  # requests a second to a gateway at first; halved at each 429
+IPFS_MIN_PER_SECOND = 1 / 30  # and never slower than this
+IPFS_DEFAULT_REST = 30  # seconds to rest a gateway whose 429 does not say how long
+IPFS_MAX_REST = 900  # a gateway that asks for a longer rest is left out of the run
+IPFS_TRIES = 6  # times a document is asked of a gateway that answers 429, each after its rest
+IPFS_CONNECT_FAILS = 5  # failed connections in a row after which a gateway is left out of the run
+IPFS_BUSY = 5.0  # seconds: a gateway whose next request is further off than this is asked after the others
+IPFS_LOCAL = {"127.0.0.1", "localhost", "::1"}  # an IPFS node of one's own: no shared service to spare
+IPFS_LOCAL_PER_SECOND = 20.0
+IPFS_LOCAL_TIMEOUT = 120.0  # a node fetching a text from the network for the first time can take a while
 IPFS_BLOCK = 262_144  # bytes in one block of a file added with IPFS's defaults
 IPFS_MAX_BYTES = 4_000_000  # more than any proposal's text
 SAVE_EVERY = 50  # titles read between saves (and progress lines)
@@ -457,39 +467,105 @@ class IpfsError(Exception):
     """No configured gateway sent a document's bytes (each gateway's answer is in the message)."""
 
 
+class NoGateway(IpfsError):
+    """Every gateway is left out of the run: the document was not asked of any."""
+
+
 class _Skip(Exception):
     """One gateway did not send a block: the next one is asked."""
 
 
-class _Pace:
-    """At most `per_second` requests a second to one gateway, from all the workers together; `hold` keeps them all
-    back for a while (a 429's Retry-After)."""
+# The names of the errors that mean a gateway could not be reached at all (httpx's, and Python's own).
+_NO_CONNECTION = {"ConnectError", "ConnectTimeout", "ConnectionError", "ConnectionRefusedError", "gaierror"}
 
-    def __init__(self, per_second: float):
-        self.interval = 1.0 / per_second if per_second > 0 else 0.0
-        self.next = 0.0
+
+class _Gateway:
+    """One gateway, and the pace of the requests that every worker sends it: at most `rate` a second, halved at
+    each 429 (to one every 30 s at the slowest) and raised again by half after 20 answers in a row; a 429's
+    Retry-After holds every request back for as long as it asks. It is left out of the run (`out`, with the
+    reason) after IPFS_CONNECT_FAILS failed connections in a row, or when it asks for more than IPFS_MAX_REST. A
+    node of one's own (IPFS_LOCAL) is sent more at a time, and given longer to answer."""
+
+    def __init__(self, base: str, host: str, per_second: float):
+        local = urlsplit(base).hostname in IPFS_LOCAL
+        per_second = IPFS_LOCAL_PER_SECOND if local else per_second
+        seconds = IPFS_LOCAL_TIMEOUT if local else IPFS_TIMEOUT
+        self.base, self.host, self.top, self.rate = base, host, per_second, per_second
+        self.timeout = (10.0, seconds, seconds, seconds)  # connect, read, write, pool
+        self.next = self.hold_until = 0.0
+        self.streak = self.connect_fails = 0
+        self.out = ""
         self.lock = threading.Lock()
 
-    def wait(self, stop: threading.Event) -> None:
+    def free_in(self) -> float:
+        """Seconds until it may be sent the next request."""
         with self.lock:
-            now = time.monotonic()
-            at = max(now, self.next)
-            self.next = at + self.interval
-        if at > now:
-            stop.wait(at - now)  # an interrupted run does not sit out the pause
+            return max(0.0, self.next - time.monotonic(), self.hold_until - time.monotonic())
 
-    def hold(self, seconds: float) -> bool:
+    def wait(self, stop: threading.Event) -> None:
+        reserved = None
+        while not stop.is_set():
+            with self.lock:
+                now = time.monotonic()
+                if self.hold_until > now:  # a rest: no request goes out, and no slot is kept
+                    delay, reserved = self.hold_until - now, None
+                elif reserved is not None and reserved <= now:
+                    return
+                else:
+                    reserved = max(now, self.next)
+                    self.next = reserved + 1.0 / self.rate
+                    delay = reserved - now
+                    if delay <= 0:
+                        return
+            stop.wait(delay)  # an interrupted run does not sit out the pause
+
+    def answered(self) -> None:
         with self.lock:
+            self.connect_fails = 0
+            self.streak += 1
+            if self.streak % 20 == 0 and self.rate < self.top:
+                self.rate = min(self.top, self.rate * 1.5)
+
+    def refused(self, seconds: float) -> bool:
+        """A 429: hold every request back `seconds` and halve the rate. False if it falls within a rest already
+        begun (the other workers' requests sent before it), which neither lengthens the rest nor halves again."""
+        with self.lock:
+            self.streak = 0
             until = time.monotonic() + seconds
-            if until <= self.next + 1.0:
+            if until <= max(self.hold_until, self.next) + 1.0:
                 return False
-            self.next = until
+            self.hold_until = self.next = until
+            self.rate = max(IPFS_MIN_PER_SECOND, self.rate / 2)
+            return True
+
+    def unreachable(self) -> bool:
+        """A failed connection; True when it is the one that leaves the gateway out."""
+        with self.lock:
+            self.connect_fails += 1
+            if self.connect_fails < IPFS_CONNECT_FAILS or self.out:
+                return False
+            self.out = f"not reached {self.connect_fails} times in a row"
+            return True
+
+    def leave(self, reason: str) -> bool:
+        with self.lock:
+            if self.out:
+                return False
+            self.out = reason
             return True
 
 
 def _retry_after(response) -> int:
+    """The seconds a 429 asks to wait (Retry-After, in seconds or as a date); IPFS_DEFAULT_REST if it does not say."""
     value = str((getattr(response, "headers", None) or {}).get("retry-after", "")).strip()
-    return max(0, min(60, int(value))) if value.isdigit() else 10
+    if value.isdigit():
+        return int(value)
+    if value:
+        try:
+            return max(0, int((parsedate_to_datetime(value) - dt.datetime.now(dt.UTC)).total_seconds()))
+        except (TypeError, ValueError):
+            pass
+    return IPFS_DEFAULT_REST
 
 
 class IpfsReader:
@@ -499,14 +575,15 @@ class IpfsReader:
     if its SHA-256 is the digest, or, from a gateway that sends the file instead, the file if its one-block encoding
     has that digest. No gateway has to be trusted: one that sends anything else is passed over.
 
-    Requests to each gateway are paced (`per_second`, shared by every worker), a 429 pauses that gateway for its
-    Retry-After (at most 60 s) and is tried again twice; any other failure moves on to the next gateway at once."""
+    Each gateway is paced as `_Gateway` says, for every worker together. A document is asked of the gateways in
+    the configured order, except that one whose next request is more than IPFS_BUSY seconds off (resting after a
+    429, or slowed down) is asked last; a gateway that answers 429 is asked again after its rest, up to IPFS_TRIES
+    times; any other failure moves on to the next gateway at once."""
 
     def __init__(self, http, gateways, *, per_second: float = 0.0):
         per_second = per_second or IPFS_PER_SECOND
         self.http = http
-        self.gateways = [(str(g).rstrip("/") + "/", _host(g)) for g in gateways]
-        self.pace = {host: _Pace(per_second) for _, host in self.gateways}
+        self.gateways = [_Gateway(str(g).rstrip("/") + "/", _host(g), per_second) for g in gateways]
         self.stop = threading.Event()
         self.served: Counter = Counter()  # documents, by the gateway that sent their first block
         self._lock = threading.Lock()
@@ -522,19 +599,31 @@ class IpfsReader:
         with self._lock:
             return dict(self.served.most_common())
 
+    def left_out(self) -> dict[str, str]:
+        return {g.host: g.out for g in self.gateways if g.out}
+
+    def _order(self) -> list[_Gateway]:
+        live = [g for g in self.gateways if not g.out]
+        return sorted(live, key=lambda g: g.free_in() > IPFS_BUSY)  # stable: the configured order otherwise
+
     def _read(self, digest: bytes, raw: bool, depth: int) -> tuple[bytes, str]:
-        cid, problems = _cid_text(digest, raw), []
-        for base, host in self.gateways:
+        cid, problems, asked = _cid_text(digest, raw), [], set()
+        live = self._order()
+        if not live:
+            raise NoGateway("every gateway is left out: " + "; ".join(f"{h} {r}" for h, r in self.left_out().items()))
+        for g in live:
+            asked.add(g.host)
             try:
-                body = self._get(base + cid, host)
+                body = self._get(g, cid)
             except _Skip as exc:
-                problems.append(f"{host} {exc}")
+                problems.append(f"{g.host} {exc}")
                 continue
             if hashlib.sha256(body).digest() == digest:  # the block itself
-                return (body if raw else self._file(body, depth)), host
+                return (body if raw else self._file(body, depth)), g.host
             if not raw and len(body) <= IPFS_BLOCK and hashlib.sha256(unixfs_block(body)).digest() == digest:
-                return body, host  # the file, from a gateway that does not send blocks
-            problems.append(f"{host} sent bytes that do not match the hash")
+                return body, g.host  # the file, from a gateway that does not send blocks
+            problems.append(f"{g.host} sent bytes that do not match the hash")
+        problems += [f"{g.host} left out" for g in self.gateways if g.out and g.host not in asked]
         raise IpfsError("; ".join(problems) or "no gateway")
 
     def _file(self, block: bytes, depth: int) -> bytes:
@@ -551,28 +640,41 @@ class IpfsReader:
                 raise IpfsError("larger than a proposal's text can be")
         return b"".join(parts)
 
-    def _get(self, url: str, host: str) -> bytes:
-        attempt = 0
-        while True:
-            self.pace[host].wait(self.stop)
+    def _get(self, g: _Gateway, cid: str) -> bytes:
+        for _ in range(IPFS_TRIES):
+            g.wait(self.stop)
             if self.stop.is_set():
                 raise _Skip("stopped")
+            if g.out:
+                raise _Skip("left out")
             try:
-                r = self.http.get(url, params={"format": "raw"})
+                r = self.http.get(g.base + cid, params={"format": "raw"}, timeout=g.timeout)
             except Exception as exc:  # a timeout, a refused connection: the next gateway
-                raise _Skip(type(exc).__name__) from None
+                name = type(exc).__name__
+                if name in _NO_CONNECTION and g.unreachable():
+                    log.warning("governance titles: %s was not reached %d times in a row (%s), so it is left out of "
+                                "this run", g.host, IPFS_CONNECT_FAILS, name)
+                raise _Skip(name) from None
             status = getattr(r, "status_code", 200)
+            if status == 429:
+                rest = _retry_after(r)
+                if rest > IPFS_MAX_REST:
+                    if g.leave(f"asked for a rest of {rest // 60} min"):
+                        log.warning("governance titles: %s asks for a rest of %d min, so it is left out of this run "
+                                    "(it may be asked again after %s)", g.host, rest // 60,
+                                    (dt.datetime.now() + dt.timedelta(seconds=rest)).strftime("%H:%M"))
+                    raise _Skip("HTTP 429")
+                if g.refused(rest):
+                    log.info("governance titles: %s asks for fewer requests: it rests %d s, then gets one request "
+                             "every %.1f s", g.host, rest, 1.0 / g.rate)
+                continue
+            g.answered()
             if status == 200 and r.content:
                 if len(r.content) > IPFS_MAX_BYTES:
                     raise _Skip("sent more than a proposal's text can be")
                 return r.content
-            if status == 429 and attempt < 2:
-                attempt += 1
-                wait_s = _retry_after(r)
-                if self.pace[host].hold(wait_s):
-                    log.info("governance titles: %s asks for fewer requests, so it rests for %d s", host, wait_s)
-                continue
             raise _Skip(f"HTTP {status}" if status != 200 else "sent nothing")
+        raise _Skip("HTTP 429")
 
 
 def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = False) -> dict[str, Any]:
@@ -592,7 +694,8 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
             wanted[f"ipfs:{e['ipfs_hash']}"] = ("ipfs", e["ipfs_hash"])
         elif e["item_kind"] in ("spell", "star_payload") and e["event"] in ("plot", "exec", "Plot", "Exec"):
             wanted.setdefault(f"description:{e['item_id']}", ("call", (e["item_id"], e["block_number"])))
-    todo = {k: v for k, v in wanted.items() if k not in have or (retry_failed and have[k]["status"] != "ok")}
+    todo = {k: v for k, v in wanted.items()
+            if k not in have or (retry_failed and have[k]["status"].startswith("failed"))}
     calls = sorted((k, v[1]) for k, v in todo.items() if v[0] == "call")
     ipfs = sorted((k, v[1]) for k, v in todo.items() if v[0] == "ipfs") if cfg.ipfs_gateways else []
     hosts = [_host(g) for g in cfg.ipfs_gateways]
@@ -603,7 +706,8 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
              len(ipfs), ", ".join(hosts) or "no gateway")
     now = int(dt.datetime.now(dt.UTC).timestamp())
     fetched: Counter = Counter()
-    state = {"done": 0, "in_a_row": 0, "gave_up": False, "logged": time.monotonic(), "last_failure": ""}
+    state = {"done": 0, "in_a_row": 0, "gave_up": False, "logged": time.monotonic(), "last_failure": "",
+             "ipfs_done": 0, "ipfs_start": 0.0}
     reader = None
 
     def save() -> None:
@@ -615,9 +719,15 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
     def report() -> None:
         counts = reader.counts() if reader else {}
         served = f"; from {', '.join(f'{h} {n}' for h, n in counts.items())}" if counts else ""
-        log.info("governance titles: %d of %d read (%s%s)", state["done"], total,
-                 ", ".join(f"{k} {n}" for k, n in sorted(fetched.items())), served)
-        state["logged"] = time.monotonic()
+        left = ""
+        if state["ipfs_done"] >= 10 and state["ipfs_done"] < len(ipfs):
+            per_minute = state["ipfs_done"] / max(1e-9, time.monotonic() - state["ipfs_start"]) * 60
+            minutes = (len(ipfs) - state["ipfs_done"]) / per_minute
+            when = f"about {minutes:.0f} min" if minutes >= 1 else "under a minute"
+            left = f"; {when} left at {per_minute:.1f} a minute"
+        log.info("governance titles: %d of %d read (%s%s)%s", state["done"], total,
+                 ", ".join(f"{k} {n}" for k, n in sorted(fetched.items())), served, left)
+        state["logged"], state["reported"] = time.monotonic(), state["done"]
 
     def record(key: str, title: str | None, status: str) -> None:
         have[key] = {"key": key, "title": title, "status": status, "fetched_utc": now}
@@ -647,6 +757,7 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
         if ipfs:
             reader = IpfsReader(http, cfg.ipfs_gateways)
             pool = ThreadPoolExecutor(max_workers=IPFS_WORKERS, thread_name_prefix="ipfs")
+            state["ipfs_start"] = time.monotonic()
         pending = {pool.submit(reader.document, bytes.fromhex(arg[2:])): key for key, arg in ipfs} if pool else {}
         while pending:
             finished, _rest = wait(pending, timeout=PROGRESS_SECONDS, return_when=FIRST_COMPLETED)
@@ -654,10 +765,14 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
             for f in finished:
                 key, exc = pending.pop(f), f.exception()
                 if exc is None:
+                    state["ipfs_done"] += 1
                     title = ipfs_title(f.result())
                     record(key, title, "ok" if title else "no title")
                     state["in_a_row"] = 0
+                elif isinstance(exc, NoGateway):
+                    state["no_gateway"] = str(exc)  # not asked of any gateway: left for the next run, not failed
                 elif isinstance(exc, Exception):
+                    state["ipfs_done"] += 1
                     state["last_failure"] = f"failed: {exc}"[:240]
                     record(key, None, state["last_failure"])
                     state["in_a_row"] += 1
@@ -667,6 +782,11 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
                 raise stop
             if time.monotonic() - state["logged"] >= PROGRESS_SECONDS:
                 report()
+            if state.get("no_gateway"):
+                state["gave_up"] = True
+                log.warning("governance titles: %s, so the other %d IPFS documents wait for the next run (`ch1runs "
+                            "governance --retry-titles`)", state["no_gateway"], len(ipfs) - state["ipfs_done"])
+                break
             if state["in_a_row"] >= IPFS_GIVE_UP and pending:
                 state["gave_up"] = True
                 log.warning("governance titles: %d IPFS documents failed in a row (the last: %s), so the other %d "
@@ -683,10 +803,13 @@ def fetch_titles(settings, client, store, http=None, *, retry_failed: bool = Fal
             http.close()
         if state["done"]:
             save()
-            report()
+            if state.get("reported") != state["done"]:
+                report()
     out = {"step": "titles", "status": "built" if state["done"] else "skipped (complete)", **dict(fetched)}
     if reader and reader.counts():
         out["served_by"] = reader.counts()
+    if reader and reader.left_out():
+        out["left_out"] = reader.left_out()
     if state["gave_up"]:
         out["ipfs_gave_up"] = True
     return out

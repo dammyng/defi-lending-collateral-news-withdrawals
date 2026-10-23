@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.6.4 (23 October 2026).** Chunks 1 to 5 of 12, five tables of chunk 6 and chunk 7 are
-written and pass 193 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
+**Status, version 0.6.5 (23 October 2026).** Chunks 1 to 5 of 12, five tables of chunk 6 and chunk 7 are
+written and pass 198 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
 contracts, stablecoins, governance contracts, DEX pools, exchange files and a fake BigQuery; no network).
 Chunks 1 to 5, R13 and
 chunk 7 have been run against Ethereum up to September 2026 (from January 2023; chunk 4, R13 and the
@@ -212,8 +212,8 @@ figure, free, before anything is billed. R19 and R12's issuance part (0.6.0) nee
 thousand `eth_getLogs` (filtered on the events used) and a handful of `eth_call` bundles a month: minutes.
 R18 (0.6.1) needs a few hundred `eth_getLogs` for the seven governance contracts, a few thousand block
 headers, a few hundred `eth_call` for the spells' and payloads' descriptions, and one request for each Aave
-proposal's text on IPFS (about 810, four at a time, at most four a second to a gateway): minutes, when the
-first gateway answers.
+proposal's text on IPFS (about 810, six at a time): minutes through an IPFS node of your own, an hour or more
+through the public gateways, which limit how fast they answer.
 R15 (0.6.2) needs about 4,300 eth_calls for the month-start reads of code (each a few million gas, for 380
 addresses), up to 30 more a month for every 380 wallets whose code changed, a few thousand small ones to place
 changes between events, and about 2,000 Multicall3 bundles to ask the contracts what they are: an hour or two.
@@ -412,8 +412,10 @@ ch1runs qa governance       # times in order, every rate change's caller known, 
 `--no-titles` skips the titles (no IPFS requests), `--retry-titles` fetches again the ones that failed,
 and `--force` rebuilds everything. Aave's titles come from the IPFS gateways listed in
 `config/governance.yaml`, tried in turn; every text is checked against the hash on chain, so any gateway can
-be added (a local IPFS node, say). The step logs its progress every 50 titles or 30 seconds, and stops asking
-once 25 texts in a row have failed on every gateway. If `qa governance` lists unidentified callers of rate changes, name them in
+be added. The first is an IPFS node of your own, if one runs (Kubo, `brew install ipfs`, then `ipfs init` and
+`ipfs daemon`; or IPFS Desktop): the public gateways limit how fast they answer, and the step slows down for
+them as they ask. The step logs its progress and the time left every 50 titles or 30 seconds, leaves out a
+gateway it cannot reach, and stops once 25 texts in a row have failed on every gateway. If `qa governance` lists unidentified callers of rate changes, name them in
 `config/governance.yaml` with a source and a confidence, then run `ch1runs governance` again (only the
 actions and proposals are rebuilt). `config/incidents.yaml` is hand-coded; its rule for what is listed is at
 the top of the file, and every incident needs at least two sources.

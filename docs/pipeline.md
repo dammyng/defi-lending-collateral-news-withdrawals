@@ -668,12 +668,17 @@ from its `description()`. An Aave text is asked for as a raw block (`?format=raw
 format) from the gateways of `config/governance.yaml` in turn, and kept only if its SHA-256 is the digest on
 chain, or, from a gateway that sends the file itself, if the file's one-block encoding has it; a text of
 several blocks is followed link by link, each block checked the same way. So no gateway has to be trusted.
-Four texts are read at a time, at most four requests a second go to any one gateway, and a 429 rests that
-gateway for its Retry-After (at most a minute) before two more tries; a timeout (15 s) or any other answer
-moves on to the next gateway. A failure is recorded with every gateway's answer, never fatal; after 25 in a
-row the rest wait for the next run, and `--retry-titles` tries the failed ones again. Titles are saved every
-50 and when the step ends, so a run that stops keeps them, and progress is logged every 50 titles or 30
-seconds.
+Six texts are read at a time. Each gateway is paced for all of them together: two requests a second at
+first; a 429 rests it for as long as its Retry-After asks (30 s if it does not say) and halves its pace (to
+one request every 30 s at the slowest), and 20 answers in a row speed it up by half again, back to where it
+began. The text is then asked of that gateway again, up to six times. A gateway that asks for more than 15
+minutes, or that cannot be reached five times in a row, is left out of the run, and one whose next request is
+more than 5 s off is asked after the others. A node of one's own, listed first, is not paced so (20 a
+second) and has 120 s to answer, the others 30 s. A timeout or any other answer moves on to the next gateway.
+A failure is recorded with every gateway's answer, never fatal; after 25 in a row, or once every gateway is
+left out, the rest wait for the next run, and `--retry-titles` tries the failed ones again. Titles are saved
+every 50 and when the step ends, so a run that stops keeps them, and progress (with the time left at the pace
+so far) is logged every 50 titles or 30 seconds.
 
 **Proposals.** One row per proposal, payload or spell, with the time of each step. An Ethereum payload is
 linked to the Aave proposals that sent it and takes the title of the one that executed it: a v3 proposal's

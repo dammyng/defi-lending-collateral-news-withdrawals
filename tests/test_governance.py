@@ -248,7 +248,7 @@ class FakeHttp:
         self.body = body
         self.urls = []
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, **kw):
         self.urls.append(url)
         return type("R", (), {"content": self.body})()
 
@@ -266,7 +266,7 @@ class Gateway:
         self.docs = {ipfs_cid(digest(b)): b for b in docs}
         self.mode, self.answer, self.urls = mode, answer, []
 
-    def get(self, url, params=None):
+    def get(self, url, params=None, **kw):
         self.urls.append(url)
         if self.answer and (r := self.answer(len(self.urls))) is not None:
             return r
@@ -282,8 +282,8 @@ class Web:
     def __init__(self, **gateways):
         self.gateways = gateways
 
-    def get(self, url, params=None):
-        return self.gateways[url.split("/")[2]].get(url, params)
+    def get(self, url, params=None, **kw):
+        return self.gateways[url.split("/")[2]].get(url, params, **kw)
 
 
 def fast(monkeypatch):
@@ -351,7 +351,7 @@ def test_the_reader_joins_a_file_of_several_blocks(monkeypatch):
               governance._cid_text(d2, True): leaf2}
 
     class Blocks:
-        def get(self, url, params=None):
+        def get(self, url, params=None, **kw):
             assert params == {"format": "raw"}
             block = blocks.get(url.rsplit("/", 1)[1])
             return Resp(200, block) if block else Resp(404)
@@ -368,7 +368,60 @@ def test_the_reader_rests_a_gateway_that_asks_for_fewer_requests(monkeypatch):
     always = Gateway([one], answer=lambda n: Resp(429, headers={"retry-after": "0"}))
     with pytest.raises(IpfsError, match="HTTP 429"):
         IpfsReader(always, ["https://busy.example/ipfs/"]).document(bytes.fromhex(digest(one)[2:]))
-    assert len(always.urls) == 3  # asked three times, then left
+    assert len(always.urls) == governance.IPFS_TRIES  # asked after each rest, then left for the next gateway
+
+
+def test_a_node_of_ones_own_is_given_more():
+    local = governance._Gateway("http://127.0.0.1:8080/ipfs/", "127.0.0.1:8080", 2.0)
+    public = governance._Gateway("https://g.example/ipfs/", "g.example", 2.0)
+    assert (local.rate, local.timeout[1]) == (governance.IPFS_LOCAL_PER_SECOND, governance.IPFS_LOCAL_TIMEOUT)
+    assert (public.rate, public.timeout[1]) == (2.0, governance.IPFS_TIMEOUT)
+
+
+def test_a_gateway_is_slowed_at_each_429_and_sped_up_again():
+    g = governance._Gateway("https://g.example/ipfs/", "g.example", 2.0)
+    assert g.refused(30) and g.rate == 1.0 and 29 < g.free_in() <= 30  # rests as long as it asks, then half as fast
+    assert not g.refused(30) and g.rate == 1.0  # another worker's 429 within the same rest: no second halving
+    assert g.refused(60) and g.rate == 0.5  # a longer rest asked for: halved again
+    for _ in range(20):
+        g.answered()
+    assert g.rate == 0.75  # 20 answers in a row: half as fast again, up to where it started
+    for _ in range(10):
+        g.refused(1e6 + _)
+    assert g.rate == governance.IPFS_MIN_PER_SECOND
+
+
+def test_the_reader_leaves_out_gateways_it_cannot_reach_or_that_ask_for_long_rests(monkeypatch):
+    fast(monkeypatch)
+    docs = [b'{"title": "Doc %d"}' % i for i in range(8)]
+
+    def refuse(n):
+        raise ConnectionError("no route")
+
+    down = Gateway(docs, answer=refuse)
+    banned = Gateway(docs, answer=lambda n: Resp(429, headers={"retry-after": "3600"}))
+    good = Gateway(docs)
+    reader = IpfsReader(Web(**{"down.example": down, "banned.example": banned, "good.example": good}),
+                        ["https://down.example/ipfs/", "https://banned.example/ipfs/", "https://good.example/ipfs/"])
+    for body in docs:
+        assert reader.document(bytes.fromhex(digest(body)[2:])) == body
+    assert len(down.urls) == governance.IPFS_CONNECT_FAILS and len(banned.urls) == 1  # then left out
+    assert reader.left_out() == {"down.example": "not reached 5 times in a row",
+                                 "banned.example": "asked for a rest of 60 min"}
+    assert reader.counts() == {"good.example": 8}
+    with pytest.raises(IpfsError, match=r"^good\.example HTTP 404; down\.example left out; banned\.example left out$"):
+        reader.document(bytes.fromhex(digest(b"none")[2:]))
+
+
+def test_the_reader_asks_a_resting_gateway_last(monkeypatch):
+    fast(monkeypatch)
+    one = b'{"title": "One"}'
+    first, second = Gateway([one]), Gateway([one])
+    reader = IpfsReader(Web(**{"first.example": first, "second.example": second}),
+                        ["https://first.example/ipfs/", "https://second.example/ipfs/"])
+    reader.gateways[0].refused(120)  # resting for two minutes
+    assert reader.document(bytes.fromhex(digest(one)[2:])) == one
+    assert (len(first.urls), len(second.urls)) == (0, 1)
 
 
 def test_governance_offline(settings, store):
@@ -384,7 +437,7 @@ def test_governance_offline(settings, store):
 
     http = FakeHttp(b'{"title": "Raise USDC kink on Core"}')
     assert fetch_titles(s, client, store, http)["ok"] == 2  # the proposal's IPFS document and the spell's description
-    assert http.urls == ["https://trustless-gateway.link/ipfs/" + ipfs_cid(IPFS)]
+    assert http.urls == ["http://127.0.0.1:8080/ipfs/" + ipfs_cid(IPFS)]  # the first gateway: a node of one's own
     out = build_governance(s, client, store, hidx, titles=False)
     assert [o["status"] for o in out if o["step"] == "proposals"] == ["built"]
 
@@ -490,14 +543,14 @@ def test_titles_leave_failing_gateways_and_keep_what_they_fetched(settings, stor
     monkeypatch.setattr(governance, "IPFS_WORKERS", 1)  # one at a time, so that the count is known
     s, docs = _one_gateway(settings), _proposals(store, 40)
 
-    def down(n):
+    def timing_out(n):
         time.sleep(0.01)
-        raise ConnectionError("gateway down")
+        return Resp(504)
 
-    out = fetch_titles(s, None, store, Gateway(docs, answer=down))
+    out = fetch_titles(s, None, store, Gateway(docs, answer=timing_out))
     titles = store.read(store.file(*TITLES)).to_pylist()
     assert out["ipfs_gave_up"] and 25 <= len(titles) <= 27 and out["failed"] == len(titles)
-    assert {t["status"] for t in titles} == {"failed: gw.example ConnectionError"}
+    assert {t["status"] for t in titles} == {"failed: gw.example HTTP 504"}
     monkeypatch.setattr(governance, "IPFS_WORKERS", 4)
     out = fetch_titles(s, None, store, Gateway(docs))
     assert out["ok"] == 40 - len(titles) and out["served_by"] == {"gw.example": 40 - len(titles)}  # those not tried
@@ -505,6 +558,21 @@ def test_titles_leave_failing_gateways_and_keep_what_they_fetched(settings, stor
     final = store.read(store.file(*TITLES)).to_pylist()
     assert {t["status"] for t in final} == {"ok"} and {t["title"] for t in final} == {f"Proposal {i}" for i in range(40)}
     assert fetch_titles(s, None, store, Gateway(docs)) == {"step": "titles", "status": "skipped (complete)"}
+
+
+def test_titles_stop_once_every_gateway_is_left_out(settings, store, monkeypatch):
+    fast(monkeypatch)
+    monkeypatch.setattr(governance, "IPFS_WORKERS", 1)
+    s, docs = _one_gateway(settings), _proposals(store, 40)
+
+    def refuse(n):
+        raise ConnectionError("no route")
+
+    out = fetch_titles(s, None, store, Gateway(docs, answer=refuse))
+    assert out["ipfs_gave_up"] and out["left_out"] == {"gw.example": "not reached 5 times in a row"}
+    titles = store.read(store.file(*TITLES)).to_pylist()
+    assert len(titles) == governance.IPFS_CONNECT_FAILS  # the others are left untried for the next run, not failed
+    assert fetch_titles(s, None, store, Gateway(docs), retry_failed=True)["ok"] == 40
 
 
 def test_titles_are_kept_when_a_run_stops(settings, store, monkeypatch):
