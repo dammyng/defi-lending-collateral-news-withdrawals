@@ -1,12 +1,12 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 7 led to the
-choices below. None of those changes a
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 8 led to the
+choices below. None of those in the first table changes a
 hypothesis, an estimating equation or a variable definition. Those that change what the design says about data
 collection should be entered in its deviations log before the design is registered (gate G0); the first table
-is written in the log's own columns for that purpose. The second table, decided on 24 October 2026 before the
-derived tables of chunk 9 were built, does change variable definitions and, in its fifth row, the model: it is
-for the deviations log too, and for the supervisors to confirm before gate G2.
+is written in the log's own columns for that purpose. The second table, decided on 24 and 25 October 2026
+before the derived tables of chunk 9 were built, does change variable definitions and, in its fifth row, the
+model: it is for the deviations log too, and for the supervisors to confirm before gate G2.
 
 ## For the design's deviations log
 
@@ -54,12 +54,16 @@ for the deviations log too, and for the supervisors to confirm before gate G2.
 | 23 Oct 2026 | Data collection, part 1: R18 (titles) | From 0.6.4 Aave's proposal texts are read as raw IPFS blocks and kept only when their SHA-256 is the proposal's on-chain `ipfsHash` (or, from a gateway that sends the file, when the file's one-block encoding has it), from trustless-gateway.link, Pinata's public gateway and 4EVERLAND's in turn, paced and in parallel | On the first run the eight texts read through ipfs.io in 51 minutes all failed. The IPFS Foundation now limits backend requests to ipfs.io and dweb.link and points clients that check what they get to trustless-gateway.link, which shares their servers and limits, so listing all three adds nothing; Aave's tooling pins each text on Pinata. Checking the hash makes every gateway interchangeable and the titles reproducible from the chain alone. The encoding was checked on IPFS's own examples and on Aave v3 proposal 300, whose text as BGD's governance cache holds it, put back in its front matter, gives the CID of its on-chain hash |
 | 23 Oct 2026 | Data collection, part 1: R18 (titles) | From 0.6.5 a gateway's 429 is honoured in full (Retry-After) and halves its pace; a gateway not reached five times in a row, or asking for more than 15 minutes, is left out of the run; an IPFS node of one's own is listed first | On the first 0.6.4 run trustless-gateway.link could not be reached from the network used, and Pinata's public gateway refused requests after about 250 texts; with its rests capped at a minute and the pace kept, it went on refusing. The public gateways are meant for light use, and a node of one's own fetches the texts from the network without asking any of them; the hash check makes the source irrelevant to the result |
 | 25 Oct 2026 | Data collection, part 1: R12 (transfers) | R12's transfers come from BigQuery's `token_transfers`, for the ledger's withdrawals (D1) from `state_start`, each timed by its block (R13): the withdrawn token out of the owner's wallet within the hour after the withdrawal (both ends included); when the funds were paid to another address, that address's transfers of them later in the same transaction; and, for each address the funds reached, its transfers of the token within a day of its first two receipts of the month, unless more than five owners' funds reached it that month (a hub, not searched) or it is one of the study's lending contracts. A window returns at most 100 transfers per withdrawal (10 for a forward window) and is marked when cut short. Each month is scanned twice, eight columns each time; the transaction hash is not read. Ether is not followed (0.6.9) | The design names the withdrawers' wallets; D1's attribution makes a routed withdrawal its owner's, and the receiver's own transaction shows where a router sent the funds. The second hop is the decision of 24 October (second table, row 2): a deposit address serves one customer, so an address many owners' funds reach is a pool, a router or an exchange's own wallet, and searching it would add only other users' flows. The caps bound what busy wallets (bots, exchanges) return without hiding that they were cut. Two scans a month at eight columns (835 GiB in all on the run of 25 October) fit within a free TiB; the hash would add about a third. Ether moves are in `traces`, the dataset's largest table: in D1 a third of WETH withdrawals by count, about 9% by amount, were paid to the five contracts that received the most WETH for other owners (WETH gateways among them), so the WETH pools' destinations are partly unobserved, which D6 reports |
+| 25 Oct 2026 | Derived tables: D1 (Compound v3 debt) | Compound v3 borrow positions are rebuilt from the events, account by account, in a table beside D1 (D1_comet_debt): a Withdraw borrowed what it did not take from supply; a Supply repaid what it did not add to supply (all of the debt, if a supply Transfer follows); an AbsorbDebt wiped the borrower's debt; a transfer of base whose two sides differ moved debt. Each change is principal at the hour's replayed borrow index (or R07's). A transfer that repays its receiver's debt, or makes its sender borrow, with no Transfer on that side is kept as an amount no account holds, per market, so that the principals still add up to R07's total borrow base at every hour (0.7.0) | The pure-supplier status (A4) needs every wallet's debt, and a Comet borrower's debt shows in no event of its own; reading every account from the endpoint at every hour is out of reach. A table beside D1 leaves D1, and R15 built on it, as they were. On the run of 25 October the totals agree with R07 within 3.8 × 10^-6 at every hour (the largest gaps in the USDC Comet's first days); the amounts no account holds come to −2.86 million USDC of principal (11 transfers on 1 August 2023, most likely repaying two borrowers that never supplied in any of the eight markets) and under $300 in each other Comet |
+| 25 Oct 2026 | Derived tables: D2 | Beside the ledger's balances (scaled supply, scaled variable debt, stable debt's principal; Compound v3 supply and debt principals), D2 holds each Aave-family position's collateral flag and the owner's e-mode category, from R02 (ReserveUsedAsCollateralEnabled and Disabled, UserEModeSet), and each Compound v3 collateral balance, from R06's collateral events. Its stretches are cut at month ends, a stretch carried into a month keeping where it began (0.7.0) | The design lists the collateral flag and e-mode in D2, and the ledger does not hold them; Compound v3 collateral is a position of the design's universe (R15 labels its holders). Months cut at their ends are read, checked and rebuilt one at a time, as the ledger's are |
 
-## Decisions on the derived tables and the model (24 October 2026)
+## Decisions on the derived tables and the model (24 and 25 October 2026)
 
 Taken before D4 to D6 were built and before any outcome was examined, on the facts of the stored tables given
 in each row. Rows 1, 4 and 5 change a variable definition or the model, so they are deviations from the design;
-row 5 is to be confirmed with the supervisors before gate G2.
+row 5 is to be confirmed with the supervisors before gate G2. Rows 6 and 7 were decided on 25 October, when D3
+was written: row 6 (the $1 floor) changes A4's definition, and is to be confirmed with the supervisors before
+G2 with row 5; row 7 settles a definition the design leaves open.
 
 | Date | Section | Change | Reason |
 | --- | --- | --- | --- |
@@ -68,6 +72,8 @@ row 5 is to be confirmed with the supervisors before gate G2.
 | 24 Oct 2026 | Derived tables: D6 (paused hours) | A pool-hour in which withdrawals were paused at any moment is left out of the estimation; the hours before a pause stay in; freezes, which stop new supply and borrowing but not withdrawals, are not left out. Robustness: the affected pools left out of the whole episode | Withdrawals are zero by force in paused hours. In the window only Compound paused withdrawals (R06, R18): the USDC, USDS and USDT Comets from 19:57 UTC on 4 November 2025 to 6 November (USDC, USDS) and 7 November (USDT); the USDC Comet from 19:07 UTC on 18 April 2026 to 25 April, and the WETH and wstETH Comets to 01:07 UTC on 5 May. Aave paused only its rsETH reserve, a collateral asset, from 23 April 2026 |
 | 24 Oct 2026 | Derived tables: D5 (hours without a market price) | Where an asset has no market price in an hour, a pool-hour's shock measures (S1, S2) are missing if assets without a market price make up more than 5% of the pool's exposure that hour, and are computed over the priced assets otherwise. Robustness: Aave's oracle for the asset without a market price, as the design does for PTs | ezETH has no market price in 5,292 material hours, 3 November 2025 to 22 August 2026, which span four named episodes; rsETH in 202 hours from June to September 2026 (`qa prices`). Their oracles follow the issuer's exchange rate, which hardly moves: taken for a market price, they would record no shock where the shock is not observed, and bias the estimates towards none |
 | 24 Oct 2026 | Derived tables: D6 (uncovered losses); the model | A pool's uncovered loss as a share of its supply enters the model as a covariate fixed in advance: Aave's reserve deficit (R05's `deficit`, from DeficitCreated and DeficitCovered) and Compound's reserves below zero (R07). Robustness: the pool-hours with an uncovered loss above 0.5% of supply left out and analysed separately. To be confirmed with the supervisors before G2 | Aave Core's WETH reserve recorded a deficit of 52,964 WETH, about 2.6% of its supply, at 18:00 UTC on 6 May 2026 (the rsETH positions liquidated after the governance vote of that day), still uncovered on 30 September 2026, the end of the window (no DeficitCovered for WETH since; R02, R05). Compound's WETH and wstETH Comets held reserves of −11,041 WETH and −3,883 wstETH for two hours on 9 May 2026, when the attacker's positions were absorbed with rsETH valued at nil, and were made good by 03:00 UTC; the USDT Comet's reserves fell to −$7.6m, 3.9% of its supply, on 6 November 2025. A loss left uncovered gives the first to withdraw an advantage, the run incentive the study is about, from a solvency source and through hours the design counts as normal (Aave's WETH, its largest pool, for nearly five months) |
+| 25 Oct 2026 | Derived tables: D3 (pure suppliers, A4) | A wallet owes when its debt across the eight markets (Aave-family variable and stable debt, Compound v3 base debt), valued in dollars at the markets' oracle prices at the end of each transaction that changes it, is $1 or more; under $1 counts as none. Otherwise A4 as written: a pure supplier owed nothing at the hour's start nor at the end of any transaction in the 24 hours before (`pure`). Morpho Blue debt (R19) is a flag beside it (`morpho_debt_24h`), not part of it. Robustness: 30 days for 24 hours (`debt_30d`); a floor of nil or of $100 (D3 rebuilt with another `DUST_USD`). To be confirmed with the supervisors before G2 | Repayments leave units of debt behind. At the end of September 2026, 1,731 of the 43,545 Aave-family suppliers above $1 that D3 calls pure owed something under $1, with 0.07% of the $34.0bn supplied; counted as borrowers, they would class as levered wallets that had repaid. Pure suppliers held 25.8% of supply then; 412 of them (0.34% of supply) had owed in the past 30 days, and 220 (0.07%) held Morpho Blue debt |
+| 25 Oct 2026 | Derived tables: D3 (tenure) | A wallet's tenure counts from its first supply in any of the eight markets (aTokens of the Aave-family markets, Compound v3 base supply; collateral is not supply), from each market's launch (`first_supply_utc`); lending in Aave v2 or Compound v2 before is not read | One wallet, one tenure across the markets it can move between; the eight markets' histories are complete from launch, and the earlier versions are outside the study's universe |
 
 ## Further choices (no change to the design)
 
@@ -383,6 +389,40 @@ for each of the ten routers that carried the most routed withdrawals, the rows w
 are not in the random sample, until five of that router's are checked; it has a file of its own, written once,
 and is drawn beside a random sample written before it existed.
 
+**D2: what a row is.** A row starts at the end of a transaction that changes anything in the position (an
+amount, the collateral flag, the e-mode category, which applies to all of the owner's positions in the market),
+and a position emptied in a transaction has no row after it; an Aave reserve still flagged as collateral at a
+zero balance is kept in D2_state, not in the rows (the pool clears the flag when a whole balance goes, but its
+test compares amounts after rounding: 19 such positions in the three markets at the end of September 2026). The balance after a transaction is D1's `balance_after_tx`, which any of the transaction's rows
+gives. Comet's first implementation (the USDC market, 2022) kept absorbed collateral as the market's own until
+sold, and its `buyCollateral` emitted WithdrawCollateral from the market: those legs are the market's, not an
+account's, and are left out of D2 (on the run of 25 October the market still held 1.5 × 10^-10 WETH of it,
+which `qa positions` allows for).
+
+**D3: when debt is valued.** At the end of each transaction that changes a wallet's debt in any market, every
+debt position of the wallet is valued at the start of that hour (R05's and R07's reads at B(T)), and the total
+decides whether the wallet owes. Between transactions the value is not renewed, so a debt just under $1 that
+interest or a price lifts above it counts as none until the wallet's next change, and the reverse: only debts
+within cents of the floor can be affected. Debt in a reserve listed within the hour is valued at R05's first
+read of it. The two months before `state_start` are read without being reported, so that the 30-day window
+starts full; their debt is valued at R05's first hour.
+
+**D3: which hours a wallet has.** The hours in which it holds anything in the eight markets at the hour's start
+or at the end of one of the hour's transactions, so that a wallet that enters and leaves within an hour still
+has that hour's status, and a wallet that holds nothing is not in D3 (the window flags of a wallet that comes
+back still count what it owed before it left). A Morpho Blue borrower that holds nothing in the eight markets
+is not in D3.
+
+**Chunk 8's checks against the endpoint.** `qa positions` reads, at month ends, 30 Aave-family wallets (scaled
+balances of every reserve listed, collateral and borrowing flags, e-mode) and 20 Compound v3 accounts
+(`userBasic`'s principal, within a millionth, and `userCollateral`), chosen by hash among the positions D2_state
+holds; and, for the design's check of the pure-supplier status, 100 wallet-hours drawn by hash from D3's runs:
+15 pure, 15 pure after owing in the past 30 days, 20 pure while holding debt under $1 at a month's start, and 50
+with debt. The pure ones must owe under $1.50 at the hour's start, 12 hours before and 24 hours before
+(`getUserAccountData` in the three Aave-family markets, `borrowBalanceOf` in the five Comets, valued as D3
+values them); those with debt at least $0.50. The margins allow for interest and prices that moved since D3
+last valued the debt. The design asked for 50 hours; drawing four kinds tests the floor and the window too.
+
 ## Known gaps in the data
 
 * **SparkLend DAI rate curve, 1 Oct 2023 to 29 Jan 2024** (2,895 hours in R05). Spark's DAI rate
@@ -417,6 +457,16 @@ and is drawn beside a random sample written before it existed.
   $5,869). In these hours the venues the study reads offered no two-sided market in rsETH, and in most of
   them no bid at all: a fact about rsETH's market, for D5 to handle (chunk 9).
 
+* **Compound v3 debt no event attributes** (D1_comet_debt, 0.7.0). 127 transfers of base on the five Comets,
+  August 2022 to September 2026, repaid a receiver's debt or made a sender borrow without a Transfer of supply
+  on that side, so no event names that account. Their amounts are kept per market (`unattributed`), the totals
+  stay right, and each account's debt is right again once it repays in full or is absorbed. What remains on
+  30 September 2026: −2.86 million USDC of principal in the USDC Comet, from 11 transfers on 1 August 2023,
+  which match the debts of two borrowers (0x62e6…3a62 and 0x9ab2…69c7, $1.95 million and $0.91 million of
+  principal) that have not changed since; neither ever supplied in any of the eight markets, so D3 calls them
+  borrowers wrongly, but no supplier's status depends on it. Under $300 remains in each of the other Comets.
+  Reading their `userBasic` (`qa positions` does for a sample) would settle it.
+
 ## Open questions
 
 * **Rebuilding R13 without a Google Cloud account.** Anyone can rebuild the other tables with an archive
@@ -447,10 +497,9 @@ and is drawn beside a random sample written before it existed.
   among others). `qa labels` lists those with the most events, and the minimal proxies among them by
   implementation. Which to name, and by what source, belongs with the hand checks of the 500 largest
   suppliers (chunk 8), since they carry most of the balances.
-* **Compound v3 borrow positions (chunk 8).** Supply principals are settled in chunk 7, which replays the
-  accruals between R07's reads. Borrow positions are harder: a base transfer that borrows from the sender
-  or repays the receiver's debt emits no event, so the pure-supplier check (chunk 8) will read `userBasic`
-  for the wallets it classifies. To decide when chunk 8 is written.
+* **Compound v3 borrow positions (chunk 8).** Answered on 25 October 2026: rebuilt from the events in
+  D1_comet_debt (first table), the transfers that name no account kept apart (known gaps), and checked by
+  `qa positions` against `userBasic` for a sample of accounts.
 
 * **Data deposit size.** Raw logs dominate the volume (an estimate of 10 to 20 GB for chunks 1 to 3).
   OSF Storage allows 5 GB for a private project and 50 GB for a public one; depositing the R-tables

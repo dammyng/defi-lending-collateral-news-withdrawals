@@ -95,7 +95,8 @@ def cmd_info(settings: Settings, args) -> int:
             "raw/R11_chainlink_answers", "source/bigquery_tx_meta", "raw/R13_tx_meta", "derived/D1_ledger",
             "derived/D1_state", "derived/D1_hourly_totals", "source/bigquery_transfers",
             "raw/R12_withdrawal_windows", "raw/R12_withdrawal_transfers", "raw/R12_forward_windows",
-            "raw/R12_forward_transfers")},
+            "raw/R12_forward_transfers", "derived/D1_comet_debt", "derived/D2_position_spells", "derived/D2_state",
+            "derived/D3_wallet_status")},
         "bigquery": {"dataset": settings.bigquery.dataset, "project": settings.bigquery.project or
                      "GOOGLE_CLOUD_PROJECT not set"} if settings.bigquery else None,
     }
@@ -716,9 +717,34 @@ def cmd_ledger(settings: Settings, args) -> int:
         from ch1runs.ledger_comet import build_comet_ledger
 
         if store.file(*MARKETS_FILE).is_file():
+            from ch1runs.comet_debt import build_comet_debt
+
             out += build_comet_ledger(settings, store, hour_index, comets, force=args.force)
+            out += build_comet_debt(settings, store, hour_index, comets, force=args.force)  # 0.7.0: the debt side
         else:
             out.append({"compound_v3": "registry missing: run chunk 4 first; its markets are skipped"})
+    _print(out)
+    return 0
+
+
+def cmd_positions(settings: Settings, args) -> int:
+    """Chunk 8: the position spells D2, market by market, then the wallet status D3 across all of them."""
+    from ch1runs.positions import build_positions
+    from ch1runs.timeindex import HourIndex
+    from ch1runs.wallet_status import build_wallet_status
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    chosen = args.market or []
+    names = list(settings.markets) + list(settings.comets)
+    unknown = [m for m in chosen if m not in names]
+    if unknown:
+        raise SystemExit(f"unknown market {unknown[0]!r}; choose from {sorted(names)}")
+    out = build_positions(settings, store, hour_index, chosen or names, force=args.force)
+    if chosen:
+        out.append({"table": "D3", "status": "not built: it needs every market (run without --market)"})
+    else:
+        out.append(build_wallet_status(settings, store, hour_index, force=args.force))
     _print(out)
     return 0
 
@@ -823,6 +849,20 @@ def cmd_qa(settings: Settings, args) -> int:
             client = _client(settings) if settings.rpc.url else None
             try:
                 ok &= qa_transfers(settings, store, HourIndex.from_store(store), client, registry, comets)
+            finally:
+                if client is not None:
+                    client.close()
+    if args.which in ("positions", "all"):
+        from ch1runs.positions import D2
+        from ch1runs.qa_positions import qa_positions
+
+        if args.which == "all" and not store.files(D2):
+            print("chunk 8 (positions) not run yet: its checks are skipped")
+        else:
+            registry, comets = _lending_registries(settings, store)
+            client = _client(settings) if settings.rpc.url else None
+            try:
+                ok &= qa_positions(settings, store, HourIndex.from_store(store), client, registry, comets)
             finally:
                 if client is not None:
                     client.close()
@@ -1003,13 +1043,19 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
     s.set_defaults(func=cmd_ledger)
 
+    s = sub.add_parser("positions", help="chunk 8: the position spells D2 (from D1, D1_comet_debt, R02 and R06) and "
+                                         "the wallet status D3 (with R05, R07, R15 and R19); offline")
+    s.add_argument("--market", action="append", help="limit D2 to a market (repeatable); D3 then waits for all")
+    s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+    s.set_defaults(func=cmd_positions)
+
     s = sub.add_parser("ledger-audit", help="chunk 7: write the sample of routed withdrawals for the hand audit "
                                             "(once; a sample already there is kept)")
     s.set_defaults(func=cmd_ledger_audit)
 
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
-                                     "governance", "ledger", "labels", "transfers", "all"])
+                                     "governance", "ledger", "labels", "transfers", "positions", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

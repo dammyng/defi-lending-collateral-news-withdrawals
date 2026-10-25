@@ -9,7 +9,9 @@ Google's public BigQuery dataset, checked against the logs read from the chain,
 Morpho Blue's borrows (R19), USDC and USDT issuance (part of R12), governance
 actions with the incident list (R18), wallet labels (R15), and the transfers
 of withdrawn funds out of withdrawers' wallets (the rest of R12, from
-BigQuery). Chunk 7 builds the ledger of balance changes (D1).
+BigQuery). Chunk 7 builds the ledger of balance changes (D1), and chunk 8 the
+Compound v3 debt beside it, the position spells (D2) and the wallet status with
+the pure-supplier status (D3).
 """
 
-__version__ = "0.6.9"
+__version__ = "0.7.0"

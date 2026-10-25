@@ -231,14 +231,15 @@ def _upgrades(store, market: str, month: str, times: dict) -> dict[int, list[tup
 
 
 def _replay(flows: list[tuple], left: dict, end: int | None, switch: tuple | None = None,
-            curve_after: tuple | None = None) -> tuple[dict[int, int], int] | None:
+            curve_after: tuple | None = None) -> tuple[dict[int, int], int, dict[int, int]] | None:
     """Comet's accrual replayed through an hour: from R07's opening state (indexes, totals, last accrual and rate
     curve), each accrual takes the rates the curve gives at the utilisation of the moment, and each transaction
     then moves the totals (its supply Transfers' principals, its borrowing at the borrow index). `switch`: an
     upgrade within the hour (time, block, transaction index), after which accruals take `curve_after` (R07's
     curve at the hour's end). `flows`: (time, block, transaction index, supply change, borrow change, supply
-    Transfers) in order. Returns the supply index at each accrual time and the index at `end` (R07's next last
-    accrual), or None without the opening state."""
+    Transfers) in order. Returns the supply index at each accrual time, the index at `end` (R07's next last
+    accrual), and the borrow index at each accrual time and at `end` (for the debt, comet_debt.py), or None
+    without the opening state."""
     curve = left.get("curve")
     if curve is None or None in (left["borrow_index"], left["supply_base"], left["borrow_base"]):
         return None
@@ -247,6 +248,7 @@ def _replay(flows: list[tuple], left: dict, end: int | None, switch: tuple | Non
     isi, ibi, tsb, tbb, last = left["index"], left["borrow_index"], left["supply_base"], left["borrow_base"], \
         left["accrued"]
     path: dict[int, int] = {}
+    bpath: dict[int, int] = {}
 
     def accrue(t: int, cv: tuple) -> None:
         nonlocal isi, ibi, last
@@ -263,13 +265,15 @@ def _replay(flows: list[tuple], left: dict, end: int | None, switch: tuple | Non
             return None
         accrue(t, curve_after if switch is not None and (block, txi) > switch[1:] else curve)
         path[t] = isi
+        bpath[t] = ibi
         for v in values:
             dp = -((-abs(v) * SCALE) // isi)
             tsb += dp if v > 0 else -dp
         tbb = max(tbb + db * SCALE // ibi, 0)
     if end is not None:
         accrue(end, curve_after if switch is not None and end >= switch[0] else curve)
-    return path, isi
+        bpath[end] = ibi
+    return path, isi, bpath
 
 
 def _opening(flows: list[tuple], left: dict, right: dict | None, ups: list[tuple]) -> tuple[tuple | None, bool]:

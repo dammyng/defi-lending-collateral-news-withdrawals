@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.6.9 (25 October 2026).** Chunks 1 to 5 of 12, chunk 6 and chunk 7 are written and pass
-223 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.7.0 (25 October 2026).** Chunks 1 to 8 of 12 are written and pass
+230 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -16,8 +16,14 @@ contracts' totals exactly at every hour, and every Compound v3 market's within 6
 chunk 6 with the rest of R12, the transfers of withdrawn funds out of the withdrawers' wallets within an hour,
 and on from the addresses they reached within a day (to tell an exchange's deposit addresses), from
 BigQuery's token transfers: run on 25 October 2026, its sample agreeing with the endpoint in every transfer.
-The hand checks of the 500 largest suppliers are done (their scripts are in `tools/hand_checks/`). Chunks 8
-to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+0.7.0 adds chunk 8: Compound v3 debt account by account, the position spells D2 and the wallet status D3, the
+pure-supplier status of the design (A4, with a $1 floor). Tried on the Mac's data on 25 October 2026, every
+position open at a month's end equals the ledger's, Compound v3 collateral and debt add up to the contracts'
+totals at every hour (the debt within 4 x 10^-6), and 64% of the Aave-family suppliers above $1 at the end of
+September 2026 were pure suppliers, with 25.8% of the supply; `qa positions` passed on the Mac the same day,
+its samples agreeing with the endpoint. The hand checks of the 500 largest suppliers are done (their scripts are
+in `tools/hand_checks/`).
+Chunks 9 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -28,7 +34,8 @@ to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 | 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run (17 Oct 2026), checks pass (with 0.5.1's rule on fees, 22 Oct) |
 | 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); governance actions and incidents R18; wallet labels R15; transfers out of withdrawers' wallets (R12, BigQuery) | R12, R13, R15, R18, R19 | Run, checks pass: R13 (17 Oct 2026), R19 and issuance (23 Oct), R18 and R15 (24 Oct), R12's transfers (25 Oct) |
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
-| 8 to 12 | Positions, panels, checks, analysis | R14, R16, R17, D2 to D9 | Planned |
+| 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
+| 9 to 12 | Panels, checks, analysis | R14, R16, R17, D4 to D9 | Planned |
 
 ## Contents
 
@@ -199,7 +206,9 @@ prints PASS or FAIL.
 | 5 | about 250,000 to 400,000 | `eth_call` for R11: about 5 to 10 bundles of 60 reads an hour over 27,000 hours, depending on how many pools are kept (`price-sources` prints the count), and 1 to 5 more an hour for Balancer's pools and Uniswap v4's (`balancer-sources` and `uniswap-v4-sources` print how many they kept; two reads a v4 pool an hour); a few thousand `eth_getCode` and `eth_getLogs` to date sources, find Balancer's pools (about 700 requests over the two Vaults' histories), find Uniswap v4's pools and their changes of liquidity (about 1,000 to 2,000 requests from January 2025) and fetch Chainlink answers. Plus about 850 Binance files (about 2 GB) and about 20,000 Coinbase requests (some 1.5 hours at 4 a second), which do not use the endpoint |
 
 Chunk 7 calls no endpoint: about five minutes for the Aave-family markets and one for Compound v3, with at
-most about 1.5 GB of memory (Aave Core's busiest month).
+most about 1.5 GB of memory (Aave Core's busiest month). Chunk 8 calls none either but for `qa positions`'s
+samples (about 250 `eth_call` bundles): on 25 October 2026 the Compound v3 debt took under a minute, D2 and D3
+about two minutes each, with at most 1.7 GB of memory (D3).
 
 Chunk 6's R13 runs one BigQuery query a month (about 50) and about 2,000 endpoint calls (a sample of 12
 transactions a month, three calls each, and any transaction BigQuery lacks). The queries scan whole monthly
@@ -384,6 +393,23 @@ again (their inputs now include R06's configuration table and R07's collateral t
 skipped), then `ch1runs qa ledger`, `ch1runs ledger-audit` (it keeps the random sample and adds the top-up by
 router) and `ch1runs qa prices` (the rule on fees).
 
+### Positions and wallet status (chunk 8, 0.7.0)
+
+Chunk 8 reads what chunks 2 to 7 stored and calls no endpoint but for its checks:
+
+```bash
+ch1runs ledger            # 0.7.0 adds the Compound v3 debt (D1_comet_debt); D1's months already built are skipped
+ch1runs positions         # D2, the position spells of the eight markets, then D3, the wallet status
+ch1runs qa positions      # D2 against the ledger and R07; D3's consistency; samples read from the endpoint
+```
+
+`positions` builds D2 month by month for every market (`--market` for some, then D3 waits for all; `--force`
+to rebuild), skipping months already built from the same inputs, and then D3, which it rebuilds whole when
+any input changed. `qa positions` writes `reports/qa/chunk8_positions.md`; its last three checks read the
+endpoint (a few hundred calls): a sample of wallets at month ends, and the design's check of the
+pure-supplier status both ways (wallet-hours called pure must owe under $1.50 at the hour and 12 and 24 hours
+before, and wallet-hours with debt at least $0.50).
+
 ### Morpho Blue borrows and stablecoin issuance (chunk 6, 0.6.0)
 
 Both read only the chain, from the hour index on (chunk 1), and nothing built before needs rebuilding:
@@ -524,6 +550,9 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | D1 hourly totals | `derived/D1_hourly_totals/market=…/month=…/` | token × hour start | 7 |
 | D1 balances at month end | `derived/D1_state/market=…/month=…/` | token × wallet | 7 |
 | D1 token eras | `derived/D1_token_eras.parquet` | token × implementation | 7 |
+| D1 Compound v3 debt | `derived/D1_comet_debt/market=…/month=…/` (state and hourly totals in `D1_comet_debt_state/`, `D1_comet_debt_totals/`) | change in an account's debt | 8 |
+| D2 position spells | `derived/D2_position_spells/market=…/month=…/` (month-end state in `D2_state/`) | wallet × reserve × stretch of time | 8 |
+| D3 wallet status | `derived/D3_wallet_status/month=…/` | wallet × run of hours | 8 |
 | Attribution audit | `reports/ledger/attribution_audit.csv` and `attribution_audit_routers.csv` (and `.md`) | routed withdrawal | 7 |
 
 Example query with DuckDB (`pip install duckdb`; replace `data/` with your `CH1RUNS_DATA_DIR`):
@@ -537,9 +566,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|all` reads the data, never changes it, and writes
-`reports/qa/<check>.md` (to read) and `.json` (for scripts). The command exits with status 1 if any check
-fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|all`
+reads the data, never changes it, and writes `reports/qa/<check>.md` (to read) and `.json` (for scripts). The
+command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 8 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -556,6 +585,7 @@ fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
 | 6, R15 | the wallets those of D1 and R06 as they are now; the code of every wallet read at every month start around its activity, every read succeeded; the probe equal to eth_getCode on a sample; every change of code located to the day, and to the event where the wallet had events that day; every stretch of contract code asked what it is; every wallet labelled from before its first event to after its last; the configured D3M and Liquidity Layer accounts labelled as such |
 | 6, R12 transfers | every month from `state_start` has R12's four tables, built from the current BigQuery answers, D1 and R13; every withdrawal timed by its block (R13), every receiver window searched, every amount stored; a sample of windows (a few a month of each kind, not cut short) read again with `eth_getLogs` gives the same transfers, recipients and amounts |
 | 7 | every month of every market has its ledger, built from its current inputs; wallets' scaled aToken balances sum to R05's scaled total supply at every hour, exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every Mint and Burn matches a pool action; no balance below zero; every rounding test fits Aave's rule of its implementation; Compound v3: the gap between the principals and R07's total supply base moving, hour to hour, by no more than the error the ledger declares, and within 10^-6 of it, none below zero beyond the index's possible error; 100 routed withdrawals checked by hand, all correct, and five of each of the ten busiest routers |
+| 8 | every month of every market's D2 built from its current inputs, each starting where the last ended, without problems; the positions open at each month's end equal to the ledger's balances, wallet by wallet, exactly; Compound v3 collateral adding up to R07's totals at every hour (but for the market's own, 2022) and debt within 10^-5 of R07's total borrow base; D3 built from its current inputs, its flags consistent; from the endpoint, 30 Aave-family wallets and 20 Compound v3 accounts as D2 has them at month ends, and the pure-supplier status both ways on 100 wallet-hours |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) need later chunks and are listed in

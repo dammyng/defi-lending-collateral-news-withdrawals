@@ -1096,8 +1096,8 @@ amounts are strings; the assets are as of the market's last accrual (`last_updat
 One row per change in one wallet's balance from one token event, after the design's attribution rules · key
 `transaction_hash`, `log_index`, `part` · sorted by block and log index. For Aave Core, Aave Prime and
 SparkLend: every aToken, variable debt token and stable debt token from its reserve's listing; for the five
-Compound v3 markets: base-asset supply (debt is not in the ledger: a Compound v3 borrower's debt shows in no
-event). How each change is measured is set out at the head of `src/ch1runs/ledger.py` and
+Compound v3 markets: base-asset supply (a Compound v3 borrower's debt shows in no event of its own; it is
+rebuilt beside D1, in D1_comet_debt, chunk 8). How each change is measured is set out at the head of `src/ch1runs/ledger.py` and
 `src/ch1runs/ledger_comet.py`.
 
 | Column | Type | Unit | Description |
@@ -1208,6 +1208,118 @@ One row per Aave-family token and implementation era: which rounding the ledger 
 | `rounding` | string | `half_up` (to v3.4) or `v3.5` |
 | `decided_by` | string | `evidence`: the era's own events decided it; `inherited`: they showed nothing either way (a reserve nobody borrows from, whose index stays at one, never does), so it took another era's with the same implementation, else that of the tokens of its type upgraded in the same block, else the token's previous era's, else that of most of the market's tokens of its type |
 | `evidence` | string | JSON counts of the tests: `pair_half`, `pair_ceil`, `pair_neither` (a transfer's scaled amount against its token amount), `exact`, `window`, `outside` (a Mint's or Burn's amount against the pool event's) |
+
+## D1_comet_debt: Compound v3 debt (chunk 8, 0.7.0)
+
+### `derived/D1_comet_debt/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per change in one account's base debt · the columns of D1 (above), with `token_type` `base_debt`,
+`scaled_change` the change in the debt's principal (positive for more debt; tokens = principal × `index` ÷
+10^15, `index` the base borrow index) and `balance_after_tx` the debt principal after the whole transaction.
+Built by `ch1runs ledger` from R06, R07, R13 and R01, for the five Comets from their launch, beside D1 so that
+D1 and what was built on it (R15) stay as they were. How each change is read is set out at the head of
+`src/ch1runs/comet_debt.py`.
+
+| `channel` | Meaning |
+| --- | --- |
+| `borrow` | A Withdraw's amount beyond the supply it burnt; a transfer that took the sender below zero |
+| `repay` | A Supply's amount that minted no supply (if a Transfer of supply follows, the debt was repaid in full first) |
+| `liquidation` | An AbsorbDebt: the borrower's debt wiped |
+| `transfer` | A transfer of base whose two sides differ: the sender borrowed, or the receiver repaid, the difference |
+| `rounding` | A debt left within its possible error after a repayment, set to zero |
+
+`counterparty`: the receiver of the borrowed base (Withdraw's `to`), the payer (Supply's `from`), the absorber.
+Manifest `params`: as D1's, with `debtors_at_end`, `unattributed` (below) and `stats` (rows by channel, changes
+at an exact or an interpolated index, hours whose borrow index was replayed, exactly or within 10^-9 of R07's,
+whole repayments that settled an unattributed amount, and problems such as `repaid_beyond_debt`).
+
+### `derived/D1_comet_debt_state/market=<market>/month=YYYY-MM/part-0.parquet`
+
+Every account's debt principal at the month's end · key `token` (the Comet), `owner` · columns `scaled` (the
+principal) and `uncertainty` (principal units it may be off by). Manifest `params.unattributed`: the principal
+of borrowing and repayment no event attributes to an account, so far.
+
+### `derived/D1_comet_debt_totals/market=<market>/month=YYYY-MM/part-0.parquet`
+
+At every hour boundary: `snapshot_utc`, `block_number` (B(T)), `reserve` (base token), `token` (the Comet),
+`token_type` (`base_debt`), `scaled_total` (the summed debt principals) and `unattributed`. `qa positions`
+holds their sum to R07's `total_borrow_base` at every hour, within 10^-5.
+
+Unattributed amounts. A transfer of base that repays its receiver's debt (or makes its sender borrow) without
+a Transfer of supply on that side names no one for it. On the run of 25 October 2026 they came to −2.86
+million USDC of principal in the USDC Comet (11 transfers on 1 August 2023, most likely repaying the two
+borrowers whose recorded debt has stood at that amount since, neither of which ever supplied in any of the
+eight markets), and to under $300 in each of the other four.
+
+## D2: position spells (chunk 8, 0.7.0)
+
+### `derived/D2_position_spells/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per wallet, reserve and stretch of time over which nothing in the position changes · key `owner`,
+`reserve`, `kind`, `valid_from_block`, `valid_from_tx`. A new row starts at the end of each transaction that
+changes the position. Rows are cut at the month's ends: a stretch carried in from an earlier month starts at
+the month's first block with `valid_from_tx` −1, and one that runs on past the month's end has null
+`valid_to_block` and `valid_to_tx`. The position at the end of block b is the row with (`valid_from_block`,
+`valid_from_tx`) at or before b's end and (`valid_to_block`, `valid_to_tx`) after it. A position with nothing
+in it has no row.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `owner`, `reserve` | string | | The market, the wallet, and the reserve's underlying asset (Compound v3: the base token, or the collateral asset) |
+| `kind` | string | | `reserve` (Aave Core, Aave Prime, SparkLend), `base` (Compound v3 base supply and debt), `collateral` (Compound v3 collateral) |
+| `valid_from_block`, `valid_from_tx` | int64, int32 | | The block and transaction index after which the row holds (−1: from before the month's first transaction) |
+| `valid_to_block`, `valid_to_tx` | int64, int32 | | The block and transaction after which it no longer holds; null if it runs past the month's end |
+| `since_block`, `since_tx` | int64, int32 | | Where the stretch began, in this month or an earlier one |
+| `supply` | decimal(38, 0) | scaled units; token units for collateral | Aave: the scaled aToken balance; Compound v3 base: the supply principal; collateral: the balance in the asset's units |
+| `variable_debt` | decimal(38, 0) | scaled units | Aave: the scaled variable debt; Compound v3 base: the debt principal (D1_comet_debt); null for collateral |
+| `stable_debt` | decimal(38, 0) | token units | Aave: the stable debt's principal; null for Compound v3 |
+| `collateral_on` | bool | | Aave: the reserve is used as collateral (ReserveUsedAsCollateralEnabled and Disabled, R02); true for Compound v3 collateral, false for base |
+| `emode` | int16 | | Aave: the owner's e-mode category in the market (UserEModeSet, R02; 0 for none); null for Compound v3 |
+
+Built by `ch1runs positions` from D1 (balances after each transaction), R02 (collateral flags and e-mode) and,
+for Compound v3, D1_comet_debt and R06 (SupplyCollateral, WithdrawCollateral, TransferCollateral,
+AbsorbCollateral, which seizes the whole balance); Comet's first implementation also emitted
+WithdrawCollateral from the market itself when it sold absorbed collateral, which is the market's own and is
+left out. Manifest `params`: `chain` (as D1's), `rules`, `rows`, `rows_by_kind`, `open_at_end`, `carried_in`,
+`stats` and `problems` (a log without a transaction index, collateral below zero, an absorption that seized
+other than the balance).
+
+### `derived/D2_state/market=<market>/month=YYYY-MM/part-0.parquet`
+
+Every open position at the month's end, from which the next month starts · the columns of D2 from `owner` to
+`emode` without the validity columns, `kind` also `emode` (one row per owner with an e-mode category, `reserve`
+empty). An Aave reserve flagged as collateral at a zero balance is kept here, not in D2.
+
+## D3: wallet status (chunk 8, 0.7.0)
+
+### `derived/D3_wallet_status/month=YYYY-MM/part-0.parquet`
+
+One row per wallet and run of hours with one status, from `extraction.state_start` · key `wallet`, `from_utc`
+· sorted by wallet and time. A status describes the wallet at the start of hour T (the end of block B(T)). A
+wallet has rows for the hours in which it holds a position in one of the eight markets (any D2 row) at the
+hour's start or at the end of one of the hour's transactions. Rows are cut at the month's ends.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `wallet` | string | The wallet (D2's owner) |
+| `from_utc`, `to_utc` | timestamp[s, UTC] | The run's first hour, and the hour after its last |
+| `has_debt` | bool | The wallet owes $1 or more across the eight markets at the hour's start |
+| `debt_24h`, `debt_30d` | bool | It owed $1 or more at the hour's start or at the end of a transaction in the 24 hours (30 days) before |
+| `pure` | bool | Not `debt_24h`: a pure supplier in the design's sense (A4), with the $1 floor |
+| `morpho_debt_24h` | bool | It held borrow shares in a Morpho Blue market (R19) at some time in the 24 hours before the hour's start (A4's check; not part of `pure`) |
+| `wallet_type` | string | R15's `type` at B(T) |
+| `first_supply_utc` | timestamp[s, UTC] | The hour of its first supply in any of the eight markets (aTokens, Compound v3 base supply; collateral is not supply), from each market's launch; null before it |
+
+Debt in dollars: Aave-family variable debt at R05's `normalized_variable_debt` and stable debt at its
+principal, each at R05's `price` ÷ `base_currency_unit`; Compound v3 debt at R07's `base_borrow_index` and Aave
+Core's price of the base token (else SparkLend's, else Aave Prime's, else one dollar for a stablecoin none
+lists); all read at the start of the hour of the transaction, and valued at the end of each transaction that
+changes the wallet's debt in any market. The two months before `state_start` are read too, unreported, their
+debt valued at R05's first hour (R05 begins on `state_start`). Manifest `params`: `digest` (SHA-256 over every
+input file's: D2 of every market, R05, R07, R19, R15 and the registries; D3 is rebuilt whole when any
+changes), `rules`, `dust_usd`, `window_hours`, `long_window_days`, `lead_in_months`, `price_sources`,
+`stablecoins`, `rows`, `wallets`, `wallet_hours`, `pure_wallet_hours`, `debt_wallet_hours`,
+`morpho_wallet_hours`, `unlabelled_wallets`, `stats` and `problems`.
 
 ## Manifests
 

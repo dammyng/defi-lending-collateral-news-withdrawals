@@ -8,9 +8,10 @@ Uniswap v4's from 0.3.3); chunk 6 from 0.4.0 (R13, transaction metadata from Big
 October 2026) to 0.6.9 (Morpho Blue's borrows R19 and USDC and USDT issuance in 0.6.0, governance actions and
 the incident list R18 in 0.6.1, wallet labels R15 in 0.6.2, and R12's transfers out of withdrawers' wallets,
 run on 25 October); and chunk 7, the ledger D1, with 0.5.0 and 0.5.1 (22 October), hand audit included.
-0.5.1 also stops pools charging more than 1% from setting prices (chunk 5). The hand checks of the 500
-largest suppliers, chunk 8's manual part, are done (`tools/hand_checks/`). The rest are planned and will be
-added in order.
+0.5.1 also stops pools charging more than 1% from setting prices (chunk 5). Chunk 8 (0.7.0), the Compound v3
+debt, the position spells D2 and the wallet status D3, was run on 25 October and passes its checks, the samples
+read from the endpoint included; its manual part, the hand checks of the 500 largest suppliers, is done
+(`tools/hand_checks/`). The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -21,7 +22,7 @@ added in order.
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run (17 Oct 2026), checks pass (with 0.5.1's rule on fees, 22 Oct) |
 | 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); transfers out of withdrawers' wallets (0.6.9) | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | Run, checks pass (R12's transfers on 25 Oct 2026) |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
-| 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Hand checks done (25 Oct 2026, into R15 with 0.6.8); the rest planned |
+| 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
 | 10 | Remaining checks (indexes, spare cash, coverage, published figures); data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
 | 11 | Pilot with S1 blinded and power simulation; code registered; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
@@ -32,7 +33,7 @@ and the registries of chunks 2 and 4 (they name the assets to price), and its ch
 needs chunks 2 and 4 (R13 covers the contracts of their registries and is checked against their stored logs;
 R19 and R12's issuance part need only chunk 1; R18 needs R04, R06 and R13; R15 needs D1, from chunk 7, and
 R06; R12's transfers need D1 and R13);
-7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
+7 needs 2, 4 and 6; 8 needs 7, and R05, R07, R15 and R19 for D3; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
 Gates bind: no pilot before G1, no confirmatory run before G2. Chunk 11's analysis code is written and
@@ -958,10 +959,76 @@ without a Transfer in 2022, an index after an upgrade) and fixes them: rebuilt o
 all five markets keep every hourly move within its allowance, the largest gaps 5 x 10^-10 (USDC), 2 x 10^-11
 (WETH), 8 x 10^-12 (USDT), 4 x 10^-12 (wstETH) and 4 x 10^-10 (USDS), with no principal below zero.
 
-## Chunks 8 to 12 (planned)
+## Chunk 8: position spells and wallet status (D2, D3; 0.7.0)
 
-* **8. Positions and wallet status (D2, D3).** Spells of constant position per wallet and reserve;
-  pure-supplier status across the three protocols; the 50-hour pure-supplier check by `eth_call`.
+**Modules.** `comet_debt.py` (Compound v3 debt, built by `ch1runs ledger`), `positions.py` (D2),
+`wallet_status.py` (D3) and `qa_positions.py` (the checks). The tables are described in the data dictionary.
+
+**Compound v3 debt (D1_comet_debt).** A Comet stores each account's base balance as one signed principal,
+and D1 follows its supply side. The debt side shows in no event of its own, so it is read from each
+transaction's events: a Withdraw borrowed what it did not take from supply, a Supply repaid what it did not add
+to supply (all of the debt, when a supply Transfer follows), an AbsorbDebt wiped the borrower's debt, and a
+transfer of base whose two sides differ moved debt between them. Each change is principal at the borrow index
+of its moment: the hour's replay of Comet's accrual (chunk 7) when it ends on R07's next indexes, or within
+10^-9 of them, else a line between R07's two reads of the hour; R07's own index at the hour's last accrual. A
+transfer whose borrowing or repaying side no Transfer names is kept as an amount no account holds, so that the
+principals add up to R07's total borrow base at every hour. It is a table beside D1, so that D1 and R15, built
+on it, stay as they were.
+
+**Position spells (D2).** For each wallet and reserve, a row for every stretch over which nothing in the
+position changes, from the end of the transaction that set it: the ledger's balances after the transaction
+(scaled aTokens, scaled variable debt and stable debt's principal; Compound v3's supply and debt principals),
+the collateral flag and the e-mode category from R02, and Compound v3 collateral from R06. Months are built in
+order from each market's launch, each from the previous month's end state (D2_state), chained as the ledger is,
+and cut at their ends so that each month is read on its own.
+
+**Wallet status (D3).** For each wallet, runs of hours with one status, from `state_start`: whether it owed $1
+or more across the eight markets at the hour's start (`has_debt`), at any transaction's end in the 24 hours
+(`debt_24h`) or 30 days (`debt_30d`) before, hence whether it was a pure supplier (`pure`, the design's A4 with
+the $1 floor of 25 October); whether it held Morpho Blue debt in the 24 hours before (A4's check); its R15
+label; and the hour of its first supply in any of the eight markets (tenure). Debt is valued in dollars at the
+markets' oracle prices and indexes at each transaction that changes it. D3 reads every market's D2 month by
+month, with R05, R07, R19 and R15, and is rebuilt whole when any of them changes.
+
+**Commands.**
+
+```bash
+ch1runs ledger            # builds D1_comet_debt beside D1 (the D1 months already built are skipped)
+ch1runs positions         # D2 for the eight markets, then D3 (--market for D2 alone, --force to rebuild)
+ch1runs qa positions      # the checks; the samples need the endpoint (ETH_RPC_URL)
+```
+
+**Checks** (`reports/qa/chunk8_positions.md`). Every month of D2 built from its current inputs, starting from
+where the last ended, with no problems; the positions open at each month's end equal to the ledger's
+balances then, wallet by wallet, exactly (D1_state; D1_comet_debt_state); Compound v3 collateral adding up to
+R07's totals at every hour, but for what the market itself held (2022), which may change only across an
+absorption or a sale; Compound v3 debt adding up to R07's total borrow base within 10^-5 at every hour; D3
+built from its current inputs, its runs in order and its flags consistent; and, from the endpoint, samples
+of D2 at month ends and the pure-supplier status both ways (docs/decisions.md says how they are drawn).
+
+**Tried on the real data** (25 October 2026, on the Mac's data, in the desktop app's Linux machine with 3 GB of
+memory). The Compound v3 debt took 38 seconds; D2, 287 market-months, about two minutes (at most 1.3 GB of
+memory); D3, 36 months and two read before, about two minutes (1.7 GB); the offline checks, under a minute and a
+half. Every position open at a month's end equals the ledger's, in all 287 market-months; Compound v3
+collateral matches R07 in all 1,065,564 asset-hours, the USDC market holding 146,437,966 wei of WETH of its
+own since September 2022; the debt principals are within 3.8 × 10^-6 of R07's total borrow base at every hour
+(USDC, in its first days; WETH 1.6 × 10^-10, USDT 3.3 × 10^-12, wstETH 5 × 10^-13, USDS 2.8 × 10^-9). The trial
+found and fixed two things before release: the 2022 USDC market's own collateral sales (WithdrawCollateral
+from the market), which took a balance below zero, and the launch hours of the USDC market, where a line
+between R07's reads put the debt 1.5 × 10^-5 off, which the replayed index (within 10^-14) mends. At the end of
+September 2026, 43,545 of the 67,580 Aave-family suppliers above $1 (64%) were pure suppliers, holding 25.8%
+of the $34.0bn supplied.
+
+**First run** (0.7.0, 25 October 2026, on the Mac). `ch1runs ledger`, `positions` and `qa positions` reproduced
+the trial, and every check passed, those against the endpoint included: the 30 Aave-family wallets and 18
+Compound v3 accounts read at month ends agreed with D2 (balances, flags, e-mode exactly; principals within a
+millionth), and all 100 wallet-hours of the pure-supplier check agreed both ways: the 50 called pure owed at most
+$0.79 at any of the three hours read (the 20 holding debt under $1 included), the 50 with debt at least $2.41.
+Of the pure suppliers' $8.8bn at the end of September 2026, $2.1bn was Sky's (its Liquidity Layer, in
+SparkLend): without Sky, 6% of SparkLend's supply was pure.
+
+## Chunks 9 to 12 (planned)
+
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
   the pool × hour panel with S1 and S2, outcomes, mechanisms and exclusion flags.
 * **10. Freeze (G1).** The remaining checks, including the published figures; the data report;
@@ -974,7 +1041,7 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.6.9)
+## Module map (version 0.7.0)
 
 | Module | Role |
 | --- | --- |
@@ -1015,4 +1082,8 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
 | `ledger.py` | D1 for the Aave family: scaled balances event by event, the rounding of each implementation era found from the events, channels, attribution through intermediaries, hourly totals, monthly checkpoints |
 | `ledger_comet.py` | D1 for Compound v3: supply principals from the Transfers, the index from Comet's accrual replayed between R07's reads (or following utilisation), each account's uncertainty |
 | `qa_ledger.py` | Checks and report for D1 (chunk 7); the sample of routed withdrawals for the hand audit |
+| `comet_debt.py` | D1_comet_debt: Compound v3 debt account by account from the events, at the replayed borrow index; what no event attributes kept apart (chunk 8) |
+| `positions.py` | D2: position spells per wallet and reserve, with collateral flags, e-mode and Compound v3 collateral, month by month (chunk 8) |
+| `wallet_status.py` | D3: each wallet's debt in dollars across the eight markets, the 24-hour and 30-day windows, Morpho Blue debt, R15's label and first supply, in runs of hours (chunk 8) |
+| `qa_positions.py` | Checks and report for chunk 8, with samples read from the endpoint and the pure-supplier check both ways |
 | `cli.py` | The `ch1runs` command |

@@ -3,6 +3,45 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.7.0, 25 Oct 2026
+
+Chunk 8: the Compound v3 debt, the position spells D2 and the wallet status D3, with the design's pure-supplier
+status (A4) and its check.
+
+- Compound v3 debt account by account (`comet_debt.py`, built by `ch1runs ledger` after the supply ledger): a
+  Withdraw borrowed what it did not take from supply, a Supply repaid what it did not add to it (all of the debt
+  when a supply Transfer follows), an AbsorbDebt wiped the debt, and a transfer of base whose sides differ moved
+  debt; each change at the hour's replayed borrow index (R07's at the hour's last accrual; a line between R07's
+  reads when no replay ends within 10^-9 of them). Transfers with no Transfer on their debt side are kept as
+  amounts no account holds, per market. Tables `D1_comet_debt`, `D1_comet_debt_state`, `D1_comet_debt_totals`,
+  beside D1, which is not rebuilt (R15 stays as it is). `ledger_comet._replay` also returns the borrow index
+  along its path.
+- `ch1runs positions` (`positions.py`, then `wallet_status.py`): D2, one row per wallet, reserve and stretch with
+  nothing changed, from D1's balances after each transaction, R02's collateral flags and e-mode, D1_comet_debt and
+  R06's collateral events (the 2022 market's own collateral sales left out), cut at month ends and chained month
+  to month (`D2_state`); then D3, runs of hours per wallet from `state_start`: debt of $1 or more across the eight
+  markets at the hour's start, in the 24 hours and the 30 days before (`pure` = none in 24 hours), Morpho Blue
+  debt in the 24 hours before (a flag), R15's label and the hour of the first supply in any market. Debt is valued
+  at the oracle prices and indexes of R05 and R07 at each transaction that changes it; two months before
+  `state_start` are read for the windows.
+- `ch1runs qa positions` (`qa_positions.py`): D2 built and chained without problems; the positions open at every
+  month's end equal to the ledger's, exactly; Compound v3 collateral equal to R07's totals at every hour (but for
+  the market's own, which may change only across an absorption or a sale) and debt within 10^-5 of R07's total
+  borrow base; D3 current and consistent; from the endpoint, 30 Aave-family wallets and 20 Compound v3 accounts at
+  month ends against D2 (scaled balances, collateral and borrowing flags, e-mode; `userBasic`, `userCollateral`),
+  and the pure-supplier status both ways on 100 wallet-hours (pure: under $1.50 at the hour and 12 and 24 hours
+  before; with debt: at least $0.50).
+- Decisions of 25 October (docs/decisions.md): the $1 floor on debt in A4 (for the supervisors with row 5 of the
+  24 October table), tenure from the first supply in any of the eight markets, Morpho Blue debt as a flag, D2's
+  added fields, the Compound v3 debt beside D1.
+- Tried on the Mac's data on 25 October 2026 (docs/pipeline.md): all offline checks pass; 43,545 of the 67,580
+  Aave-family suppliers above $1 at the end of September 2026 were pure, with 25.8% of the $34.0bn supplied.
+- Run `ch1runs ledger`, `ch1runs positions`, then `ch1runs qa positions` (with the endpoint). Run on the Mac on
+  25 October 2026: every check passes, the endpoint samples included (docs/pipeline.md, "First run").
+- 230 tests (seven new: the Compound v3 debt against the model of comet_sim; D2 from the Aave and Compound
+  models, with collateral flags, e-mode and collateral; D3 in a world written by hand, `tests/status_world.py`;
+  and the checks, with a fake endpoint that answers from D2).
+
 ## 0.6.9, 25 Oct 2026
 
 Chunk 6's last table: R12's transfers out of withdrawers' wallets, from BigQuery's token transfers, for the
