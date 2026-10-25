@@ -7,8 +7,9 @@ R07) and Sky's savings rates, vaults and balances (R08, R09); and exchange and
 on-chain prices (R10, R11). Chunk 6 adds transaction metadata (R13) from
 Google's public BigQuery dataset, checked against the logs read from the chain,
 Morpho Blue's borrows (R19), USDC and USDT issuance (part of R12), governance
-actions with the incident list (R18), and wallet labels (R15). Chunk 7 builds
-the ledger of balance changes (D1).
+actions with the incident list (R18), wallet labels (R15), and the transfers
+of withdrawn funds out of withdrawers' wallets (the rest of R12, from
+BigQuery). Chunk 7 builds the ledger of balance changes (D1).
 """
 
-__version__ = "0.6.7"
+__version__ = "0.6.9"

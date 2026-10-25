@@ -93,7 +93,9 @@ def cmd_info(settings: Settings, args) -> int:
             "raw/R09_d3m_hourly", "raw/R09_liquidity_layer_balances", "raw/R10_cex_prices",
             "raw/R11_onchain_prices", "raw/R11_balancer_prices", "raw/R11_uniswap_v4_prices",
             "raw/R11_chainlink_answers", "source/bigquery_tx_meta", "raw/R13_tx_meta", "derived/D1_ledger",
-            "derived/D1_state", "derived/D1_hourly_totals")},
+            "derived/D1_state", "derived/D1_hourly_totals", "source/bigquery_transfers",
+            "raw/R12_withdrawal_windows", "raw/R12_withdrawal_transfers", "raw/R12_forward_windows",
+            "raw/R12_forward_transfers")},
         "bigquery": {"dataset": settings.bigquery.dataset, "project": settings.bigquery.project or
                      "GOOGLE_CLOUD_PROJECT not set"} if settings.bigquery else None,
     }
@@ -621,6 +623,23 @@ def cmd_tx_meta(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_transfers(settings: Settings, args) -> int:
+    """Chunk 6: R12's transfers out of withdrawers' wallets, from BigQuery (needs D1 and R13; no endpoint)."""
+    from ch1runs.bq import LazyRunner
+    from ch1runs.timeindex import HourIndex
+    from ch1runs.transfers import build_transfers, transfer_months
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    _require_index_from(hour_index, settings.state_start, "extraction.state_start")
+    registry, comets = _lending_registries(settings, store)
+    months = transfer_months(settings, args.start_month, args.end_month)
+    _print(build_transfers(settings, store, LazyRunner(settings), hour_index, registry, comets, months,
+                           force=args.force, requery=args.requery, dry_run=args.dry_run, max_usd=args.max_usd,
+                           max_gib=args.max_gib))
+    return 0
+
+
 def cmd_morpho_borrows(settings: Settings, args) -> int:
     from ch1runs.morpho import build_morpho, deploy_block, missing_months, morpho_months
     from ch1runs.timeindex import HourIndex
@@ -793,6 +812,20 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 6 (wallet labels) not run yet: its checks are skipped")
         else:
             ok &= qa_labels(settings, store, HourIndex.from_store(store))
+    if args.which in ("transfers", "all"):
+        from ch1runs.qa_transfers import qa_transfers
+        from ch1runs.transfers import R12_WINDOWS
+
+        if args.which == "all" and not store.files(R12_WINDOWS):
+            print("chunk 6 (transfers) not run yet: its checks are skipped")
+        else:
+            registry, comets = _lending_registries(settings, store)
+            client = _client(settings) if settings.rpc.url else None
+            try:
+                ok &= qa_transfers(settings, store, HourIndex.from_store(store), client, registry, comets)
+            finally:
+                if client is not None:
+                    client.close()
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -948,6 +981,22 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true", help="read and rebuild even if complete")
     s.set_defaults(func=cmd_labels)
 
+    s = sub.add_parser("transfers", help="chunk 6: R12's transfers out of withdrawers' wallets within an hour, and "
+                                         "on from where they arrived, from BigQuery (after the ledger D1)")
+    s.add_argument("--start-month", help="first month, YYYY-MM")
+    s.add_argument("--end-month", help="last month, YYYY-MM")
+    s.add_argument("--dry-run", action="store_true",
+                   help="only estimate what the scans would read and cost (free), write nothing")
+    s.add_argument("--max-usd", type=float, help="stop before running anything if the scans would cost more "
+                                                 "(default: bigquery.max_usd_per_command)")
+    s.add_argument("--max-gib", type=float,
+                   help="scan months, oldest first, only while this run's scans add up to at most this many GiB "
+                        "(1000 to stay inside a free TiB a month); the rest are left for a later run, with this "
+                        "project or another")
+    s.add_argument("--force", action="store_true", help="rebuild R12 from the stored answers (no query, free)")
+    s.add_argument("--requery", action="store_true", help="scan again even months answered (billed)")
+    s.set_defaults(func=cmd_transfers)
+
     s = sub.add_parser("ledger", help="chunk 7: the ledger of balance changes D1, from R02, R03, R06, R07 and R13 "
                                       "(offline)")
     s.add_argument("--market", action="append", help="limit to a market, Aave-family or Compound v3 (repeatable)")
@@ -960,7 +1009,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
-                                     "governance", "ledger", "labels", "all"])
+                                     "governance", "ledger", "labels", "transfers", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

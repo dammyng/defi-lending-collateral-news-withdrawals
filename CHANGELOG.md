@@ -3,6 +3,57 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.6.9, 25 Oct 2026
+
+Chunk 6's last table: R12's transfers out of withdrawers' wallets, from BigQuery's token transfers, for the
+secondary outcome on where withdrawn funds go and the decision of 24 October on exchanges' deposit addresses.
+
+- `ch1runs transfers` (`transfers.py`): for every withdrawal of the ledger (D1) from `state_start`, timed by R13,
+  the withdrawn token's transfers out of the owner's wallet within the hour after it, and, when the funds were
+  paid to another address, that address's transfers of them later in the same transaction; then, for the
+  addresses the funds reached, their transfers of the token within a day of their first two receipts in the
+  month (not for an address more than five owners' funds reached, a hub, nor for the study's lending contracts).
+  Four tables, by month: `R12_withdrawal_windows`, `R12_withdrawal_transfers`, `R12_forward_windows`,
+  `R12_forward_transfers`.
+- One query, run twice a month on `token_transfers` (hop 1, then hop 2, which needs hop 1's answer and the
+  previous month's): eight columns, not the transaction hash; the windows go as packed query parameters (at
+  most 5.2 MB in the busiest month's first scan, measured on the Mac's D1). Every window returns its first
+  transfers (100 a withdrawal, 10 a forward window) and one more, so a window cut short is marked. bq.py's guards
+  apply: a free dry run of every month, the command's budget, each job capped at its estimate plus 10%, the job
+  log, rows fetched free from a job that ran if their download failed, `--max-gib` for a free TiB. Answers are
+  stored (`source/bigquery_transfers/`) with the hash of the windows they answer: a change in D1 or R13 that
+  moves no window costs nothing, and `--force` rebuilds the tables free.
+- `ch1runs qa transfers` (`qa_transfers.py`): every month built from the current answers and inputs; every
+  withdrawal timed by R13; and a sample of windows a month of each kind read again with `eth_getLogs`, which
+  must give the same transfers, recipients and amounts as BigQuery, both ways.
+- Not followed: ether. WETH paid out as ether (WETH gateways, Compound's bulker) leaves no token transfer; in D1 a
+  third of WETH withdrawals by count, about 9% by amount, went that way or through similar contracts
+  (docs/decisions.md, 25 October, and open questions).
+- Run `ch1runs transfers --dry-run` first (free), then `ch1runs transfers` (with `--max-gib 1000` on a free
+  project), then `ch1runs qa transfers`.
+- 223 tests; the query itself is also run on DuckDB, translated from BigQuery's dialect by sqlglot, when both
+  are installed (`pip install duckdb sqlglot pytz`; skipped otherwise).
+
+## 0.6.8, 25 Oct 2026
+
+The hand checks of the 500 largest suppliers (chunk 8's manual part, done on 25 October 2026 in
+`reports/hand_checks/top500_suppliers.xlsx` in the data folder) enter R15.
+
+- `config/labels.yaml` lists 63 hand labels: the 56 wallets the checks named, and 7 whose type they corrected
+  without a name (439 of the 500 remain unknown, which the worksheet records). Each has its source. Five named
+  wallets wait for a source (ranks 83, 305, 310, 342 and 349). Ethena's wallet in Coinbase Prime's custody (rank 1)
+  is entered as `treasury`, not `exchange`: it is Ethena's own, and only an exchange's wallets count as an
+  exchange's among the destinations of withdrawn funds.
+- A hand label names the owner and no longer replaces what the code says: it sets an owner's kind (`exchange`,
+  `treasury`, `d3m`, `liquidity_layer`) for every stretch of the address, may make a stretch of contract code
+  another kind of contract (a vault, a proxy wallet), and leaves a stretch without code `plain` and a delegated
+  one `eip7702_delegated`. Its detail comes first, the code's own after it. 28 types the checks gave were not
+  entered for that reason: 11 delegated accounts, 10 contracts and 3 proxy wallets called plain, 2 accounts
+  without code called Safes, and one account without code and one proxy wallet called delegated; their names are
+  kept.
+- Run `ch1runs labels` (only the labels table is rebuilt, no calls), then `ch1runs qa labels`.
+- 209 tests.
+
 ## 0.6.7, 23 Oct 2026
 
 A fix for R15's pace on Infura, found on the run of 0.6.6: with `RPC_MAX_RPS=5` the pace fell to one call every

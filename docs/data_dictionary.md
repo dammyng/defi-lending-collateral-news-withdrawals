@@ -1,6 +1,6 @@
-# Data dictionary (chunks 1 to 5, R12's issuance, R13, R15, R18 and R19 of chunk 6, and chunk 7)
+# Data dictionary (chunks 1 to 7)
 
-Every table built by version 0.6.2, with its path, grain, key and columns. Paths are relative to the
+Every table built by version 0.6.9, with its path, grain, key and columns. Paths are relative to the
 data folder (`CH1RUNS_DATA_DIR`, default `./data`). Each Parquet file has a manifest beside it, described
 at the end.
 
@@ -726,6 +726,93 @@ Each token's `totalSupply()` read at the month's first and last boundaries (four
 (`token`, `block_number`). Columns: `token`, `contract`, `snapshot_utc` (the boundary T), `block_number`
 (B(T)), `total_supply` (string, token units; null if the read failed), `read_ok` (bool). `qa issuance`
 checks that between the two reads the change equals the month's mints less its burns and destroyed funds.
+
+## R12: transfers out of withdrawers' wallets (chunk 6, 0.6.9)
+
+The rest of R12: for each withdrawal of the ledger (D1, channel `withdrawal`) from `state_start`, the withdrawn
+token's transfers out of the owner's wallet within the hour after it (`owner`), and, when the funds were paid
+to another address, that address's transfers of them later in the same transaction (`receiver`); and, for the
+addresses the funds reached, their transfers of the token within a day (`forward`). How the windows are drawn,
+cut and merged is set out at the head of `src/ch1runs/transfers.py`. Every table is filed by the month of
+the transfers it holds: a window that runs into the next month has a part in each. Amounts are in the
+token's smallest units. Transaction hashes of the transfers are not read (a transfer is known by its block
+and log index).
+
+### `source/bigquery_transfers/hop=1|2/month=YYYY-MM/part-0.parquet`
+
+BigQuery's answer to one scan, as returned · key (`window_id`, `n`). Columns: `window_id` (the window's place
+in the scan's list, rebuilt from D1 and R13, and for hop 2 from hop 1's answers), `n` (1, 2, … in the
+chain's order; one more than the window's cap means it was cut short), `block_number`, `block_timestamp`,
+`transaction_index`, `log_index`, `token`, `from_address`, `to_address`, `quantity` (text). Manifest `params`:
+the month, the hop, the dataset, the column names used (`columns`), the SHA-256 of the SQL and of the windows
+(`plan_sha256`), the number of windows, the job (or `recovered`), its estimate, its cost at list price and the
+size of its parameters.
+
+### `raw/R12_withdrawal_windows/month=YYYY-MM/part-0.parquet`
+
+One row per withdrawal and month searched · key (`market`, `transaction_hash`, `log_index`, `part`) within the
+month. A withdrawal in the last hour of a month has a row in each of the two months.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `block_number`, `transaction_hash`, `log_index`, `part` | string, int64, string, int32, int16 | | The D1 row of the withdrawal (`log_index`: the token event it is anchored to) |
+| `owner`, `receiver`, `routed_via` | string | | The wallet whose balance fell, the address paid the underlying (Withdraw's `to`), and the contract it was routed through (D1) |
+| `token` | string | | The withdrawn asset (the reserve's underlying; Compound v3: the base token) |
+| `withdrawal_time`, `time_exact` | timestamp[s, UTC], bool | | The block's time (R13); `time_exact` false where R13 lacks the transaction, timed from the end of its hour |
+| `window_end` | timestamp[s, UTC] | | An hour after `withdrawal_time` (included) |
+| `searched_from`, `searched_to` | timestamp[s, UTC] | | The part of the window searched in this month's scan |
+| `owner_transfers`, `owner_capped` | int32, bool | | Transfers of the token out of the owner in this part; capped: the window was cut short in it, so later ones may be missing |
+| `receiver_transfers`, `receiver_capped` | int32, bool | | When the receiver is not the owner (in the withdrawal's own month): the receiver's transfers of the token later in the same transaction; null otherwise |
+| `beyond_extraction` | bool | | The window runs past the extraction's end, which it is searched up to |
+
+### `raw/R12_withdrawal_transfers/month=YYYY-MM/part-0.parquet`
+
+One row per withdrawal and transfer in its window · key (`market`, `withdrawal_transaction_hash`,
+`withdrawal_log_index`, `withdrawal_part`, `kind`, `block_number`, `log_index`). A transfer within the hour of
+two withdrawals of the same owner and token appears once for each.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `withdrawal_block`, `withdrawal_transaction_hash`, `withdrawal_log_index`, `withdrawal_part` | | | The withdrawal (as in the windows table) |
+| `owner`, `token` | string | | |
+| `kind` | string | | `owner` (out of the owner's wallet within the hour) or `receiver` (out of the address paid, in the same transaction) |
+| `block_number`, `block_timestamp`, `transaction_index`, `log_index` | int64, timestamp[s, UTC], int32, int32 | | The transfer |
+| `from_address`, `to_address` | string | | Sender (the owner, or the receiver) and recipient |
+| `amount` | decimal(38, 0) | token units | Null if it would not fit (none of the lent assets comes near) |
+| `seconds_after` | int32 | s | After the withdrawal's block; null where `time_exact` is false |
+
+### `raw/R12_forward_windows/month=YYYY-MM/part-0.parquet`
+
+One row per receipt searched for forwards, and one per hub not searched · key (`candidate`, `token`,
+`receipt_block`, `receipt_log_index`).
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `candidate`, `token` | string | | The address the withdrawn funds reached, and the token |
+| `receipt_block`, `receipt_log_index`, `receipt_time` | int64, int32, timestamp[s, UTC] | | The transfer that brought them (for `direct`, the withdrawal's own row) |
+| `receipt_kind`, `receipt_from` | string | | `owner`, `receiver` (from those windows) or `direct` (the withdrawal paid it), and the sender |
+| `owners` | list<string> | | Whose withdrawn funds these were |
+| `carried` | bool | | The receipt was in the previous month; this is its window's part in this month |
+| `searched`, `reason` | bool, string | | `searched`, or `hub: funds of N owners, M receipts` (more than five owners in the month: not searched) |
+| `window_end` | timestamp[s, UTC] | | A day after the receipt (included) |
+| `forwards`, `capped` | int32, bool | | Transfers on found in this part (at most 10), and whether the window was cut short; null for hubs |
+| `beyond_extraction` | bool | | The window runs past the extraction's end |
+
+An address is searched after its first two receipts in a month only; the study's lending contracts and the
+zero address never.
+
+### `raw/R12_forward_transfers/month=YYYY-MM/part-0.parquet`
+
+One row per forward found · key (`candidate`, `token`, `receipt_block`, `receipt_log_index`, `block_number`,
+`log_index`). Columns: `candidate`, `token`, `receipt_block`, `receipt_log_index` (the window), the transfer's
+`block_number`, `block_timestamp`, `transaction_index`, `log_index`, `to_address`, `amount` (decimal(38, 0))
+and `seconds_after` (after the receipt).
+
+The four tables' manifests share `params`: the month, `rules`, the SHA-256 of the answers they are built from
+(`answers_sha256`: this month's two and the previous month's first) and of the D1 and R13 files of this month
+and the previous (`inputs_sha256`), and counts: withdrawals (and those from the previous month), windows of
+each kind, withdrawals with a transfer, windows cut short, withdrawals not timed by R13, transfers, forward
+windows (and those carried), hubs, forwards.
 
 ## R13: transaction metadata (chunk 6, 0.4.0)
 

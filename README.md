@@ -6,22 +6,17 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.6.7 (23 October 2026).** Chunks 1 to 5 of 12, five tables of chunk 6 and chunk 7 are
-written and pass 208 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky
-contracts, stablecoins, governance contracts, DEX pools, exchange files and a fake BigQuery; no network).
-Chunks 1 to 5, R13 and
-chunk 7 have been run against Ethereum up to September 2026 (from January 2023; chunk 4, R13 and the
-Compound v3 ledger from August 2022) and pass their checks, the hand audit of the ledger's attribution
-included: Aave Core's, Aave Prime's and SparkLend's balances add up to the contracts' totals exactly at every
-hour, and every Compound v3 market's within 6 x 10^-10. 0.6.0 adds two more of chunk 6's tables, to be run:
-Morpho Blue's borrows (R19), for the pure-supplier check, and USDC and USDT issuance (the issuance part of
-R12), for the net-issuance control, each held exactly to the contracts' own figures. 0.6.1 adds R18: every
-Aave, Compound, Sky and Spark proposal, payload and spell with its times, who stood behind every change to a
-market's configuration (a vote, a risk steward, a risk oracle, a guardian, automation or the deployer), and
-a hand-coded list of incidents with their sources, also to be run. 0.6.2 adds R15, wallet labels: for every
-wallet that held a position, whether it was a contract and of what kind (Safe, ERC-4337 account, EIP-7702
-delegation, proxy wallet, vault, treasury, D3M, Liquidity Layer), over time, read from its code. The rest of
-chunk 6 and chunks 8 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+**Status, version 0.6.9 (25 October 2026).** Chunks 1 to 5 of 12, chunk 6 and chunk 7 are written and pass
+223 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
+DuckDB when it is installed). Chunks 1 to 5, chunk 7 and chunk 6's R13, R15, R18, R19 and R12's issuance part
+have been run against Ethereum up to September 2026 (from January 2023; chunk 4, R13 and the Compound v3
+ledger from August 2022) and pass their checks, the hand audit of the ledger's attribution included: Aave
+Core's, Aave Prime's and SparkLend's balances add up to the contracts' totals exactly at every hour, and every
+Compound v3 market's within 6 x 10^-10. 0.6.9 adds chunk 6's last table, to be run: the rest of R12, the
+transfers of withdrawn funds out of the withdrawers' wallets within an hour, and on from the addresses they
+reached within a day (to tell an exchange's deposit addresses), from BigQuery's token transfers. Chunks 8 to
+12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -30,7 +25,7 @@ chunk 6 and chunks 8 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 | 3 | Hourly contract state R05 (same markets) | R5 | Run, checks pass |
 | 4 | Compound v3 events R06 and hourly state R07; Sky savings-rate changes R08; Sky vaults and balances R09 | R6 to R9 | Run, checks pass; R07 extended back to August 2022 (22 Oct 2026) |
 | 5 | Exchange prices R10 (Binance, Coinbase); on-chain prices R11 (Uniswap v3 and v4, Curve and Balancer pools, exchange rates, Pendle PTs, Chainlink) | R10, R11 | Run (17 Oct 2026), checks pass (with 0.5.1's rule on fees, 22 Oct) |
-| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); governance actions and incidents R18; wallet labels R15; then token transfers | R12, R13, R15, R18, R19 | R13 (17 Oct 2026), R19 and issuance (23 Oct) run, checks pass; R18 (0.6.1) and R15 (0.6.2) to run; the rest planned |
+| 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); governance actions and incidents R18; wallet labels R15; transfers out of withdrawers' wallets (R12, BigQuery) | R12, R13, R15, R18, R19 | R13 (17 Oct 2026), R19 and issuance (23 Oct), R18 and R15 (24 Oct) run, checks pass; R12's transfers (0.6.9) to run |
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
 | 8 to 12 | Positions, panels, checks, analysis | R14, R16, R17, D2 to D9 | Planned |
 
@@ -208,7 +203,10 @@ Chunk 6's R13 runs one BigQuery query a month (about 50) and about 2,000 endpoin
 transactions a month, three calls each, and any transaction BigQuery lacks). The queries scan whole monthly
 partitions of the columns they read, the calldata column above all: an estimated 2 to 4 TiB in all, about
 $10 to $25 at $6.25 per TiB before the free TiB a month. `ch1runs tx-meta --dry-run` gives the exact
-figure, free, before anything is billed. R19 and R12's issuance part (0.6.0) need a few hundred to a few
+figure, free, before anything is billed. R12's transfers (0.6.9) scan Google's token transfers twice a month
+for the 36 months from October 2023, eight columns each time (not the transaction hash, the widest): probably
+0.6 to 1.5 TiB in all, $4 to $10 at list price, and no endpoint calls but `qa transfers`'s sample (about 250
+`eth_getLogs`); `ch1runs transfers --dry-run` gives the figure. R19 and R12's issuance part (0.6.0) need a few hundred to a few
 thousand `eth_getLogs` (filtered on the events used) and a handful of `eth_call` bundles a month: minutes.
 R18 (0.6.1) needs a few hundred `eth_getLogs` for the seven governance contracts, a few thousand block
 headers, a few hundred `eth_call` for the spells' and payloads' descriptions, and one request for each Aave
@@ -326,6 +324,9 @@ ch1runs bq-probe          # credentials, the dataset's columns and types, a dry 
 ch1runs tx-meta --dry-run # what every month's query would scan and cost (free; nothing written)
 ch1runs tx-meta           # R13: queries, then checks against the stored logs and the endpoint
 ch1runs qa tx             # chunk 6's checks for R13
+ch1runs transfers --dry-run  # R12's transfers: what each month's two scans would read and cost (free)
+ch1runs transfers         # R12's transfers (after chunk 7's ledger D1)
+ch1runs qa transfers      # their checks, with a sample read again from the endpoint
 ```
 
 **Spending a free allowance first.** BigQuery's first TiB of queries each month is free for each billing
@@ -407,6 +408,27 @@ The first thing `labels` does is check, on three known addresses, that the endpo
 probe correctly (or, failing that, its form with a state override), and it stops with a message if neither
 agrees with eth_getCode. `qa labels` lists the unnamed contracts with the most events: to name one, add it to
 `config/labels.yaml` (`manual`, with a source), and run `ch1runs labels` again (only the labels are rebuilt).
+
+### Transfers out of withdrawers' wallets (chunk 6, 0.6.9)
+
+The rest of R12 follows the ledger's withdrawals (D1), timed by R13, so it needs chunk 7 first, and BigQuery
+(above), but no endpoint:
+
+```bash
+ch1runs transfers --dry-run          # free: the GiB each month's two scans read, and the largest parameters
+ch1runs transfers --max-gib 1000     # a free project's TiB: months oldest first, the rest left for later
+ch1runs transfers                    # with another project, or next month: the months left
+ch1runs qa transfers                 # every month built from current answers; a sample against the endpoint
+```
+
+For each withdrawal it keeps the withdrawn token's transfers out of the owner's wallet within the hour after
+it, and, when the funds were paid to another address (a gateway, a router, another wallet), that address's
+transfers of them later in the same transaction; then, for the addresses the funds reached, their transfers
+of the token within a day (an exchange's deposit address forwards what it receives to the exchange's own
+wallets). Months go oldest first, as a month's second scan needs the previous month's first; `--max-gib`
+stops between months, so a free project's TiB can be used before a paid one. Which destinations are lending
+venues or exchanges is decided in chunk 9 (D6). Ether is not followed: WETH paid out as ether, by Aave's WETH
+gateways or Compound's bulker, leaves no token transfer, and its receiver names the gateway.
 
 ### Governance actions and incidents (chunk 6, 0.6.1)
 
@@ -491,6 +513,11 @@ Column definitions and units: [docs/data_dictionary.md](docs/data_dictionary.md)
 | R15 code read | `raw/R15_code_probes/month=…/`, `raw/R15_code_changes/month=…/` | wallet × month start; change of code | 6 |
 | R15 contract answers, probe check | `raw/R15_interface_probes/`, `raw/R15_probe_check/` | stretch of contract code; sampled read | 6 |
 | R15 wallet labels | `raw/R15_wallet_labels/` | wallet × stretch of time | 6 |
+| BigQuery's answers for R12 | `source/bigquery_transfers/hop=1|2/month=…/` | window × transfer, as returned | 6 |
+| R12 withdrawal windows | `raw/R12_withdrawal_windows/month=…/` | withdrawal × month searched | 6 |
+| R12 withdrawal transfers | `raw/R12_withdrawal_transfers/month=…/` | withdrawal × transfer within its hour | 6 |
+| R12 forward windows | `raw/R12_forward_windows/month=…/` | address × receipt of withdrawn funds | 6 |
+| R12 forward transfers | `raw/R12_forward_transfers/month=…/` | receipt × transfer on within a day | 6 |
 | D1 ledger | `derived/D1_ledger/market=…/month=…/` | balance change | 7 |
 | D1 hourly totals | `derived/D1_hourly_totals/market=…/month=…/` | token × hour start | 7 |
 | D1 balances at month end | `derived/D1_state/market=…/month=…/` | token × wallet | 7 |
@@ -508,7 +535,7 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|all` reads the data, never changes it, and writes
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|all` reads the data, never changes it, and writes
 `reports/qa/<check>.md` (to read) and `.json` (for scripts). The command exits with status 1 if any check
 fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
 
@@ -525,6 +552,7 @@ fails; `qa all` skips the checks of chunks 4 to 7 until they have data.
 | 6, R12 issuance | every month has its logs, rows and total-supply reads, built from the current inputs; every log decoded and every read succeeded; each month, each token's mints less its burns (and USDT's destroyed funds) equal the change in its total supply, exactly |
 | 6, R18 | every governance contract's logs read over the whole hour index, and R18 built from them; every log decoded; every contract has events; each proposal's, payload's and spell's times in order; every transaction that changed a configuration in R13; every change of interest-rate parameters with a known caller; every incident with at least two sources and its first transaction, if named, on chain within an hour of its start |
 | 6, R15 | the wallets those of D1 and R06 as they are now; the code of every wallet read at every month start around its activity, every read succeeded; the probe equal to eth_getCode on a sample; every change of code located to the day, and to the event where the wallet had events that day; every stretch of contract code asked what it is; every wallet labelled from before its first event to after its last; the configured D3M and Liquidity Layer accounts labelled as such |
+| 6, R12 transfers | every month from `state_start` has R12's four tables, built from the current BigQuery answers, D1 and R13; every withdrawal timed by its block (R13), every receiver window searched, every amount stored; a sample of windows (a few a month of each kind, not cut short) read again with `eth_getLogs` gives the same transfers, recipients and amounts |
 | 7 | every month of every market has its ledger, built from its current inputs; wallets' scaled aToken balances sum to R05's scaled total supply at every hour, exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every Mint and Burn matches a pool action; no balance below zero; every rounding test fits Aave's rule of its implementation; Compound v3: the gap between the principals and R07's total supply base moving, hour to hour, by no more than the error the ledger declares, and within 10^-6 of it, none below zero beyond the index's possible error; 100 routed withdrawals checked by hand, all correct, and five of each of the ten busiest routers |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other

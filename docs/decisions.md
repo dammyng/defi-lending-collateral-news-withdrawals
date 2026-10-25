@@ -1,9 +1,12 @@
 # Decisions: where the code differs from, or adds to, the design
 
-*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 5, R12's
-issuance part, R13, R15, R18 and R19 of chunk 6 and chunk 7 led to the choices below. None changes a hypothesis, an estimating equation or a variable definition. Those that
-change what the design says about data collection should be entered in its deviations log before the
-design is registered (gate G0); the first table is written in the log's own columns for that purpose.
+*Experimental design v2* (revision of 5 October 2026) is the source of truth. Writing chunks 1 to 7 led to the
+choices below. None of those changes a
+hypothesis, an estimating equation or a variable definition. Those that change what the design says about data
+collection should be entered in its deviations log before the design is registered (gate G0); the first table
+is written in the log's own columns for that purpose. The second table, decided on 24 October 2026 before the
+derived tables of chunk 9 were built, does change variable definitions and, in its fifth row, the model: it is
+for the deviations log too, and for the supervisors to confirm before gate G2.
 
 ## For the design's deviations log
 
@@ -50,6 +53,21 @@ design is registered (gate G0); the first table is written in the log's own colu
 | 23 Oct 2026 | Data collection, part 1: R15 | Kinds come from the code itself and from what each contract answers: the EIP-7702 designator; Safe's VERSION() and getThreshold(), with masterCopy() against Safe's published singletons; Maker's DSProxyFactory `isProxy` and Instadapp's InstaList `accountID`, the registries those factories write to; entryPoint() against the EntryPoints; ERC-4626's asset() and totalAssets(). The design's factory and delegation events are not read. Treasuries are the recipients of a market's treasury mints (D1); D3M and Liquidity Layer come from the configuration; exchanges only from hand checks. Contracts of no named kind are labelled `contract` | Factory events would miss wallets made by other factories (forks of Safe's, or accounts deployed outside an EntryPoint), and EIP-7702 delegations emit no event at all; a wallet's own answers name it however it was made. A label from interfaces alone (ERC-4626, a Safe on another singleton) is marked `inferred`. Exchanges' deposit addresses cannot be recognised from code (open question, chunk 9) |
 | 23 Oct 2026 | Data collection, part 1: R18 (titles) | From 0.6.4 Aave's proposal texts are read as raw IPFS blocks and kept only when their SHA-256 is the proposal's on-chain `ipfsHash` (or, from a gateway that sends the file, when the file's one-block encoding has it), from trustless-gateway.link, Pinata's public gateway and 4EVERLAND's in turn, paced and in parallel | On the first run the eight texts read through ipfs.io in 51 minutes all failed. The IPFS Foundation now limits backend requests to ipfs.io and dweb.link and points clients that check what they get to trustless-gateway.link, which shares their servers and limits, so listing all three adds nothing; Aave's tooling pins each text on Pinata. Checking the hash makes every gateway interchangeable and the titles reproducible from the chain alone. The encoding was checked on IPFS's own examples and on Aave v3 proposal 300, whose text as BGD's governance cache holds it, put back in its front matter, gives the CID of its on-chain hash |
 | 23 Oct 2026 | Data collection, part 1: R18 (titles) | From 0.6.5 a gateway's 429 is honoured in full (Retry-After) and halves its pace; a gateway not reached five times in a row, or asking for more than 15 minutes, is left out of the run; an IPFS node of one's own is listed first | On the first 0.6.4 run trustless-gateway.link could not be reached from the network used, and Pinata's public gateway refused requests after about 250 texts; with its rests capped at a minute and the pace kept, it went on refusing. The public gateways are meant for light use, and a node of one's own fetches the texts from the network without asking any of them; the hash check makes the source irrelevant to the result |
+| 25 Oct 2026 | Data collection, part 1: R12 (transfers) | R12's transfers come from BigQuery's `token_transfers`, for the ledger's withdrawals (D1) from `state_start`, each timed by its block (R13): the withdrawn token out of the owner's wallet within the hour after the withdrawal (both ends included); when the funds were paid to another address, that address's transfers of them later in the same transaction; and, for each address the funds reached, its transfers of the token within a day of its first two receipts of the month, unless more than five owners' funds reached it that month (a hub, not searched) or it is one of the study's lending contracts. A window returns at most 100 transfers per withdrawal (10 for a forward window) and is marked when cut short. Each month is scanned twice, eight columns each time; the transaction hash is not read. Ether is not followed (0.6.9) | The design names the withdrawers' wallets; D1's attribution makes a routed withdrawal its owner's, and the receiver's own transaction shows where a router sent the funds. The second hop is the decision of 24 October (second table, row 2): a deposit address serves one customer, so an address many owners' funds reach is a pool, a router or an exchange's own wallet, and searching it would add only other users' flows. The caps bound what busy wallets (bots, exchanges) return without hiding that they were cut. Two scans a month at eight columns, some 0.6 to 1.5 TiB in all, fit about a free TiB; the hash would add about a third. Ether moves are in `traces`, the dataset's largest table: in D1 a third of WETH withdrawals by count, about 9% by amount, were paid to the five contracts that received the most WETH for other owners (WETH gateways among them), so the WETH pools' destinations are partly unobserved, which D6 reports |
+
+## Decisions on the derived tables and the model (24 October 2026)
+
+Taken before D4 to D6 were built and before any outcome was examined, on the facts of the stored tables given
+in each row. Rows 1, 4 and 5 change a variable definition or the model, so they are deviations from the design;
+row 5 is to be confirmed with the supervisors before gate G2.
+
+| Date | Section | Change | Reason |
+| --- | --- | --- | --- |
+| 24 Oct 2026 | Derived tables: D6 (the buffer) | The liquidity buffer is spare cash over supply in every market: available liquidity ÷ total supply in Aave Core, Aave Prime and SparkLend (equal to one minus utilisation there), and the base token balance ÷ total supply in Compound v3. Robustness: one minus utilisation, set to zero where it would be negative | Compound v3 lends out its reserves, so its utilisation exceeds 100% in 2 (USDT) to 94 (wstETH) hours per market, among the tightest of all: the WETH Comet stood at 100.4% at 18:00 UTC on 18 April 2026, with 729 WETH of cash, 1.3% of supply (R07). One minus utilisation turns negative there and ranks those hours by an amount that means nothing; spare cash is what a withdrawer can take, and stays defined. It changes nothing for the Aave markets |
+| 24 Oct 2026 | Derived tables: D6 (where withdrawn funds go) | An exchange is recognised among the destinations of withdrawn funds by the wallets the exchange itself publishes (its proof-of-reserves lists), and an exchange's deposit address by its forwarding what it receives to such a wallet; the forwarding rule is checked by hand on a sample. A destination not recognised is reported as unidentified, not as held. Fallback, if it cannot be built in time: two classes, another lending venue or elsewhere | Deposit addresses are ordinary accounts, which R15 cannot tell from any other. Lists the exchanges publish are authoritative and can be cited; third-party label sets are often copied from Etherscan, whose terms forbid redistribution. Exchanges that publish no list (Coinbase among them) stay unidentified. R12 needs one more hop of transfers, from the deposit addresses |
+| 24 Oct 2026 | Derived tables: D6 (paused hours) | A pool-hour in which withdrawals were paused at any moment is left out of the estimation; the hours before a pause stay in; freezes, which stop new supply and borrowing but not withdrawals, are not left out. Robustness: the affected pools left out of the whole episode | Withdrawals are zero by force in paused hours. In the window only Compound paused withdrawals (R06, R18): the USDC, USDS and USDT Comets from 19:57 UTC on 4 November 2025 to 6 November (USDC, USDS) and 7 November (USDT); the USDC Comet from 19:07 UTC on 18 April 2026 to 25 April, and the WETH and wstETH Comets to 01:07 UTC on 5 May. Aave paused only its rsETH reserve, a collateral asset, from 23 April 2026 |
+| 24 Oct 2026 | Derived tables: D5 (hours without a market price) | Where an asset has no market price in an hour, a pool-hour's shock measures (S1, S2) are missing if assets without a market price make up more than 5% of the pool's exposure that hour, and are computed over the priced assets otherwise. Robustness: Aave's oracle for the asset without a market price, as the design does for PTs | ezETH has no market price in 5,292 material hours, 3 November 2025 to 22 August 2026, which span four named episodes; rsETH in 202 hours from June to September 2026 (`qa prices`). Their oracles follow the issuer's exchange rate, which hardly moves: taken for a market price, they would record no shock where the shock is not observed, and bias the estimates towards none |
+| 24 Oct 2026 | Derived tables: D6 (uncovered losses); the model | A pool's uncovered loss as a share of its supply enters the model as a covariate fixed in advance: Aave's reserve deficit (R05's `deficit`, from DeficitCreated and DeficitCovered) and Compound's reserves below zero (R07). Robustness: the pool-hours with an uncovered loss above 0.5% of supply left out and analysed separately. To be confirmed with the supervisors before G2 | Aave Core's WETH reserve recorded a deficit of 52,964 WETH, about 2.6% of its supply, at 18:00 UTC on 6 May 2026 (the rsETH positions liquidated after the governance vote of that day), still uncovered on 30 September 2026, the end of the window (no DeficitCovered for WETH since; R02, R05). Compound's WETH and wstETH Comets held reserves of −11,041 WETH and −3,883 wstETH for two hours on 9 May 2026, when the attacker's positions were absorbed with rsETH valued at nil, and were made good by 03:00 UTC; the USDT Comet's reserves fell to −$7.6m, 3.9% of its supply, on 6 November 2025. A loss left uncovered gives the first to withdraw an advantage, the run incentive the study is about, from a solvency source and through hours the design counts as normal (Aave's WETH, its largest pool, for nearly five months) |
 
 ## Further choices (no change to the design)
 
@@ -405,38 +423,25 @@ and is drawn beside a random sample written before it existed.
   endpoint alone; R13 needs a Google Cloud project (and pays beyond the free tier). The stored answers and
   R13 itself will be deposited, so the analysis is reproducible from them; a rebuild from the endpoint alone
   would need some 9 million calls and is not written. To revisit if a reviewer asks.
-* **R12 and R14 from BigQuery (chunk 6, later).** Transfers out of withdrawers' wallets (R12) can come from
-  BigQuery's `token_transfers` or from logs with a topic filter, and failed withdrawals through routers (R14)
-  need `traces`, a large table: both are to be dry-run, with the same guards, before choosing.
+* **R14 from BigQuery (chunk 11).** Failed withdrawals through routers (R14) need `traces`, a large table: to be
+  dry-run, with the same guards, before choosing. (R12's transfers, the other half of this question, come from
+  `token_transfers`: 25 October, first table.)
+* **Ether after a withdrawal (R12).** Following WETH paid out as ether would need BigQuery's `transactions` (an
+  owner's own payments; about the size of a month's token transfers again) or `traces` (contracts' payments too;
+  far more). To decide in chunk 9, from how much of the WETH pools' outflow D6 leaves unobserved.
 
-* **Compound v3 utilisation above 100% (chunk 9).** Comet lends out its reserves, so borrows can exceed
-  supply: R07 has utilisation above 100% in 2 (USDT) to 94 (wstETH) hours per market, and the reserves
-  identity holds exactly in all of them. A buffer measured as one minus utilisation turns negative in
-  exactly those hours, which are among the tightest; spare cash over supply (`base_balance` ÷
-  `total_supply`) stays defined. To settle when D6 is built.
-* **Recognising exchanges among the destinations of withdrawn funds (chunk 9).** The design's secondary
-  outcome sorts where withdrawn funds go within an hour (another lending venue, an exchange, or held), but
-  names no source for exchanges' addresses, and R15's sources (contract code, factory and delegation events,
-  the 500 largest suppliers checked by hand) will not find their deposit addresses. The choice is between an
-  openly licensed list of exchange wallets, with deposit addresses found by their forwarding to them, and
-  exchanges limited to those recognised by hand. To decide before D6 is built.
-* **Hours in which withdrawals were paused (chunk 9).** Compound's pause guardian paused withdrawals from the
-  USDC, USDS and USDT Comets at 19:57 UTC on 4 November 2025, when Elixir's deUSD and sdeUSD (some $34m at par
-  on 1 November, across the three) lost their pegs, and resumed them on 6 November (USDC, USDS) and 7 November
-  (USDT) (R06; `config/incidents.yaml`). In those hours withdrawals are zero by force, not by choice, so the
-  hours belong among D6's exclusion flags, with any reserve Aave or Spark paused; R18_config_actions times
-  every pause and freeze. To settle when D6 is built.
 * **Oracle parameters outside R4 and R6 (H4, H5).** Aave's risk oracle also sets the parameters of price
   adapters (CAPO's snapshot ratio and growth cap) through BGD's AgentHub. These are not reserve
   configuration events, so R18's action table does not see them; the wstETH incident of 10 March 2026 was
   one. The adapters' own events could be added to R18 cheaply. To decide whether H4's or H5's analysis needs
   them.
-* **Borrowing against rsETH in Compound v3 after the exploit (before G2).** From 17:39 to 17:52 UTC on 18 April
-  2026, 4 to 17 minutes after Kelp's bridge released the rsETH, one account supplied 26,000 rsETH to the WETH
-  Comet and 9,000 to the wstETH Comet and borrowed 11,962.6 WETH and 3,905.8 wstETH (R06, R13), which fits
-  DeFi Prime's report of attacker positions on Compound v3. Whether those positions were absorbed, left bad
-  debt or drew down the reserves bears on the episode's reading for the Comets (chunk 9, with R06's
-  absorptions and R07's reserves).
+* **Aave's WETH deficit after the window (before G2).** The deficit of 52,964 WETH that Aave Core recorded on
+  6 May 2026 is uncovered on 30 September (above, 24 October, row 5). Whether and when it was covered after
+  the window (by Umbrella, the treasury or a restitution) is to be read on Aave's governance forum: it bears on
+  the prospective run and on how the hours after 6 May are read. (Answered on 24 October: the rsETH positions on
+  Compound v3, 26,000 rsETH in the WETH Comet and 9,000 in the wstETH Comet against 11,962.6 WETH and 3,905.8
+  wstETH borrowed on 18 April 2026, were absorbed on 9 May with rsETH valued at nil, and the Comets' reserves
+  were made good within two hours.)
 * **Naming the unnamed contracts (chunk 8).** R15 labels as `contract` every contract of no kind it names: protocols,
   routers, strategies and wallets of other makes (Argent, Summer.fi's DPM accounts, Gearbox's credit accounts,
   among others). `qa labels` lists those with the most events, and the minimal proxies among them by
@@ -457,12 +462,8 @@ and is drawn beside a random sample written before it existed.
   run covered osETH and eBTC but left ezETH (from 3 November 2025) and rsETH (from late June 2026) without a
   market price in material hours, so Uniswap v4 was added the same way in 0.3.3. What remains is declared
   without a market where the data confirm it (ezETH until its v4 pool began to set the price on 22 August
-  2026, and five stretches of rsETH's from 28 June 2026), and D5's treatment applies (next item).
-* **Hours without a market price (chunk 9).** The design falls back to Aave's oracle for PTs. For another
-  asset with no exchange price, no DEX pool and no rate in some hour, D5 can either use the oracle (keeping
-  the asset in S1 without a market discount) or leave the hour's return missing. To settle when D5 is built,
-  once `qa prices` has shown how many such hours there are and for which assets; the hours declared without a
-  market (`no_market`) are listed in its report.
+  2026, and five stretches of rsETH's from 28 June 2026), and D5's treatment applies (decided on 24 October
+  2026: row 4 of the table of that date).
 * **rsETH's discount after the exploit, and the episode's dates (before G2).** The design's episode of 18 and
   19 April 2026 (`rseth_exploit_2026_04`) dates the run on Aave: WETH's spare cash fell from $689m to $1.5m in
   two hours, Core's by $4bn in 29. rsETH's market price stayed below its oracle well after that: about 20%

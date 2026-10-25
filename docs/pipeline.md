@@ -9,8 +9,9 @@ from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1),
 0.5.1 revises its Compound v3 part and checks, adds a top-up by router to the hand audit, and stops pools
 charging more than 1% from setting prices (chunk 5); chunk 7 passes every check, the hand audit included.
 0.6.0 continues chunk 6 with Morpho Blue's borrows (R19) and USDC and USDT issuance (the issuance part of
-R12), 0.6.1 with governance actions and the incident list (R18), and 0.6.2 with wallet labels (R15). The
-rest are planned and will be added in order.
+R12), 0.6.1 with governance actions and the incident list (R18), and 0.6.2 with wallet labels (R15), all
+run by 24 October; 0.6.9 completes chunk 6 with R12's transfers out of withdrawers' wallets. The rest are
+planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -19,7 +20,7 @@ rest are planned and will be added in order.
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
 | 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
-| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); token transfers | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | R13, R19 and issuance run, checks pass; R18 and R15 to be run; the rest planned |
+| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); transfers out of withdrawers' wallets (0.6.9) | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | R13, R19, issuance, R18 and R15 run, checks pass; R12's transfers to run |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
@@ -31,7 +32,7 @@ Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
 needs chunks 2 and 4 (R13 covers the contracts of their registries and is checked against their stored logs;
 R19 and R12's issuance part need only chunk 1; R18 needs R04, R06 and R13; R15 needs D1, from chunk 7, and
-R06);
+R06; R12's transfers need D1 and R13);
 7 needs 2, 4 and 6; 8 needs 7; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
@@ -770,7 +771,10 @@ delegate. Each stretch of contract code is asked, at the last block it was read,
 * entryPoint() among the EntryPoints (v0.6 to v0.9): an ERC-4337 account;
 * asset() with totalAssets(): an ERC-4626 vault (`inferred`).
 
-An EIP-1167 minimal proxy is recorded with its implementation. A label in `config/labels.yaml` comes first, then
+An EIP-1167 minimal proxy is recorded with its implementation. A label in `config/labels.yaml` comes first (a hand
+label names the owner: it sets an owner's kind, `exchange`, `treasury`, `d3m` or `liquidity_layer`, for every
+stretch of the address, may make a stretch of contract code another kind of contract, and leaves the code's kind
+of a stretch without code or with a delegation as it is; its detail comes before the code's own), then
 the D3M and Liquidity Layer accounts of `config/markets.yaml`, then the recipients of a market's treasury mints
 (D1); the code's own description stays in `detail`. Exchanges are not recognised automatically (an open
 question for chunk 9); the 500 largest suppliers are checked by hand in chunk 8, and their labels go in
@@ -788,6 +792,64 @@ contracts with the most events, with the implementations of the minimal proxies 
 
 **Commands.** `ch1runs labels` (`--force`), then `ch1runs qa labels`. Each month's reads are stored as they
 are made, so a run that stops carries on where it stopped.
+
+## Chunk 6, continued: transfers out of withdrawers' wallets (R12; 0.6.9)
+
+**Modules.** `transfers.py` (the windows, the query, the answers and the four tables), `qa_transfers.py` (the
+checks). The design's R12 holds the transfers of lent assets out of withdrawers' wallets within an hour of a
+withdrawal, for the secondary outcome on where withdrawn funds go (another lending venue, an exchange, or
+held); the decision of 24 October adds a hop, so that an exchange's deposit address can be told by its
+forwarding to the exchange's own wallets. Which destinations are lending venues or exchanges is chunk 9's
+(D6); R12 records the transfers.
+
+**Withdrawals.** Those of the ledger (D1, channel `withdrawal`) from `state_start`, the pilot window's start,
+so that a withdrawal routed through a gateway or router belongs to the wallet whose balance fell, each timed
+by its block (R13). A withdrawal R13 lacks (none is expected) is timed from the end of its hour and marked.
+
+**Windows.** Three kinds, each the transfers of one token out of one address after one log:
+
+* *owner*: the withdrawn token out of the owner's wallet after the withdrawal's log, until an hour after its
+  block's time (both ends included). One owner's windows for a token that overlap are searched as one, and
+  each transfer is given back to every withdrawal whose own hour holds it;
+* *receiver*: for funds paid to another address (Withdraw's `to`), that address's transfers of them later in
+  the same transaction: where a router sent them (a transfer back to the owner is followed through the
+  owner's window);
+* *forward* (hop 2): for each address the funds reached (from either window, or paid to it directly), its
+  transfers of the token within 24 hours of receiving them, after its first two receipts of the month. An
+  address reached by more than five owners' funds in a month is a hub (a pool, a router, an exchange's own
+  wallet) and is not searched; a deposit address serves one customer. The study's lending contracts are
+  never searched.
+
+Each window returns its first transfers only (100 per withdrawal of an owner window, at most 20,000; 100 for a
+receiver window; 10 for a forward window) and one more, so that one cut short is marked `capped`.
+
+**Source.** Google's `token_transfers` (Blockchain Analytics), partitioned by month on `block_timestamp`, not
+clustered. Each month is scanned twice, once for the owner and receiver windows and once for the forward
+windows, which need the first scan's answer (and the previous month's, for receipts on its last day). A scan
+reads eight columns, not the transaction hash: a transfer is known by its block and log index. The windows go
+as query parameters, packed (indexes into lists of wallets and tokens, offsets from the month's first block
+and start): 4.3 to 5.2 MB for the busiest months' first scans, against BigQuery's request limit of 10 MB. A
+window running into the next month is searched in both months, and each transfer is filed under its own
+month. The answers are stored as returned, in `source/bigquery_transfers/hop=1|2/month=…/`, with the hash of
+the windows they answer; the tables are built from them and rebuilt free when only the rules change; a
+change in D1 or R13 that moves no window costs no query.
+
+**Not followed.** Ether: WETH paid out as ether (by a WETH gateway, or Compound's bulker) leaves no token
+transfer; ether moves are in BigQuery's `traces`, which R12 does not read. Such a withdrawal has its receiver
+recorded and an empty receiver window. In D1, from October 2023 to September 2026, a third of WETH
+withdrawals by count, about 9% by amount, were paid to the five contracts that received the most WETH on
+behalf of other owners (the gateways among them), so the WETH pools' destinations are partly unobserved
+(docs/decisions.md, 25 October).
+
+**Checks** (`ch1runs qa transfers`): every month has its four tables, built from the current answers, D1 and
+R13; every withdrawal is timed by R13, every receiver window searched, every amount stored; and a sample of
+windows a month of each kind (chosen by hash, among those not cut short) read again from the endpoint with
+`eth_getLogs`, up to the last hour boundary inside each window, gives the same transfers, recipients and
+amounts as BigQuery, both ways.
+
+**Commands.** `ch1runs transfers --dry-run` (the cost, free), `ch1runs transfers` (`--start-month`,
+`--end-month`, `--max-gib`, `--max-usd`, `--force` to rebuild from the stored answers, `--requery`), then
+`ch1runs qa transfers`. Months run oldest first.
 
 ## Chunk 7: ledger of balance changes (D1; 0.5.0, revised in 0.5.1)
 
@@ -884,10 +946,8 @@ without a Transfer in 2022, an index after an upgrade) and fixes them: rebuilt o
 all five markets keep every hourly move within its allowance, the largest gaps 5 x 10^-10 (USDC), 2 x 10^-11
 (WETH), 8 x 10^-12 (USDT), 4 x 10^-12 (wstETH) and 4 x 10^-10 (USDS), with no principal below zero.
 
-## Chunks 6 (the rest) and 8 to 12 (planned)
+## Chunks 8 to 12 (planned)
 
-* **6. Transfers.** Token transfers out of withdrawers' wallets within an hour of a withdrawal (the rest of
-  R12), from BigQuery's token transfers or logs, with the same guards.
 * **8. Positions and wallet status (D2, D3).** Spells of constant position per wallet and reserve;
   pure-supplier status across the three protocols; the 50-hour pure-supplier check by `eth_call`.
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
@@ -902,7 +962,7 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.6.2)
+## Module map (version 0.6.9)
 
 | Module | Role |
 | --- | --- |
@@ -938,6 +998,8 @@ all five markets keep every hourly move within its allowance, the largest gaps 5
 | `qa_sources.py` | Checks and reports for R19, R12's issuance part and R18 (chunk 6) |
 | `labels.py` | R15: the wallets, their code read over time by a deployless probe, changes located to the day or the event, each contract's kind, and the labels (chunk 6) |
 | `qa_labels.py` | Checks and report for R15 (chunk 6) |
+| `transfers.py` | R12's transfers: windows from D1's withdrawals, the monthly query of BigQuery's token transfers (two scans), the stored answers and the four tables (chunk 6) |
+| `qa_transfers.py` | Checks and report for R12's transfers, with a sample read again by `eth_getLogs` (chunk 6) |
 | `ledger.py` | D1 for the Aave family: scaled balances event by event, the rounding of each implementation era found from the events, channels, attribution through intermediaries, hourly totals, monthly checkpoints |
 | `ledger_comet.py` | D1 for Compound v3: supply principals from the Transfers, the index from Comet's accrual replayed between R07's reads (or following utilisation), each account's uncertainty |
 | `qa_ledger.py` | Checks and report for D1 (chunk 7); the sample of routed withdrawals for the hand audit |

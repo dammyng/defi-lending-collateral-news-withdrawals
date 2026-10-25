@@ -945,6 +945,10 @@ def _code_label(cfg, state: str, h: str | None, w: str | None, ans: dict[str, An
             "contract code of no kind named here", "documented")
 
 
+OWNER_TYPES = {"exchange", "treasury", "d3m", "liquidity_layer"}  # who owns an address, whatever its code
+CONTRACT_KINDS = {"contract", "vault", "proxy_wallet", "safe", "erc4337_account"}  # kinds of contract code
+
+
 def build_labels(settings, store, hour_index, *, force: bool = False) -> dict[str, Any]:
     cfg = settings.labels
     universe = store.read(store.partition(R15_UNIVERSE)).to_pylist()
@@ -995,8 +999,15 @@ def build_labels(settings, store, hour_index, *, force: bool = False) -> dict[st
             kind, detail, delegate, impl, source, confidence = _code_label(cfg, state, s["hash"], s["word"],
                                                                            answers.get((a, s["hash"])))
             if a in manual:
+                # A hand label names the owner. It sets the type for every stretch when the type is an owner's kind
+                # (an exchange's or a treasury's wallet, whatever its code), and for a stretch of contract code when
+                # it is a kind of contract; it never overrides what the code says of a stretch without code or with
+                # an EIP-7702 delegation. Its detail comes first, the code's own after it.
                 m = manual[a]
-                kind, detail, source, confidence = m.type, m.detail or detail, m.source, "manual"
+                if m.type in OWNER_TYPES or (state == "contract" and m.type in CONTRACT_KINDS):
+                    kind = m.type
+                detail = "; ".join(x for x in (m.detail, detail) if x)
+                source, confidence = m.source, "manual"
             elif a in configured:
                 kind, extra, source = configured[a]
                 detail, confidence = extra + (f"; {detail}" if detail else ""), "documented"

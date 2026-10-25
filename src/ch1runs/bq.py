@@ -285,6 +285,9 @@ class LazyRunner:
             self._runner = BigQueryRunner.from_settings(self._settings)
         return self._runner
 
+    def describe(self, table: str) -> dict[str, Any]:
+        return self._get().describe(table)
+
     def dry_run(self, sql: str, params: Mapping[str, Any]) -> int:
         return self._get().dry_run(sql, params)
 

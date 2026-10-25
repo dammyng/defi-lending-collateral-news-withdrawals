@@ -356,3 +356,27 @@ def test_a_month_stopped_part_way_asks_again_for_nothing_it_had(settings, store,
     assert "answers kept from a run stopped part way are used again" in caplog.text and not kept.exists()
     assert store2.read(store2.partition(R15_CHANGES, month="2024-03")).to_pylist() == \
         store.read(store.partition(R15_CHANGES, month="2024-03")).to_pylist()
+
+
+def test_hand_labels_name_the_owner_and_keep_what_the_code_says(settings, store):
+    """A hand label sets an owner's kind for every stretch, refines a contract's kind, and leaves the code's kind of
+    a stretch without code or with a delegation as it is; its name always comes first."""
+    from ch1runs.config import ManualLabel
+
+    s, client, hidx, _b, _blk = world(settings, store)
+    manual = (ManualLabel(CF, "exchange", "Exchange X deposit Safe", "https://example.org/x"),  # plain, then a Safe
+              ManualLabel(DEL, "plain", "Fund Y", "https://example.org/y"),  # plain, then delegated: stays so
+              ManualLabel(CLONE, "vault", "Strategy Z", "https://example.org/z"))  # a contract: becomes a vault
+    s = dataclasses.replace(s, labels=dataclasses.replace(s.labels, manual=manual))
+    build_wallet_labels(s, client, store, hidx)
+    by = {}
+    for r in store.read(store.partition(R15)).to_pylist():
+        by.setdefault(r["address"], []).append(r)
+
+    def kinds(x):
+        return [r["type"] for r in sorted(by[x], key=lambda r: r["interval"])]
+
+    assert kinds(CF) == ["exchange", "exchange"] and kinds(DEL) == ["plain", "eip7702_delegated"]
+    assert kinds(CLONE) == ["vault"] and by[CLONE][0]["implementation"] == IMPL
+    assert all(r["detail"].startswith("Fund Y") and r["confidence"] == "manual" for r in by[DEL])
+    assert by[DEL][1]["delegate"] == DELEGATE
