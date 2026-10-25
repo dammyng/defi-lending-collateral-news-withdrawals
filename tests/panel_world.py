@@ -1,6 +1,6 @@
 """A small world for D6 (chunk 9), on the hour index of `status_world` (300 blocks an hour, July to October 2023):
 Aave Core's USDC and WETH reserves, wallets of every group, D2 and the ledger written by hand, R05 for October,
-R15's labels, and D3 built from them.
+R15's labels, and D3 built from them. WETH's borrow cap is one token ($2,000): borrowing counts as off.
 
 USDC suppliers from July: P1 1,000 and P2 500 (pure), V 300 (a vault, pure), K 5,000 (Sky's deposit module),
 T 100 (the treasury) and L1 2,000 (levered: it owes 1 WETH). B supplies WETH and owes 4,000 USDC.
@@ -77,7 +77,8 @@ def _r05(store) -> None:
                          "reserve": r, "symbol": "USDC" if r == USDC else "WETH", "decimals": dec,
                          "liquidation_threshold_bps": 8000, "borrowing_enabled": True, "is_active": True,
                          "is_frozen": False, "is_paused": False, "virtual_accounting_enabled": True,
-                         "supply_cap_tokens": 0, "borrow_cap_tokens": 0, "emode_category_legacy": 0,
+                         "supply_cap_tokens": 0, "borrow_cap_tokens": 0 if r == USDC else 1,
+                         "emode_category_legacy": 0,
                          "normalized_income": str(10**27), "normalized_variable_debt": str(10**27),
                          "scaled_a_token_supply": str(supply), "scaled_variable_debt_supply": str(debt),
                          "virtual_underlying_balance": str(supply - debt), "deficit": "0",

@@ -3,6 +3,23 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.8.1, 25 Oct 2026
+
+The decisions taken on chunk 9's results (docs/decisions.md, second table, rows 17 and 27 to 30).
+
+- S2 is the design's band again: the debt pushed within 5% of liquidation (`s2`, from D4's `zone_in`); into
+  liquidation is `s2_liq`, a robustness check with `s2_underwater`; `s2_oracle` and `s2_fill` follow the band;
+  `zone_share` added beside `liq_share`. The reason for choosing into liquidation went with the corrections of
+  0.8.0 (row 22). D6_shocks rules 3: `ch1runs shocks` rebuilds it.
+- D6_pools: borrowing counts as on where the borrow cap allows $1m or more (LBTC out; rsETH and FBTC stay), and
+  `fewer_than_100_suppliers` flags the pools a robustness check leaves out. The frozen rules govern the list
+  (12 lending, 15 low-utilisation pools on the Mac's data); Sky's pools are not used (the design's 200-supplier
+  minimum). `ch1runs panel` rebuilds D6_pools only.
+- `qa shocks` checks the new columns. 252 tests.
+- `tools/hand_checks/README.md`: how to make the design's hand check of D4, the largest collateral of the main
+  pools on five dates against dated public sources (30 rows), and how to record it.
+- Run on the Mac on 25 October 2026: `qa panel` and `qa shocks` pass.
+
 ## 0.8.0, 25 Oct 2026
 
 Chunk 9: the asset returns D5 and the episodes, the exposure shares and near-liquidation debt D4, and the pool ×
@@ -29,8 +46,8 @@ hour panel D6, with its shocks kept apart from its outcomes.
   `qa_panel.py`), the last two never reading each other's tables. `qa panel` makes three of the design's
   reconciliation checks: spare cash (within 0.01%), indexes and rates against the logs, and the published figures
   of February and April 2026 (all within 1%).
-- Decisions of 25 October (docs/decisions.md, second table, rows 17 to 26): S2 into liquidation (open again after
-  the corrections), the outcome cohort and its cap, the share withdrawing, the net flow, the blinding by separate
+- Decisions of 25 October (docs/decisions.md, second table, rows 17 to 26): S2 into liquidation (set back to the
+  design's band in 0.8.1), the outcome cohort and its cap, the share withdrawing, the net flow, the blinding by separate
   tables, S2's computation corrected, the fill versions for unpriced assets, the pool list and the supplier count
   measured before entry, the 5-minute bar where it is founded, and details of the moderators. Known gaps added:
   what ezETH's missing price does to the shocks, thin pools in S2, SparkLend DAI's tokens beyond its accounts, one

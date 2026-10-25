@@ -1365,7 +1365,7 @@ moving by the oracle's (the design's robustness rule for assets without a market
 | `zone`, `zone_oracle` | float64 | share | The pool's debt held by borrowers within 5% of liquidation (health factor below 1.05) at the hour's start |
 | `zone_in`, `zone_in_oracle` | float64 | share | The debt that enters that zone in the hour for the first time since 00:00: a borrower whose price bounces out and back in counts once a day |
 | `zone_out`, `zone_out_oracle` | float64 | share | The debt that leaves the zone in the hour |
-| `liq`, `liq_in`, `liq_out` (and `_oracle`) | float64 | share | The same for debt open to liquidation (health factor below 1); `liq_in` is the base of S2 |
+| `liq`, `liq_in`, `liq_out` (and `_oracle`) | float64 | share | The same for debt open to liquidation (health factor below 1); `zone_in` is the base of S2 (the design's band), `liq_in` of its robustness check |
 | `under`, `under_in`, `under_out` (and `_oracle`) | float64 | share | The same for debt whose collateral, at its value and no threshold, is worth less than it (underwater) |
 
 Built by `ch1runs exposure` from D2 (this month's and the month before's), D5, R04 (the e-mode categories),
@@ -1499,10 +1499,10 @@ One row per pool and hour, as D6_state · key `reserve`, `hour_utc` · all in pe
 | `favourable` | float64 | The mirror image, the design's placebo |
 | `s1_oracle`, `s1_w7` | float64 | With the oracles' returns (the design's check); with the shares of seven days earlier (A1's check) |
 | `s1_fill` | float64 | Each asset without a market return moved by its oracle's (the design's robustness check for them) |
-| `s2` | float64 | The share of the pool's debt pushed into liquidation in the hour for the first time that day (D4's `liq_in`, market version); missing where `s1` is |
-| `s2_band`, `s2_underwater` | float64 | Pushed within 5% of liquidation, and underwater: the design's band and a robustness check |
-| `s2_oracle`, `s2_fill` | float64 | `liq_in_oracle`; `liq_in` where `s1_fill` exists |
-| `liq_share` | float64 | The debt open to liquidation at the hour's start |
+| `s2` | float64 | The design's S2: the share of the pool's debt pushed within 5% of liquidation (health factor below 1.05) in the hour for the first time that day (D4's `zone_in`, market version); missing where `s1` is |
+| `s2_liq`, `s2_underwater` | float64 | Pushed into liquidation (below 1), and underwater: robustness checks |
+| `s2_oracle`, `s2_fill` | float64 | `zone_in_oracle` (the design's check); `zone_in` where `s1_fill` exists |
+| `zone_share`, `liq_share` | float64 | The debt within 5% of liquidation, and open to it, at the hour's start |
 | `s1_prev24`, `vol24` | float64 | S1 summed over the 24 hours before; the exposure-weighted realised volatility of the 24 hours to the end of hour t |
 | `own_depeg` | float64 | 100 × D5's `own_depeg` of the pool's asset |
 | `unpriced_share` | float64 | The exposure to assets without a market return in the hour (a share, not per cent) |
@@ -1518,8 +1518,9 @@ pilot for pools listed before it began, else in the first 90 days after listing.
 | --- | --- | --- |
 | `market`, `reserve`, `symbol`, `role` | string | The pool; `primary` (Aave Core and Prime) or `replication` |
 | `listed_utc`, `measure_from_utc`, `measure_to_utc`, `enters_utc` | timestamp[s, UTC] | Listing, the measurement window, and when it enters (the window's end, not before the confirmatory window) |
-| `hours_measured`, `borrowing_on_share`, `mean_supply_usd`, `median_utilisation`, `p90_utilisation` | int64, float64 | What the window shows |
+| `hours_measured`, `borrowing_on_share`, `mean_supply_usd`, `median_utilisation`, `p90_utilisation` | int64, float64 | What the window shows; borrowing counts as on in an hour where the flag is on and the borrow cap, if any, allows $1m or more of borrowing (0.8.1) |
 | `non_intermediated_suppliers_median` | float64 | The median of `pure_direct_count` in the window |
+| `fewer_than_100_suppliers` | bool | That median is below 100: left out by the robustness check of 25 October (0.8.1) |
 | `class` | string | `lending` (borrowing on, mean supply $50m or more, median utilisation 50% or more), `low utilisation` (the same supply, 90th-percentile utilisation below 30%), `design placebo` (SparkLend DAI and USDS, used only with 200 non-intermediated suppliers or more; `design placebo (too thin)` otherwise), `neither`, `not measured` |
 | `design_names` | string | What the design's sample table names the pool, for comparison |
 
@@ -1530,7 +1531,8 @@ D6_outcomes `market`, `month`, `digest`, `rules` (2 from 0.8.0), `horizons`, `co
 `count_floor_usd`, `exit_share`, `groups`, `pools`, `rows`, `outcome_rows`, `stats`; D6_shocks `market`,
 `month`, `digest`, `rules`, `unpriced_limit`, `timed_floor`, `rows`, `stats`; D6_pools `rules`,
 `min_supply_usd`, `lending_median_utilisation`, `low_p90_utilisation`, `measure_days`,
-`placebo_min_suppliers`, `pools`, `classes`.
+`placebo_min_suppliers`, `robust_min_suppliers`, `min_borrow_cap_usd`, `pools`, `classes`. D6_shocks is at rules
+3 from 0.8.1 (S2 the design's band).
 
 ## Manifests
 

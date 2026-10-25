@@ -28,10 +28,10 @@ def test_s1_weights_the_hour_s_moves_by_the_day_s_shares(settings):
     s_wst = 1_770 / usdc_debt
     assert fall["s1"] == pytest.approx(100 * s_wst * -math.log(0.98))
     assert fall["favourable"] == 0 and fall["s1_oracle"] == 0          # the oracle did not move
-    assert fall["s2"] == 0                                               # F nears liquidation but is not open to it
-    assert fall["s2_band"] == pytest.approx(100 * 1_770 / usdc_debt)    # the design's 5% band
-    assert fall["s2_underwater"] == 0
-    assert fall["liq_share"] == pytest.approx(100 * 100 / usdc_debt)    # U's debt, backed by nothing
+    assert fall["s2"] == pytest.approx(100 * 1_770 / usdc_debt)         # the design's band: F within 5% of it
+    assert fall["s2_liq"] == 0 and fall["s2_underwater"] == 0            # but not open to liquidation
+    assert fall["s2_oracle"] == 0                                        # the oracle did not move
+    assert fall["zone_share"] == fall["liq_share"] == pytest.approx(100 * 100 / usdc_debt)  # U's, backed by nothing
     assert fall["s1_w7"] is None                                         # no shares a week before 1 October
     assert fall["vol24"] == pytest.approx(fall["s1"])                    # the only move of the day so far
     assert rows[(X.USDC, X.FALL_HOUR + X.HOUR)]["s1_prev24"] == pytest.approx(fall["s1"])
@@ -46,8 +46,9 @@ def test_s1_weights_the_hour_s_moves_by_the_day_s_shares(settings):
     gap = rows[(X.USDC, X.GAP_HOUR)]
     assert gap["s1"] is None and gap["s2"] is None and gap["unpriced_share"] == pytest.approx(s_wst)
     assert gap["s1_fill"] == pytest.approx(100 * s_wst * -math.log(0.96))
-    assert gap["s2_fill"] == pytest.approx(100 * 1_770 / usdc_debt)          # F, at 2,254 from midnight, below 1
-    assert rows[(X.WETH, X.GAP_HOUR)]["s2_fill"] == pytest.approx(100 * 20_600 / 28_600)  # E
+    assert gap["s2_fill"] == 0                                               # F and E within 5% since midnight
+    assert gap["zone_share"] is None                                         # missing with the shocks
+    assert rows[(X.WETH, X.GAP_HOUR)]["s2_fill"] == 0
     assert rows[(X.USDC, X.GAP_HOUR + X.HOUR)]["s1_fill"] == 0
 
 

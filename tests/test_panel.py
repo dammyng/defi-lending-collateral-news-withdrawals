@@ -74,6 +74,8 @@ def test_the_pool_list_classes_pools_by_the_frozen_rules(settings):
     u = pools["USDC"]
     assert u["hours_measured"] == 31 * 24 and u["median_utilisation"] == pytest.approx(4_000 / 7_400)  # after X
     assert u["class"] == "neither" and u["design_names"] == "lending"   # $8,900 is far below $50m
+    assert u["fewer_than_100_suppliers"]                                  # three pure wallets, two direct
+    assert pools["WETH"]["borrowing_on_share"] == 0                       # a cap of one token: under $1m
     assert math.isclose(u["borrowing_on_share"], 1.0)
 
 

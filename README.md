@@ -6,7 +6,7 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.8.0 (25 October 2026).** Chunks 1 to 9 of 12 are written and pass
+**Status, version 0.8.1 (25 October 2026).** Chunks 1 to 9 of 12 are written and pass
 252 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
@@ -26,7 +26,8 @@ in `tools/hand_checks/`). 0.8.0 adds chunk 9: the asset returns D5 with the epis
 near-liquidation debt D4, and the pool × hour panel D6, its shocks (S1, S2) in a table apart from its outcomes.
 Tried on the Mac's data on 25 October 2026, every check passes, the design's spare-cash, index and
 published-figure checks among them (Aave Core's available liquidity of $9.77bn and $5.75bn on 18 and 19 April
-2026 matched within 0.3%). Chunks 10 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+2026 matched within 0.3%); 0.8.1 applies the decisions taken on those results (S2 the design's band, the pool
+rules). Chunks 10 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -38,7 +39,7 @@ published-figure checks among them (Aave Core's available liquidity of $9.77bn a
 | 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); governance actions and incidents R18; wallet labels R15; transfers out of withdrawers' wallets (R12, BigQuery) | R12, R13, R15, R18, R19 | Run, checks pass: R13 (17 Oct 2026), R19 and issuance (23 Oct), R18 and R15 (24 Oct), R12's transfers (25 Oct) |
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
-| 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Written (0.8.0); tried on the Mac's data (25 Oct 2026), checks pass |
+| 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 to 12 | Data report and freeze, analysis | R14, R16, R17, D7 to D9 | Planned |
 
 ## Contents
@@ -417,7 +418,7 @@ before), so a run cut short resumes. `panel` builds D6_pools only when run for e
 shocks and the outcomes are separate tables for the blinding: `qa panel` reads the state, outcomes and pool
 list, `qa shocks` the shocks, and neither reads the other's tables. `qa exposure` also writes
 `reports/hand_checks/d4_largest_collateral.csv`, the design's hand check of the largest collateral on five dates
-against public risk dashboards.
+against public risk dashboards; `tools/hand_checks/README.md` says how to make it.
 
 ### Positions and wallet status (chunk 8, 0.7.0)
 

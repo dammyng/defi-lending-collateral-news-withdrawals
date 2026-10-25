@@ -1087,6 +1087,8 @@ DESIGN_NAMES = {
 }
 PLACEBO = {("sparklend", "DAI"), ("sparklend", "USDS")}
 PLACEBO_MIN_SUPPLIERS = 200   # the design: Sky's pools "used only with at least 200 non-intermediated suppliers"
+ROBUST_MIN_SUPPLIERS = 100    # the robustness check without pools with fewer (decided 25 October, 5a)
+MIN_BORROW_CAP_USD = 1e6      # borrowing counts as on where the cap allows this much (decided 25 October, 2a)
 MIN_SUPPLY_USD = 50e6
 LENDING_MEDIAN_U = 0.5
 LOW_P90_U = 0.3
@@ -1099,6 +1101,7 @@ POOL_SCHEMA = pa.schema([
     pa.field("mean_supply_usd", pa.float64()), pa.field("median_utilisation", pa.float64()),
     pa.field("p90_utilisation", pa.float64()), pa.field("class", pa.string(), nullable=False),
     pa.field("design_names", pa.string()), pa.field("non_intermediated_suppliers_median", pa.float64()),
+    pa.field("fewer_than_100_suppliers", pa.bool_()),
 ])
 
 
@@ -1122,7 +1125,9 @@ def build_pools(settings, store, hour_index) -> dict[str, Any]:
     """D6_pools from D6_state: each pool's measurement window (the pilot for pools listed before it began, else
     the first 90 days after listing), what it shows, and the class the design's rules give. Everything is measured
     in that window, before the pool enters, the median number of non-intermediated suppliers (pure, not vaults or
-    other contracts, holding $1 or more) included: the list is frozen at registration."""
+    other contracts, holding $1 or more) included: the list is frozen at registration. Borrowing counts as on in
+    an hour where the flag is on and the borrow cap, if any, allows $1m or more of borrowing at the hour's price
+    (Aave leaves the flag on, with a cap of one token, for assets it treats as collateral only)."""
     from ch1runs.comet import MARKETS_FILE
 
     paths = store.files(D6_STATE)
@@ -1143,7 +1148,7 @@ def build_pools(settings, store, hour_index) -> dict[str, Any]:
     conf = settings.windows.get("confirmatory")
     c_lo = to_unix(midnight_utc(conf.start)) if conf else p_hi
     cols = ["market", "reserve", "symbol", "hour_utc", "supply_usd", "utilisation", "borrowing_enabled",
-            "pure_direct_count"]
+            "borrow_cap", "price_usd", "pure_direct_count"]
     t = pa.concat_tables([store.read(p, columns=cols) for p in paths])
     market = np.asarray(t.column("market").to_pylist(), dtype=object)
     reserve = np.asarray(t.column("reserve").to_pylist(), dtype=object)
@@ -1151,7 +1156,9 @@ def build_pools(settings, store, hour_index) -> dict[str, Any]:
     hours = unix_seconds(t.column("hour_utc"))
     supply = _num(t.column("supply_usd"))
     util = _num(t.column("utilisation"))
-    on = _num(t.column("borrowing_enabled")) > 0
+    cap_usd = _num(t.column("borrow_cap")) * _num(t.column("price_usd"))
+    on = (_num(t.column("borrowing_enabled")) > 0) & (np.isnan(_num(t.column("borrow_cap")))
+                                                      | (cap_usd >= MIN_BORROW_CAP_USD))
     direct = _num(t.column("pure_direct_count"))
     rows = []
     keys = sorted(set(zip(market.tolist(), reserve.tolist(), strict=True)))
@@ -1175,6 +1182,8 @@ def build_pools(settings, store, hour_index) -> dict[str, Any]:
                "p90_utilisation": float(np.quantile(u, 0.9)) if len(u) else float("nan"),
                "design_names": DESIGN_NAMES.get((mk, str(symbol[sel][0]))),
                "non_intermediated_suppliers_median": float(np.nanmedian(direct[m])) if m.any() else float("nan")}
+        n = row["non_intermediated_suppliers_median"]
+        row["fewer_than_100_suppliers"] = not (n == n and n >= ROBUST_MIN_SUPPLIERS)
         row["class"] = classify(row)
         rows.append(row)
     table = pa.Table.from_pylist([{**r, **{k: r[k] for k in ("listed_utc", "measure_from_utc", "measure_to_utc",
@@ -1185,7 +1194,8 @@ def build_pools(settings, store, hour_index) -> dict[str, Any]:
                       for f in POOL_SCHEMA}, schema=POOL_SCHEMA)
     params = {"rules": RULES, "min_supply_usd": MIN_SUPPLY_USD, "lending_median_utilisation": LENDING_MEDIAN_U,
               "low_p90_utilisation": LOW_P90_U, "measure_days": MEASURE_DAYS,
-              "placebo_min_suppliers": PLACEBO_MIN_SUPPLIERS, "pools": len(rows),
+              "placebo_min_suppliers": PLACEBO_MIN_SUPPLIERS, "robust_min_suppliers": ROBUST_MIN_SUPPLIERS,
+              "min_borrow_cap_usd": MIN_BORROW_CAP_USD, "pools": len(rows),
               "classes": dict(Counter(r["class"] for r in rows))}
     store.write(table, store.file(*POOLS_FILE), name="D6_pools", params=params, inputs=paths)
     return {"table": "D6_pools", "status": "built", "pools": len(rows), "classes": params["classes"]}

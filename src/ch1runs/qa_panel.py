@@ -567,7 +567,7 @@ def qa_shocks(settings, store, hour_index) -> bool:
             c["rows"] += t.num_rows
             c["negative"] += int(((s1 < 0) | (fav < 0) | (v["s1_fill"] < 0)).sum())
             c["both"] += int(((s1 > 0) & (fav > 0)).sum())
-            for col in ("s2", "s2_band", "s2_underwater", "s2_oracle", "s2_fill", "liq_share"):
+            for col in ("s2", "s2_liq", "s2_underwater", "s2_oracle", "s2_fill", "zone_share", "liq_share"):
                 x = v[col]
                 c["s2_out_of_range"] += int(((x < -1e-9) | (x > 100 + 1e-9)).sum())
             c["s2_missing_apart"] += int((np.isnan(v["s2"]) != np.isnan(s1)).sum())

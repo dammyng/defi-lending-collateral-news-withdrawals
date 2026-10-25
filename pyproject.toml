@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "ch1runs"
-version = "0.8.0"
+version = "0.8.1"
 description = "Data pipeline for Chapter 1: liquidity buffers and run incentives in decentralised lending."
 readme = "README.md"
 license = { text = "MIT" }

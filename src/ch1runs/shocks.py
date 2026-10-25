@@ -14,12 +14,13 @@ that month (as in D6_state), all in per cent:
   are missing; otherwise the unpriced assets count as unmoved (`unpriced_share`; decided 24 October, row 4).
   `s1_fill`: the design's robustness check for them, each asset without a market return moved by its oracle's
   (missing only where an asset has neither and the 5% rule applies);
-* `s2`: the share of the pool's debt pushed into liquidation during the hour (a health factor falling below 1),
-  for the first time that day, positions held fixed from 00:00 at market prices (D4_near_liquidation, where an
-  asset without a market return moves by its oracle's; decided 25 October), missing as S1 is; `s2_band` and
-  `s2_underwater` the design's 5% band and the debt pushed underwater, its robustness checks; `s2_oracle` with
-  the oracles' prices and returns; `s2_fill` the same as `s2` where `s1_fill` exists (the 5% rule aside);
-  `liq_share` the debt open to liquidation at the hour's start;
+* `s2`: the design's S2, the share of the pool's debt pushed within 5% of liquidation during the hour (a health
+  factor falling below 1.05), for the first time that day, positions held fixed from 00:00 at market prices
+  (D4_near_liquidation, where an asset without a market return moves by its oracle's; decided 25 October),
+  missing as S1 is; `s2_liq` and `s2_underwater` the debt pushed into liquidation (below 1) and underwater, its
+  robustness checks; `s2_oracle` at the oracles' prices and returns (the design's check); `s2_fill` the same as
+  `s2` where `s1_fill` exists (the 5% rule aside); `zone_share` and `liq_share` the debt within 5% of
+  liquidation and open to it at the hour's start;
 * `s1_prev24`: S1 summed over the 24 hours before (the design's control for clustered adverse hours);
   `vol24`: the exposure-weighted realised volatility of the 24 hours to the end of hour t, 100 x the root of the
   sum of the squared hourly relative moves;
@@ -50,7 +51,7 @@ from ch1runs.util import iter_months, month_key, month_start, unix_seconds
 log = logging.getLogger("ch1runs.shocks")
 
 D6_SHOCKS = "derived/D6_shocks"
-RULES = 2  # 2: S2 from market prices at 00:00, the fill versions and the timed share (25 October 2026)
+RULES = 3  # 2: S2 from market prices at 00:00, the fill versions, the timed share; 3: S2 the design's band
 HOUR = 3600
 DAY = 86400
 UNPRICED_LIMIT = 0.05
@@ -60,9 +61,9 @@ _TS = pa.timestamp("s", tz="UTC")
 SCHEMA = pa.schema([
     pa.field("market", pa.string(), nullable=False), pa.field("reserve", pa.string(), nullable=False),
     pa.field("hour_utc", _TS, nullable=False),
-    *[pa.field(c, pa.float64()) for c in ("s1", "favourable", "s1_oracle", "s1_w7", "s1_fill", "s2", "s2_band",
-                                          "s2_underwater", "s2_oracle", "s2_fill", "liq_share", "s1_prev24", "vol24",
-                                          "own_depeg", "unpriced_share")],
+    *[pa.field(c, pa.float64()) for c in ("s1", "favourable", "s1_oracle", "s1_w7", "s1_fill", "s2", "s2_liq",
+                                          "s2_underwater", "s2_oracle", "s2_fill", "zone_share", "liq_share",
+                                          "s1_prev24", "vol24", "own_depeg", "unpriced_share")],
     pa.field("adverse_bar", pa.int8()), pa.field("adverse_bar_move", pa.float64()),
     pa.field("timed_share", pa.float64()),
 ])
@@ -155,7 +156,7 @@ def _near(store, market: str, month: str) -> dict[str, dict[str, np.ndarray]]:
     out: dict[str, dict[str, np.ndarray]] = {}
     if not p.is_file():
         return out
-    cols = ["liq", "liq_in", "zone_in", "under_in", "liq_in_oracle"]
+    cols = ["zone", "liq", "zone_in", "liq_in", "under_in", "zone_in_oracle"]
     t = store.read(p, columns=["reserve", "hour_utc", *cols])
     res = np.asarray(t.column("reserve").to_pylist(), dtype=object)
     hrs = unix_seconds(t.column("hour_utc"))
@@ -223,8 +224,9 @@ def pool_shocks(asset: str, collateral: list[str], share_by_day: dict[int, dict[
     dep = prices.depeg.get(asset)
     out["own_depeg"] = 100 * dep if dep is not None else np.full(n, np.nan)
     # S2: the hour's crossings, from D4_near_liquidation; nothing to cross where the pool had no debt
-    for c, col, base in (("s2", "liq_in", x), ("s2_band", "zone_in", x), ("s2_underwater", "under_in", x),
-                         ("s2_oracle", "liq_in_oracle", x), ("s2_fill", "liq_in", xf), ("liq_share", "liq", x)):
+    for c, col, base in (("s2", "zone_in", x), ("s2_liq", "liq_in", x), ("s2_underwater", "under_in", x),
+                         ("s2_oracle", "zone_in_oracle", x), ("s2_fill", "zone_in", xf), ("zone_share", "zone", x),
+                         ("liq_share", "liq", x)):
         v = np.zeros(n)
         if near is not None:
             k = np.searchsorted(hours, near["hour"])
