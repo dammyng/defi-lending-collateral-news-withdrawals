@@ -3,6 +3,17 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## Unreleased
+
+- docs/decisions.md: the decisions of 25 October for chunk 9 (second table, rows 8 to 16): Sky's accounts and
+  the markets' treasuries out of the pure suppliers and the outcome; vaults and other contracts kept, with a
+  check that drops them; outflows carried by group, levered wallets' net withdrawals a secondary outcome; D4's
+  pro rata backing at 00:00 UTC and oracle prices; each R12 transfer counted once; the exchanges' published
+  wallet lists, with 50 forwards checked by hand; ether after WETH withdrawals reported as unobserved; the
+  5-minute check timed by blocks; episodes of oracle divergence by rule (5% below the oracle for six hours in a
+  row, material collateral). Row 6 revised: the $1 floor logged as a minor deviation, the design's check as run,
+  the status without the floor to come with chunk 9. No code changed.
+
 ## 0.7.0, 25 Oct 2026
 
 Chunk 8: the Compound v3 debt, the position spells D2 and the wallet status D3, with the design's pure-supplier

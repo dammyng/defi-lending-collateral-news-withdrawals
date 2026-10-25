@@ -1030,7 +1030,12 @@ SparkLend): without Sky, 6% of SparkLend's supply was pure.
 ## Chunks 9 to 12 (planned)
 
 * **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
-  the pool × hour panel with S1 and S2, outcomes, mechanisms and exclusion flags.
+  the pool × hour panel with S1 and S2, outcomes, mechanisms and exclusion flags. Decided on 25 October
+  (docs/decisions.md, second table): Sky's accounts and the treasuries out of the pure suppliers; outflows by
+  group (pure, levered, Sky, treasury); each debt backed pro rata by its borrower's collateral, at 00:00 UTC
+  at oracle prices; each R12 transfer counted once; the exchanges' published wallet lists; ether reported as
+  unobserved; withdrawals timed by their blocks; episodes of oracle divergence by rule; D3 gains the status
+  without the $1 floor (`pure_strict`).
 * **10. Freeze (G1).** The remaining checks, including the published figures; the data report;
   `ch1runs checksums`; deposit of data v2.0.
 * **11. Confirmatory analysis.** The pilot with S1 blinded and the power simulation; registration of
