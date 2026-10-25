@@ -11,7 +11,8 @@ run on 25 October); and chunk 7, the ledger D1, with 0.5.0 and 0.5.1 (22 October
 0.5.1 also stops pools charging more than 1% from setting prices (chunk 5). Chunk 8 (0.7.0), the Compound v3
 debt, the position spells D2 and the wallet status D3, was run on 25 October and passes its checks, the samples
 read from the endpoint included; its manual part, the hand checks of the 500 largest suppliers, is done
-(`tools/hand_checks/`). The rest are planned and will be added in order.
+(`tools/hand_checks/`). Chunk 9 (0.8.0), the asset returns D5, the exposure shares D4 and the panel D6, was tried
+on the Mac's data on 25 October and passes its checks. The rest are planned and will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -23,8 +24,8 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); transfers out of withdrawers' wallets (0.6.9) | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | Run, checks pass (R12's transfers on 25 Oct 2026) |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
-| 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
-| 10 | Remaining checks (indexes, spare cash, coverage, published figures); data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
+| 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Written (0.8.0); tried on the Mac's data (25 Oct 2026), checks pass |
+| 10 | Data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
 | 11 | Pilot with S1 blinded and power simulation; code registered; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
@@ -1027,17 +1028,98 @@ $0.79 at any of the three hours read (the 20 holding debt under $1 included), th
 Of the pure suppliers' $8.8bn at the end of September 2026, $2.1bn was Sky's (its Liquidity Layer, in
 SparkLend): without Sky, 6% of SparkLend's supply was pure.
 
-## Chunks 9 to 12 (planned)
+## Chunk 9: asset returns, exposure shares and the pool × hour panel (D4 to D6; 0.8.0)
 
-* **9. Panel (D4 to D6).** Daily exposure shares, hourly returns with adverse and favourable parts, and
-  the pool × hour panel with S1 and S2, outcomes, mechanisms and exclusion flags. Decided on 25 October
-  (docs/decisions.md, second table): Sky's accounts and the treasuries out of the pure suppliers; outflows by
-  group (pure, levered, Sky, treasury); each debt backed pro rata by its borrower's collateral, at 00:00 UTC
-  at oracle prices; each R12 transfer counted once; the exchanges' published wallet lists; ether reported as
-  unobserved; withdrawals timed by their blocks; episodes of oracle divergence by rule; D3 gains the status
-  without the $1 floor (`pure_strict`).
-* **10. Freeze (G1).** The remaining checks, including the published figures; the data report;
-  `ch1runs checksums`; deposit of data v2.0.
+**Modules.** `returns.py` (D5 and the episodes), `emode.py` (e-mode categories over time), `exposure.py` (D4),
+`panel.py` (D6's state, outcomes and pool list), `shocks.py` (D6's shocks), and the checks `qa_returns.py`,
+`qa_exposure.py` and `qa_panel.py`. D3 gains `pure_strict` (`wallet_status.py`, rules 2). The tables are
+described in the data dictionary; the decisions they rest on are the second table of docs/decisions.md (24 and
+25 October 2026).
+
+**Asset returns (D5).** One row per asset and hour: the market price at the hour's start from chunk 5's
+dollar prices (an exchange, a DEX pool, a Pendle market, an exchange rate times the underlying, or a peg), its
+log return over the hour, the protocols' oracle price and return, and the gap between them; the exchange
+series that traces the asset within the hour (`path`), with its twelve 5-minute returns in D5_five_minute;
+dollar stablecoins' distance from the peg; whether the asset is material ($25m supplied) and usable as
+collateral (e-mode included). The episodes table adds to config/episodes.yaml the oracle incidents of the
+design's rule: a material collateral asset 5% or more below its oracle for six hours in a row.
+
+**Exposure shares and debt near liquidation (D4).** At 00:00 UTC every day, each borrower's positions (D2)
+at the protocol's prices and thresholds; each debt split across its collateral by value × threshold (the
+design's s). The day's positions, valued at market prices at 00:00 and moved by the hour's returns, give each
+borrower's health factor at every hour's start, and so the share of each pool's debt that enters the 5% band,
+liquidation or the underwater zone in the hour (once a day per borrower); the same at the oracles' prices.
+
+**The panel (D6).** For every pool and hour: state at the hour's start (supply, borrows, utilisation, spare
+cash, rates and curve, caps, flags, uncovered loss, rival rates, Sky's savings rates, net issuance), the
+suppliers by group (pure, pure without the floor, pure without vaults, levered, Sky's accounts, treasuries)
+with their counts, concentration and cover, the hour's flows and mechanisms, and the exclusion flags
+(D6_state); the outcomes of each group over the next 1 to 168 hours (D6_outcomes); the shocks (D6_shocks: S1
+with its placebo and checks, S2 and its robustness versions, the clustered and volatility controls, the
+5-minute bar). Shocks and outcomes are separate tables, joined only by the analysis loader (the blinding).
+D6_pools classes the pools by the design's frozen rules, measured before each enters.
+
+**Commands.**
+
+```bash
+ch1runs positions         # D3 again, with pure_strict (D2's months already built are skipped)
+ch1runs returns           # D5, D5_five_minute and D5_episodes (--month to build some, --force)
+ch1runs exposure          # D4 (--market, --month, --force)
+ch1runs panel             # D6_state and D6_outcomes, then D6_pools (built only when every market and month is)
+ch1runs shocks            # D6_shocks
+ch1runs qa returns        # and qa exposure, qa panel, qa shocks; qa positions again, for pure_strict
+```
+
+Each step skips the months already built from the same inputs, so a run cut short resumes where it stopped.
+Chunk 9 calls no endpoint.
+
+**Checks.** `qa returns` (`reports/qa/chunk9_returns.md`): every month current and complete, the episodes
+current, a month built alone equal to one built with its neighbours, the material assets priced, no halving
+or doubling outside episodes, and the 5-minute bars adding up to the hour's return in at least 99.9% of hours.
+`qa exposure` (`chunk9_exposure.md`): every month current; shares summing to one per pool-day (the design's
+check); each pool's debt equal to the protocol's own total, to 10^-9; the hourly zones shares; and the design's
+hand check, the largest collateral of the main pools on five dates (`reports/hand_checks/d4_largest_collateral.csv`).
+`qa panel` (`chunk9_panel.md`), on D6_state, D6_outcomes and D6_pools: every month current, one row per pool
+and hour; the design's spare-cash check (supply less borrows against the cash or virtual balance, within
+0.01%); the design's index and rate check (R05's stored values against the last ReserveDataUpdated log, in
+sample months); the design's published figures (Aave Core's WETH at 99.85% on 15 February 2026; Core's
+available liquidity from $9.77bn to $5.75bn over 18 and 19 April 2026, and WETH's from $689m to $1.5m, from
+Glassnode); balances adding up to supply and the groups partitioning them; utilisation in range; the outcomes
+shares, growing with the horizon, empty exactly where their window runs out; the pool list against the design's
+sample table. `qa shocks` (`chunk9_shocks.md`), on D6_shocks alone: every month current and complete; S1
+recomputed apart from the build for the largest and random hours; the shocks in range, S2 missing exactly
+where S1 is, the fill versions equal where nothing is unpriced, the 5-minute bar where it is founded; tables
+of the pools missing S1 and of market against oracle S1.
+
+**Tried on the real data** (25 October 2026, on the Mac's data in a copy outside its data folder, in the
+desktop app's Linux machine with 3 to 4 GB of memory). D3 again: two minutes (1.7 GB); 72.8% of wallet-hours
+pure, 66.7% without the floor. D5: 79 assets over 37 months, about 3 to 5 seconds a month; 14 named episodes
+and 2 added by the rule (rsETH, 21 April to 1 May 2026, 248 hours, at worst 20.2% below its oracle; rsETH, 8 to
+10 May, 44 hours, 7.0%). D4: about four minutes for Aave Core's 36 months and a minute and a quarter for the
+rest. D6: about five minutes for Aave Core, one for Aave Prime and SparkLend, two and a half for Compound v3
+(at most 1.5 GB); the shocks, 40 seconds. The four checks of chunk 9 took 10 to 60 seconds each and pass. The published
+figures: WETH at 99.86% at 03:00 on 15 February 2026; $9.770bn and $5.764bn, and WETH's $689.7m and $1.52m.
+Glassnode's total covers ten reserves (inferred: the seven the article names, with LINK, rETH and cbETH, the
+market's first reserves), and its hours, labelled by their start, end an hour later: WETH's $689m at "17:00"
+is R05's at 18:00. Spare cash matched supply less borrows within 0.01% in every pool-hour but those of three pools,
+whose differences are steady or tokens beyond the accounts (docs/decisions.md, known gaps). D6_pools: 64 pools, 12
+lending, 16 low-utilisation, 34 neither; the design placebo too thin to use (8 non-intermediated suppliers in
+SparkLend DAI before entry, against the design's minimum of 200).
+
+The trial found and fixed, before release: S2 first built from the oracles' prices at 00:00, which put a
+depegged asset's gap back to zero at every midnight, with unpriced assets standing still in dollars and every
+re-entry counted (docs/decisions.md, second table, row 22); after the fix, more than 10% of a large pool's
+debt entered liquidation in 13 pool-hours of ether and bitcoin pools against 6 of stablecoin pools (the 5%
+band, 61 against 28; first build, 92 against 9 and 534 against 33); every month's first hour without balances
+(a month's D2 opens its positions after that hour's block; the hour is now read from the month before);
+Compound v3 balances at the stored index, which lags the total supply by up to 7 × 10^-4 between accruals
+(now at the index accrued to the block); shocks rows for pools before their listing; and S1 at zero rather than
+missing on days a market had no exposure shares at all.
+
+## Chunks 10 to 12 (planned)
+
+* **10. Freeze (G1).** The data report; `ch1runs checksums`; deposit of data v2.0. (The design's index,
+  spare-cash and published-figure checks were brought forward to chunk 9's `qa panel`.)
 * **11. Confirmatory analysis.** The pilot with S1 blinded and the power simulation; registration of
   code and pilot-based numbers (G2); equation (1) once, falsification tests, randomisation inference,
   robustness with failed withdrawals (R14), replications; decision recorded (G3).
@@ -1046,7 +1128,7 @@ SparkLend): without Sky, 6% of SparkLend's supply was pure.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.7.0)
+## Module map (version 0.8.0)
 
 | Module | Role |
 | --- | --- |
@@ -1091,4 +1173,12 @@ SparkLend): without Sky, 6% of SparkLend's supply was pure.
 | `positions.py` | D2: position spells per wallet and reserve, with collateral flags, e-mode and Compound v3 collateral, month by month (chunk 8) |
 | `wallet_status.py` | D3: each wallet's debt in dollars across the eight markets, the 24-hour and 30-day windows, Morpho Blue debt, R15's label and first supply, in runs of hours (chunk 8) |
 | `qa_positions.py` | Checks and report for chunk 8, with samples read from the endpoint and the pure-supplier check both ways |
+| `emode.py` | Aave-family e-mode categories over time (R04): thresholds, the bitmap of v3.2 and the legacy categories, which assets each counts as collateral (chunk 9) |
+| `returns.py` | D5: asset returns by hour at market and oracle prices, the 5-minute bars, and the episodes table with the oracle-divergence rule (chunk 9) |
+| `qa_returns.py` | Checks and report for D5 (chunk 9) |
+| `exposure.py` | D4: exposure shares at 00:00 and the debt entering the 5% band, liquidation and the underwater zone hour by hour (chunk 9) |
+| `qa_exposure.py` | Checks and report for D4, with the hand-check list of the largest collateral (chunk 9) |
+| `panel.py` | D6_state, D6_outcomes and D6_pools: the pool × hour state, suppliers by group, flows, outcomes and the pool list (chunk 9) |
+| `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
+| `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `cli.py` | The `ch1runs` command |

@@ -1,0 +1,104 @@
+"""Chunk 9, the pool x hour panel (D6), in the worlds of `panel_world` and `exposure_world`."""
+
+import math
+
+import panel_world as W
+import pytest
+
+from ch1runs.panel import D6_OUTCOMES, D6_STATE, POOLS_FILE, build_panel
+
+H = W.HOUR
+
+
+def _state(store):
+    rows = store.read(store.partition(D6_STATE, market="aave_core", month="2023-10")).to_pylist()
+    return {(r["reserve"], int(r["hour_utc"].timestamp())): r for r in rows}
+
+
+def _outcomes(store):
+    rows = store.read(store.partition(D6_OUTCOMES, market="aave_core", month="2023-10")).to_pylist()
+    return {(r["reserve"], int(r["hour_utc"].timestamp()), r["group"]): r for r in rows}
+
+
+def test_suppliers_and_state_at_the_hour_s_start(settings):
+    win, store, hidx = W.build(settings)
+    out = build_panel(win, store, hidx)
+    assert {o["status"] for o in out[:-1]} == {"built"}
+    s = _state(store)[(W.USDC, W.X - H)]
+    assert s["supply"] == pytest.approx(8_900) and s["borrows"] == pytest.approx(4_000)
+    assert s["utilisation"] == pytest.approx(4_000 / 8_900) and s["spare_cash"] == pytest.approx(4_900)
+    assert s["buffer"] == pytest.approx(4_900 / 8_900) and s["supply_rate"] == pytest.approx(0.03)
+    assert s["kink"] == pytest.approx(0.9) and s["slope2"] == pytest.approx(0.6)
+    assert s["pure_balance"] == pytest.approx(1_800)             # P1, P2 and the vault
+    assert s["pure_direct_balance"] == pytest.approx(1_500)      # without the vault
+    assert s["levered_balance"] == pytest.approx(2_000) and s["sky_balance"] == pytest.approx(5_000)
+    assert s["treasury_balance"] == pytest.approx(100) and s["all_balance"] == pytest.approx(8_900)
+    assert s["pure_count"] == 3 and s["all_count"] == 6 and s["unknown_status_wallets"] == 0
+    assert s["pure_top10"] == pytest.approx(1_800) and s["coverage_shortfall"] == pytest.approx(1_800 / 4_900)
+    assert s["intermediated_share"] == pytest.approx(5_400 / 8_900)  # the vault, Sky and the treasury
+    flows = _state(store)
+    assert flows[(W.USDC, W.X)]["withdrawn"] == pytest.approx(600) and flows[(W.USDC, W.X)]["withdrawals"] == 1
+    assert flows[(W.USDC, W.X + 2 * H)]["deposited"] == pytest.approx(200)
+    assert flows[(W.WETH, W.X + H)]["repaid"] == pytest.approx(0.2)
+
+
+def test_outcomes_follow_the_wallets_of_the_hour_s_start(settings):
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    o = _outcomes(store)
+    pure = o[(W.USDC, W.X - H, "pure")]
+    assert pure["balance"] == pytest.approx(1_800) and pure["count"] == 3
+    assert pure["outflow_1h"] == pytest.approx(600 / 1_800)
+    assert pure["outflow_24h"] == pytest.approx(1_000 / 1_800)            # P1's 1,200 capped at its 1,000
+    assert pure["outflow_24h_uncapped"] == pytest.approx(1_200 / 1_800)
+    assert pure["exit_share_24h"] == pytest.approx(1 / 3)
+    assert pure["net_flow_24h"] == pytest.approx((-600 + 200 + 500 - 600) / 1_800)  # N counts: pure when it came
+    assert pure["outflow_over_spare_24h"] == pytest.approx(1_000 / 4_900)
+    lev = o[(W.USDC, W.X - H, "levered")]
+    assert lev["outflow_24h"] == pytest.approx(600 / 2_000)               # 1,000 less the $400 repaid with it
+    assert o[(W.USDC, W.X - H, "sky")]["outflow_24h"] == 0
+    assert o[(W.USDC, W.X - H, "pure_direct")]["outflow_24h"] == pytest.approx(1_000 / 1_500)
+    later = o[(W.USDC, W.X + 2 * H, "pure")]                             # after P1's first withdrawal; N comes
+    assert later["balance"] == pytest.approx(400 + 500 + 300)              # during this hour, so not yet in
+    assert later["outflow_24h"] == pytest.approx(400 / 1_200)             # P1's 600 capped at its 400
+    last = o[(W.USDC, W.NOV - 10 * H, "pure")]
+    assert last["outflow_24h"] is None and last["outflow_1h"] is not None  # its day runs past the data
+    assert o[(W.USDC, W.X - 2 * H, "pure")]["outflow_1h"] == 0
+
+
+def test_the_pool_list_classes_pools_by_the_frozen_rules(settings):
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    pools = {r["symbol"]: r for r in store.read(store.file(*POOLS_FILE)).to_pylist()}
+    assert set(pools) == {"USDC", "WETH"}
+    u = pools["USDC"]
+    assert u["hours_measured"] == 31 * 24 and u["median_utilisation"] == pytest.approx(4_000 / 7_400)  # after X
+    assert u["class"] == "neither" and u["design_names"] == "lending"   # $8,900 is far below $50m
+    assert math.isclose(u["borrowing_on_share"], 1.0)
+
+
+def test_a_month_is_rebuilt_only_when_an_input_changes(settings):
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx, months=["2023-10"])
+    out = build_panel(win, store, hidx, months=["2023-10"])
+    assert {o["status"] for o in out} == {"skipped (complete)"}
+
+
+def test_the_panel_checks_pass(settings, monkeypatch):
+    import json
+
+    import ch1runs.qa_panel as Q
+
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    monkeypatch.setattr(Q, "SPARE_MIN_USD", 0.0)             # the world's pools are far below $1m
+    assert Q.qa_panel(win, store, hidx)
+    report = json.loads((win.reports_dir / "qa" / "chunk9_panel.json").read_text())
+    assert all(c["pass"] for c in report["checks"])
+    (rates,) = [c for c in report["checks"] if c["check"].startswith("the design's index")]
+    assert rates["detail"].startswith("0 of 1,488")        # two reserves x 744 hours of October
+    (spare,) = [c for c in report["checks"] if c["check"].startswith("the design's spare-cash")]
+    assert spare["detail"].startswith("0 pool-hours beyond in 0 pool-months, of 1,488;")
+    s = _state(store)
+    first = s[(W.USDC, W.OCT)]                               # the month's first hour, from September's D2
+    assert first["all_balance"] == pytest.approx(8_900) and first["pure_balance"] == pytest.approx(1_800)

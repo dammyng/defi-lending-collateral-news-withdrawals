@@ -198,7 +198,8 @@ def status_consistency(table, month: str) -> list[str]:
             bad.append(f"{w} {iso(a)} overlaps or is out of order")
         last[w] = b
         has, d24, d30, pure = c["has_debt"][k], c["debt_24h"][k], c["debt_30d"][k], c["pure"][k]
-        if (has and not d24) or (d24 and not d30) or pure == d24:
+        strict = c["pure_strict"][k] if "pure_strict" in c else pure  # D3 before chunk 9 has no pure_strict
+        if (has and not d24) or (d24 and not d30) or pure == d24 or (strict and not pure):
             bad.append(f"{w} {iso(a)} flags inconsistent")
     return bad
 
@@ -537,6 +538,7 @@ def qa_positions(settings, store, hour_index, client=None, registry=None, comets
         d3_rows.append({"month": m, "wallets": p.get("wallets"), "runs": p.get("rows"),
                         "wallet-hours": p.get("wallet_hours"),
                         "pure": f"{p.get('pure_wallet_hours', 0) / hours:.1%}",
+                        "pure without the $1 floor": f"{p.get('pure_strict_wallet_hours', 0) / hours:.1%}",
                         "with debt": f"{p.get('debt_wallet_hours', 0) / hours:.1%}",
                         "with Morpho Blue debt": f"{p.get('morpho_wallet_hours', 0) / hours:.2%}",
                         "unlabelled wallets": p.get("unlabelled_wallets")})

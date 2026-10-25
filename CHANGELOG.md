@@ -3,8 +3,44 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
-## Unreleased
+## 0.8.0, 25 Oct 2026
 
+Chunk 9: the asset returns D5 and the episodes, the exposure shares and near-liquidation debt D4, and the pool ×
+hour panel D6, with its shocks kept apart from its outcomes.
+
+- `ch1runs returns` (`returns.py`, `emode.py`): D5, one row per asset and hour, with market and oracle prices,
+  returns and the gap between them, the exchange series that traces each asset within the hour and its 5-minute
+  bars (D5_five_minute), dollar stablecoins' depeg, and whether the asset is material and usable as collateral
+  (e-mode included); D5_episodes, the named episodes with the oracle incidents of the design's rule (14 and 2 on
+  the Mac's data). Chunk 5's dollar prices read only the months they need (`prices_usd.py`).
+- `ch1runs exposure` (`exposure.py`): D4, each pool's debt split across its collateral at 00:00 UTC by value ×
+  threshold (e-mode's where it applies), and D4_near_liquidation, the share of each pool's debt entering the 5%
+  band, liquidation and the underwater zone each hour, the day's positions valued at market prices at 00:00 and
+  moved by the hour's returns (an hour without a market return moving by the oracle's; each borrower entering a
+  zone once a day), and at the oracles' prices.
+- `ch1runs panel` (`panel.py`): D6_state (state, suppliers by group, flows and mechanisms, exclusion flags),
+  D6_outcomes (each group's outflows over 1 to 168 hours, capped at the balance at t and uncapped, the share
+  withdrawing half, the net flow, outflow over spare cash, exits by borrowing) and D6_pools (the frozen pool
+  rules, measured before each pool enters). `ch1runs shocks` (`shocks.py`): D6_shocks, S1 and its placebo, oracle
+  and seven-day checks, S2 (into liquidation) with the band, underwater, oracle and fill versions, the 24-hour
+  controls, own depeg and the 5-minute bar with the share of the move it times.
+- D3 gains `pure_strict`, the status without the $1 floor (rules 2: `ch1runs positions` rebuilds D3 only).
+- Checks: `qa returns`, `qa exposure`, `qa panel` and `qa shocks` (`qa_returns.py`, `qa_exposure.py`,
+  `qa_panel.py`), the last two never reading each other's tables. `qa panel` makes three of the design's
+  reconciliation checks: spare cash (within 0.01%), indexes and rates against the logs, and the published figures
+  of February and April 2026 (all within 1%).
+- Decisions of 25 October (docs/decisions.md, second table, rows 17 to 26): S2 into liquidation (open again after
+  the corrections), the outcome cohort and its cap, the share withdrawing, the net flow, the blinding by separate
+  tables, S2's computation corrected, the fill versions for unpriced assets, the pool list and the supplier count
+  measured before entry, the 5-minute bar where it is founded, and details of the moderators. Known gaps added:
+  what ezETH's missing price does to the shocks, thin pools in S2, SparkLend DAI's tokens beyond its accounts, one
+  index update without a log. Open: S2's line and where the frozen pool rules differ from the design's table.
+- Tried on the Mac's data on 25 October 2026 (docs/pipeline.md): every check of chunk 9 passes; the trial found
+  and fixed S2's midnight reset, every month's first hour without balances, Compound v3 balances at the stored
+  index, shocks rows before listing and S1 at zero on days a market had no shares.
+- 252 tests (22 new for chunk 9, in `tests/price_world.py`, `exposure_world.py` and `panel_world.py`: the
+  returns, episodes and e-mode; the shares, zones and their versions; the panel's state, outcomes and pools; the
+  shocks; and the four checks).
 - docs/decisions.md: the decisions of 25 October for chunk 9 (second table, rows 8 to 16): Sky's accounts and
   the markets' treasuries out of the pure suppliers and the outcome; vaults and other contracts kept, with a
   check that drops them; outflows carried by group, levered wallets' net withdrawals a secondary outcome; D4's

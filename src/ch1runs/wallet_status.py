@@ -14,6 +14,8 @@ For each wallet and run of hours T with one status (the status at the hour's sta
 * has_debt: debt at the hour's start;
 * debt_24h, debt_30d: debt at the hour's start or at the end of a transaction in the 24 hours (30 days)
   before it; pure = not debt_24h (A4: no debt in the 24 hours up to t, at transaction ends);
+* pure_strict: the same without the $1 floor: no debt at all, however small, at the hour's start nor at the end
+  of a transaction in the 24 hours before it (the robustness check of 25 October 2026, chunk 9);
 * morpho_debt_24h: borrow shares in a Morpho Blue market (R19) at some time in the 24 hours up to the hour's
   start (A4's check: a flag, not part of `pure`);
 * wallet_type: the wallet's R15 label at B(T) (null if R15 does not know it);
@@ -54,7 +56,7 @@ from ch1runs.util import iso, iter_months, month_start, next_month_start, to_uni
 log = logging.getLogger("ch1runs.wallet_status")
 
 D3 = "derived/D3_wallet_status"
-RULES = 1
+RULES = 2  # 2: pure_strict (chunk 9)
 DUST_USD = 1.0
 HOUR = 3600
 WINDOW = 24 * HOUR
@@ -74,6 +76,7 @@ D3_SCHEMA = pa.schema([
     pa.field("debt_24h", pa.bool_(), nullable=False),
     pa.field("debt_30d", pa.bool_(), nullable=False),
     pa.field("pure", pa.bool_(), nullable=False),
+    pa.field("pure_strict", pa.bool_(), nullable=False),
     pa.field("morpho_debt_24h", pa.bool_(), nullable=False),
     pa.field("wallet_type", pa.string()),
     pa.field("first_supply_utc", _TS),
@@ -271,6 +274,8 @@ class Status:
         self.debt_on: set[str] = set()
         self.until24: dict[str, int] = {}
         self.until30: dict[str, int] = {}
+        self.owing: set[str] = set()                 # any debt at all, however small (pure_strict)
+        self.owing_until: dict[str, int] = {}
         self.shares: dict[tuple[str, str], int] = {}  # (borrower, Morpho market id) -> borrow shares
         self.morpho_n: Counter = Counter()            # borrower -> Morpho markets with shares
         self.morpho_until: dict[str, int] = {}
@@ -296,7 +301,9 @@ class Status:
         d30 = on or self.until30.get(w, 0) > t
         m24 = self.morpho_n[w] > 0 or self.morpho_until.get(w, 0) > t
         first = self.first.get(w)
-        return on, d24, d30, m24, self.types.at(w, t), first if first is not None and first < t else None
+        owed24 = w in self.owing or self.owing_until.get(w, 0) > t
+        return (on, d24, d30, m24, self.types.at(w, t), first if first is not None and first < t else None,
+                owed24)
 
     def _close(self, w: str, t: int) -> None:
         run = self.runs.pop(w)
@@ -335,6 +342,12 @@ class Status:
         return total
 
     def revalue(self, w: str, hour: int) -> None:
+        if w in self.debts:
+            self.owing.add(w)
+        elif w in self.owing:
+            self.owing.discard(w)
+            self.owing_until[w] = hour + HOUR + WINDOW
+            self.pending[self.owing_until[w]].add(w)
         on = self.value(w, hour) >= DUST_USD
         self.stats["valuations"] += 1
         if on and w not in self.debt_on:
@@ -485,6 +498,7 @@ def _table(runs: list[tuple]) -> pa.Table:
         "to_utc": pa.array([r[2] for r in runs], pa.int64()).cast(_TS),
         "has_debt": [r[3][0] for r in runs], "debt_24h": [r[3][1] for r in runs],
         "debt_30d": [r[3][2] for r in runs], "pure": [not r[3][1] for r in runs],
+        "pure_strict": [not r[3][6] for r in runs],
         "morpho_debt_24h": [r[3][3] for r in runs], "wallet_type": pa.array([r[3][4] for r in runs], pa.string()),
         "first_supply_utc": pa.array([r[3][5] for r in runs], pa.int64()).cast(_TS),
     }, schema=D3_SCHEMA)
@@ -674,9 +688,11 @@ def build_wallet_status(settings, store, hour_index, *, force: bool = False) -> 
         table = _table(runs)
         hours_held = sum(r[2] - r[1] for r in runs) // HOUR
         pure_hours = sum(r[2] - r[1] for r in runs if not r[3][1]) // HOUR
+        strict_hours = sum(r[2] - r[1] for r in runs if not r[3][6]) // HOUR
         stats = dict(sorted((status.stats + valuer.stats).items()))
         params = {"month": month, "digest": digest, **_rules(), "rows": table.num_rows,
                   "wallets": len({r[0] for r in runs}), "wallet_hours": hours_held, "pure_wallet_hours": pure_hours,
+                  "pure_strict_wallet_hours": strict_hours,
                   "debt_wallet_hours": sum(r[2] - r[1] for r in runs if r[3][0]) // HOUR,
                   "morpho_wallet_hours": sum(r[2] - r[1] for r in runs if r[3][3]) // HOUR,
                   "unlabelled_wallets": len({r[0] for r in runs if r[3][4] is None}),

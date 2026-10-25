@@ -71,12 +71,43 @@ def _positions(times: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray
     return idx, ok
 
 
-class ExchangeCloses:
-    """Minute bars of R10 turned into prices at hourly boundaries, read one month file at a time: only the
-    hourly prices and the gap summary are kept, not the minutes."""
+def month_of(path) -> str | None:
+    """The month of a monthly partition (`.../month=YYYY-MM/part-0.parquet`), or None for a file without one."""
+    for part in reversed(path.parts):
+        if part.startswith("month="):
+            return part[len("month="):]
+    return None
 
-    def __init__(self, store, times: np.ndarray):
+
+def in_months(paths, months: tuple[str, str] | None) -> list:
+    """The files whose month lies in the inclusive range `months` (all files when it is None); a file without a
+    month partition is always kept."""
+    if months is None:
+        return list(paths)
+    lo, hi = months
+    return [p for p in paths if (m := month_of(p)) is None or lo <= m <= hi]
+
+
+def months_around(times: np.ndarray, before_seconds: int = 0) -> tuple[str, str] | None:
+    """The months a set of boundaries reads: from the month of the first boundary less `before_seconds` (a
+    look-back) to the month of the last."""
+    if not len(times):
+        return None
+    from ch1runs.util import month_key
+
+    return month_key(int(times[0]) - before_seconds), month_key(int(times[-1]))
+
+
+class ExchangeCloses:
+    """Minute bars of R10 turned into prices at boundaries (hourly, or any grid), read one month file at a time:
+    only the prices and the gap summary are kept, not the minutes. The price at a boundary is the close of the
+    last minute bar ending by it, within `lookback` seconds; `months` limits the files read (for a slice of the
+    window: the result is the same as long as the slice's look-back lies within it)."""
+
+    def __init__(self, store, times: np.ndarray, *, lookback: int = LOOKBACK_SECONDS,
+                 months: tuple[str, str] | None = None):
         self.store, self.times = store, np.asarray(times, dtype=np.int64)
+        self.lookback, self.months = int(lookback), months
         self._closes: dict[tuple[str, str], np.ndarray] = {}
         self._gaps: dict[tuple[str, str], dict] = {}
 
@@ -86,7 +117,7 @@ class ExchangeCloses:
         bar_time = np.full(len(self.times), -1, dtype=np.int64)  # open time of the bar each price came from
         gaps = {"minutes": 0, "first": None, "last": None, "max_gap_minutes": 0, "gap_from": None}
         previous = None  # open time of the last bar seen so far
-        for path in sorted(base.glob("month=*/part-0.parquet")):
+        for path in in_months(sorted(base.glob("month=*/part-0.parquet")), self.months):
             tab = self.store.read(path, columns=["open_time", "close"])
             if tab.num_rows == 0:
                 continue
@@ -95,12 +126,12 @@ class ExchangeCloses:
             order = np.argsort(t, kind="stable")
             t, c = t[order], c[order]
             # boundaries whose look-back window overlaps this file; the latest bar wins across files
-            sel = np.flatnonzero((self.times - 60 >= t[0]) & (self.times - LOOKBACK_SECONDS <= t[-1]))
+            sel = np.flatnonzero((self.times - 60 >= t[0]) & (self.times - self.lookback <= t[-1]))
             if len(sel):
                 want = self.times[sel]
                 idx = np.searchsorted(t, want - 60, side="right") - 1
                 ok = idx >= 0
-                ok[ok] &= t[idx[ok]] >= want[ok] - LOOKBACK_SECONDS
+                ok[ok] &= t[idx[ok]] >= want[ok] - self.lookback
                 sel, idx = sel[ok], idx[ok]
                 newer = t[idx] > bar_time[sel]
                 out[sel[newer]], bar_time[sel[newer]] = c[idx[newer]], t[idx[newer]]
@@ -130,12 +161,15 @@ class ExchangeCloses:
 
 
 class UsdPrices:
-    """Market prices in dollars at every boundary in `times`, by asset key (config/prices.yaml)."""
+    """Market prices in dollars at every boundary in `times`, by asset key (config/prices.yaml). With `months`,
+    only the R10 and R11 files of those months are read (for a slice of the window that starts a day or more
+    after the price window: the DEX ranking looks a day back, and conversion rates are carried for 12 hours)."""
 
-    def __init__(self, settings, store, times: np.ndarray):
+    def __init__(self, settings, store, times: np.ndarray, *, months: tuple[str, str] | None = None):
         self.settings, self.store = settings, store
         self.times = np.asarray(times, dtype=np.int64)
-        self.closes = ExchangeCloses(store, self.times)
+        self.months = months
+        self.closes = ExchangeCloses(store, self.times, months=months)
         path = store.file(*ASSETS_FILE)
         self.assets = {r["key"]: r for r in store.read(path).to_pylist()} if path.is_file() else {}
         # R11 rows are matched to keys by address, so a key renamed in the config needs no rebuild of R11
@@ -171,11 +205,11 @@ class UsdPrices:
     def _load_r11(self) -> None:
         base = ["snapshot_utc", "asset", "asset_key", "kind", "venue", "source", "ref", "ref_key", "value",
                 "depth_asset", "depth_ref", "failed_reads", "fee"]
-        files = [(path, base) for path in self.store.files(R11)]
+        files = [(path, base) for path in in_months(self.store.files(R11), self.months)]
         if self.settings.prices.balancer is not None:  # Balancer's table, with the token held for the reference
-            files += [(path, [*base, "ref_token"]) for path in self.store.files(R11_BALANCER)]
+            files += [(path, [*base, "ref_token"]) for path in in_months(self.store.files(R11_BALANCER), self.months)]
         if self.settings.prices.uniswap_v4 is not None:
-            files += [(path, base) for path in self.store.files(R11_UNISWAP_V4)]
+            files += [(path, base) for path in in_months(self.store.files(R11_UNISWAP_V4), self.months)]
         index = self._by_id  # (pool, asset, reference key) -> its candidate
         for path, cols in files:
             tab = self.store.read(path, columns=cols)
@@ -355,14 +389,14 @@ class UsdPrices:
         return np.vstack([*rows, quote]) if rows or len(quote) else np.empty((0, len(self.times)))
 
 
-def oracle_usd(store, times: np.ndarray, markets: tuple[str, ...] = ("aave_core", "aave_prime", "sparklend")
-               ) -> dict[str, np.ndarray]:
+def oracle_usd(store, times: np.ndarray, markets: tuple[str, ...] = ("aave_core", "aave_prime", "sparklend"),
+               months: tuple[str, str] | None = None) -> dict[str, np.ndarray]:
     """The lending protocols' oracle price in dollars, by reserve address, at every boundary: Aave Core's where
-    it lists the asset, else Aave Prime's, else SparkLend's."""
+    it lists the asset, else Aave Prime's, else SparkLend's (`months` limits the files read)."""
     times = np.asarray(times, dtype=np.int64)
     out: dict[str, np.ndarray] = {}
     for market in markets:
-        for path in sorted((store.root / R05 / f"market={market}").glob("month=*/part-0.parquet")):
+        for path in in_months(sorted((store.root / R05 / f"market={market}").glob("month=*/part-0.parquet")), months):
             tab = store.read(path, columns=["snapshot_utc", "reserve", "price", "base_currency_unit"])
             tab = tab.filter(pc.and_(pc.is_valid(tab.column("price")), pc.is_valid(tab.column("base_currency_unit"))))
             if tab.num_rows == 0:
@@ -380,11 +414,11 @@ def oracle_usd(store, times: np.ndarray, markets: tuple[str, ...] = ("aave_core"
     return out
 
 
-def comet_oracle(store, times: np.ndarray, aave: dict[str, np.ndarray]
+def comet_oracle(store, times: np.ndarray, aave: dict[str, np.ndarray], months: tuple[str, str] | None = None
                  ) -> tuple[dict[str, np.ndarray], dict[tuple[str, int], float]]:
     """Compound v3's collateral prices in dollars, by asset address, at every boundary (the first market that
     lists the asset, in market order), and the dollar value of each collateral supplied at each midnight
-    (summed over the markets).
+    (summed over the markets); `months` limits the files read.
 
     A Comet market quotes every price (`getPrice`, 8 decimals) in its own unit (dollars in the USDC market,
     ether in the WETH market). The unit is turned into dollars through the market's base token: its price in
@@ -394,7 +428,7 @@ def comet_oracle(store, times: np.ndarray, aave: dict[str, np.ndarray]
 
     times = np.asarray(times, dtype=np.int64)
     unit_usd: dict[str, np.ndarray] = {}  # market -> dollars per unit of its prices
-    for path in store.files(R07):
+    for path in in_months(store.files(R07), months):
         tab = store.read(path, columns=["market", "snapshot_utc", "base_token", "base_price"])
         tab = tab.filter(pc.is_valid(tab.column("base_price")))
         if tab.num_rows == 0:
@@ -414,7 +448,7 @@ def comet_oracle(store, times: np.ndarray, aave: dict[str, np.ndarray]
                 unit_usd.setdefault(m, np.full(len(times), np.nan))[idx[rows]] = value
     prices: dict[str, np.ndarray] = {}
     supplied: dict[tuple[str, int], float] = defaultdict(float)
-    for path in store.files(R07_COLLATERAL):
+    for path in in_months(store.files(R07_COLLATERAL), months):
         tab = store.read(path, columns=["market", "snapshot_utc", "asset", "price", "total_supply_asset", "scale"])
         tab = tab.filter(pc.is_valid(tab.column("price")))
         if tab.num_rows == 0:

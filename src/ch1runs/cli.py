@@ -96,7 +96,9 @@ def cmd_info(settings: Settings, args) -> int:
             "derived/D1_state", "derived/D1_hourly_totals", "source/bigquery_transfers",
             "raw/R12_withdrawal_windows", "raw/R12_withdrawal_transfers", "raw/R12_forward_windows",
             "raw/R12_forward_transfers", "derived/D1_comet_debt", "derived/D2_position_spells", "derived/D2_state",
-            "derived/D3_wallet_status")},
+            "derived/D3_wallet_status", "derived/D4_exposure_daily", "derived/D4_near_liquidation",
+            "derived/D5_asset_hour_returns", "derived/D5_five_minute", "derived/D6_state", "derived/D6_outcomes",
+            "derived/D6_shocks")},
         "bigquery": {"dataset": settings.bigquery.dataset, "project": settings.bigquery.project or
                      "GOOGLE_CLOUD_PROJECT not set"} if settings.bigquery else None,
     }
@@ -749,6 +751,59 @@ def cmd_positions(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_returns(settings: Settings, args) -> int:
+    """Chunk 9: asset returns by hour (D5), month by month, then the episodes of oracle divergence."""
+    from ch1runs.returns import build_returns
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    _print(build_returns(settings, store, HourIndex.from_store(store), months=args.month, force=args.force))
+    return 0
+
+
+def cmd_exposure(settings: Settings, args) -> int:
+    """Chunk 9: exposure shares and the debt pushed near liquidation (D4), market by market and month by month."""
+    from ch1runs.exposure import build_exposure
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    names = list(settings.markets) + list(settings.comets)
+    unknown = [m for m in (args.market or []) if m not in names]
+    if unknown:
+        raise SystemExit(f"unknown market {unknown[0]!r}; choose from {sorted(names)}")
+    _print(build_exposure(settings, store, HourIndex.from_store(store), markets=args.market, months=args.month,
+                          force=args.force))
+    return 0
+
+
+def cmd_panel(settings: Settings, args) -> int:
+    """Chunk 9: the pool x hour panel: state and outcomes (D6_state, D6_outcomes), then the pool list (D6_pools)."""
+    from ch1runs.panel import build_panel
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    names = list(settings.markets) + list(settings.comets)
+    unknown = [m for m in (args.market or []) if m not in names]
+    if unknown:
+        raise SystemExit(f"unknown market {unknown[0]!r}; choose from {sorted(names)}")
+    out = build_panel(settings, store, HourIndex.from_store(store), markets=args.market, months=args.month,
+                      force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or {"status": "every month complete"})
+    return 0
+
+
+def cmd_shocks(settings: Settings, args) -> int:
+    """Chunk 9: the panel's shocks (D6_shocks), apart from its outcomes for the blinding."""
+    from ch1runs.shocks import build_shocks
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    out = build_shocks(settings, store, HourIndex.from_store(store), markets=args.market, months=args.month,
+                       force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or {"status": "every month complete"})
+    return 0
+
+
 def cmd_ledger_audit(settings: Settings, args) -> int:
     from ch1runs.qa_ledger import write_audit_sample
 
@@ -866,6 +921,39 @@ def cmd_qa(settings: Settings, args) -> int:
             finally:
                 if client is not None:
                     client.close()
+    if args.which in ("exposure", "all"):
+        from ch1runs.exposure import D4
+        from ch1runs.qa_exposure import qa_exposure
+
+        if args.which == "all" and not store.files(D4):
+            print("chunk 9 (exposure shares) not run yet: its checks are skipped")
+        else:
+            ok &= qa_exposure(settings, store, HourIndex.from_store(store))
+    if args.which in ("returns", "all"):
+        from ch1runs.qa_returns import qa_returns
+        from ch1runs.returns import D5
+
+        if args.which == "all" and not store.files(D5):
+            print("chunk 9 (asset returns) not run yet: its checks are skipped")
+        else:
+            ok &= qa_returns(settings, store, HourIndex.from_store(store))
+    # the panel's state and outcomes, and its shocks, are checked apart: no check reads both (the blinding)
+    if args.which in ("panel", "all"):
+        from ch1runs.panel import D6_STATE
+        from ch1runs.qa_panel import qa_panel
+
+        if args.which == "all" and not store.files(D6_STATE):
+            print("chunk 9 (the panel) not run yet: its checks are skipped")
+        else:
+            ok &= qa_panel(settings, store, HourIndex.from_store(store))
+    if args.which in ("shocks", "all"):
+        from ch1runs.qa_panel import qa_shocks
+        from ch1runs.shocks import D6_SHOCKS
+
+        if args.which == "all" and not store.files(D6_SHOCKS):
+            print("chunk 9 (the shocks) not run yet: its checks are skipped")
+        else:
+            ok &= qa_shocks(settings, store, HourIndex.from_store(store))
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -1049,13 +1137,38 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
     s.set_defaults(func=cmd_positions)
 
+    s = sub.add_parser("returns", help="chunk 9: asset returns by hour D5 (from R05, R07, R10 and R11) and the "
+                                       "episodes of oracle divergence; offline")
+    s.add_argument("--month", action="append", help="limit to a month, YYYY-MM (repeatable); the episodes wait for all")
+    s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+    s.set_defaults(func=cmd_returns)
+
+    s = sub.add_parser("exposure", help="chunk 9: exposure shares and the debt pushed near liquidation D4 (from D2, "
+                                        "R04, R05, R07 and D5); offline")
+    s.add_argument("--market", action="append", help="limit to a market (repeatable)")
+    s.add_argument("--month", action="append", help="limit to a month, YYYY-MM (repeatable)")
+    s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+    s.set_defaults(func=cmd_exposure)
+
+    for name, func, helptext in (
+            ("panel", cmd_panel, "chunk 9: the pool x hour panel's state and outcomes, D6_state and D6_outcomes (from "
+                                 "D1 to D3, R04 to R09, R12, R18), then the pool list D6_pools; offline"),
+            ("shocks", cmd_shocks, "chunk 9: the panel's shocks D6_shocks (from D4 and D5), kept apart from the "
+                                   "outcomes for the blinding; offline")):
+        s = sub.add_parser(name, help=helptext)
+        s.add_argument("--market", action="append", help="limit to a market (repeatable)")
+        s.add_argument("--month", action="append", help="limit to a month, YYYY-MM (repeatable)")
+        s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+        s.set_defaults(func=func)
+
     s = sub.add_parser("ledger-audit", help="chunk 7: write the sample of routed withdrawals for the hand audit "
                                             "(once; a sample already there is kept)")
     s.set_defaults(func=cmd_ledger_audit)
 
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
-                                     "governance", "ledger", "labels", "transfers", "positions", "all"])
+                                     "governance", "ledger", "labels", "transfers", "positions", "returns",
+                                     "exposure", "panel", "shocks", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

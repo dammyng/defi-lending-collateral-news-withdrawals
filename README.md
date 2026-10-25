@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.7.0 (25 October 2026).** Chunks 1 to 8 of 12 are written and pass
-230 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.8.0 (25 October 2026).** Chunks 1 to 9 of 12 are written and pass
+252 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -22,8 +22,11 @@ position open at a month's end equals the ledger's, Compound v3 collateral and d
 totals at every hour (the debt within 4 x 10^-6), and 64% of the Aave-family suppliers above $1 at the end of
 September 2026 were pure suppliers, with 25.8% of the supply; `qa positions` passed on the Mac the same day,
 its samples agreeing with the endpoint. The hand checks of the 500 largest suppliers are done (their scripts are
-in `tools/hand_checks/`).
-Chunks 9 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+in `tools/hand_checks/`). 0.8.0 adds chunk 9: the asset returns D5 with the episodes, the exposure shares and
+near-liquidation debt D4, and the pool × hour panel D6, its shocks (S1, S2) in a table apart from its outcomes.
+Tried on the Mac's data on 25 October 2026, every check passes, the design's spare-cash, index and
+published-figure checks among them (Aave Core's available liquidity of $9.77bn and $5.75bn on 18 and 19 April
+2026 matched within 0.3%). Chunks 10 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -35,7 +38,8 @@ Chunks 9 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 | 6 | Transaction metadata R13 (BigQuery, checked against the logs and the endpoint); Morpho Blue borrows R19 and USDC and USDT issuance (R12); governance actions and incidents R18; wallet labels R15; transfers out of withdrawers' wallets (R12, BigQuery) | R12, R13, R15, R18, R19 | Run, checks pass: R13 (17 Oct 2026), R19 and issuance (23 Oct), R18 and R15 (24 Oct), R12's transfers (25 Oct) |
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
-| 9 to 12 | Panels, checks, analysis | R14, R16, R17, D4 to D9 | Planned |
+| 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Written (0.8.0); tried on the Mac's data (25 Oct 2026), checks pass |
+| 10 to 12 | Data report and freeze, analysis | R14, R16, R17, D7 to D9 | Planned |
 
 ## Contents
 
@@ -208,7 +212,8 @@ prints PASS or FAIL.
 Chunk 7 calls no endpoint: about five minutes for the Aave-family markets and one for Compound v3, with at
 most about 1.5 GB of memory (Aave Core's busiest month). Chunk 8 calls none either but for `qa positions`'s
 samples (about 250 `eth_call` bundles): on 25 October 2026 the Compound v3 debt took under a minute, D2 and D3
-about two minutes each, with at most 1.7 GB of memory (D3).
+about two minutes each, with at most 1.7 GB of memory (D3). Chunk 9 calls none: on 25 October 2026 D5 took about
+three minutes, D4 about five, D6 about nine and its shocks under a minute, with at most 1.5 GB of memory.
 
 Chunk 6's R13 runs one BigQuery query a month (about 50) and about 2,000 endpoint calls (a sample of 12
 transactions a month, three calls each, and any transaction BigQuery lacks). The queries scan whole monthly
@@ -393,6 +398,27 @@ again (their inputs now include R06's configuration table and R07's collateral t
 skipped), then `ch1runs qa ledger`, `ch1runs ledger-audit` (it keeps the random sample and adds the top-up by
 router) and `ch1runs qa prices` (the rule on fees).
 
+### Asset returns, exposure shares and the panel (chunk 9, 0.8.0)
+
+Chunk 9 reads what chunks 2 to 8 stored and calls no endpoint. In order:
+
+```bash
+ch1runs positions         # D3 again, now with pure_strict (D2's months are skipped)
+ch1runs returns           # D5, D5_five_minute, D5_episodes
+ch1runs exposure          # D4: exposure shares at 00:00; debt entering the 5% band, liquidation, underwater
+ch1runs panel             # D6_state and D6_outcomes, then D6_pools
+ch1runs shocks            # D6_shocks
+ch1runs qa positions      # again, for pure_strict (its samples read the endpoint)
+ch1runs qa returns        # then qa exposure, qa panel, qa shocks
+```
+
+Each command skips the months already built from the same inputs (`--market`, `--month` and `--force` as
+before), so a run cut short resumes. `panel` builds D6_pools only when run for every market and month. The
+shocks and the outcomes are separate tables for the blinding: `qa panel` reads the state, outcomes and pool
+list, `qa shocks` the shocks, and neither reads the other's tables. `qa exposure` also writes
+`reports/hand_checks/d4_largest_collateral.csv`, the design's hand check of the largest collateral on five dates
+against public risk dashboards.
+
 ### Positions and wallet status (chunk 8, 0.7.0)
 
 Chunk 8 reads what chunks 2 to 7 stored and calls no endpoint but for its checks:
@@ -566,9 +592,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|all`
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|all`
 reads the data, never changes it, and writes `reports/qa/<check>.md` (to read) and `.json` (for scripts). The
-command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 8 until they have data.
+command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 9 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -586,10 +612,13 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 | 6, R12 transfers | every month from `state_start` has R12's four tables, built from the current BigQuery answers, D1 and R13; every withdrawal timed by its block (R13), every receiver window searched, every amount stored; a sample of windows (a few a month of each kind, not cut short) read again with `eth_getLogs` gives the same transfers, recipients and amounts |
 | 7 | every month of every market has its ledger, built from its current inputs; wallets' scaled aToken balances sum to R05's scaled total supply at every hour, exactly, and their scaled variable debt to R05's; every event's balance increase equals the ledger's; every Mint and Burn matches a pool action; no balance below zero; every rounding test fits Aave's rule of its implementation; Compound v3: the gap between the principals and R07's total supply base moving, hour to hour, by no more than the error the ledger declares, and within 10^-6 of it, none below zero beyond the index's possible error; 100 routed withdrawals checked by hand, all correct, and five of each of the ten busiest routers |
 | 8 | every month of every market's D2 built from its current inputs, each starting where the last ended, without problems; the positions open at each month's end equal to the ledger's balances, wallet by wallet, exactly; Compound v3 collateral adding up to R07's totals at every hour (but for the market's own, 2022) and debt within 10^-5 of R07's total borrow base; D3 built from its current inputs, its flags consistent; from the endpoint, 30 Aave-family wallets and 20 Compound v3 accounts as D2 has them at month ends, and the pure-supplier status both ways on 100 wallet-hours |
+| 9, D5 | every month current and complete; the episodes current; a month built alone equal to one built with its neighbours; the material assets priced; no halving or doubling outside episodes; the 5-minute bars adding up to the hour's return in 99.9% of hours |
+| 9, D4 | every month current; shares summing to one per pool-day; each pool's debt equal to the protocol's total to 10^-9; the hourly zones shares; the largest collateral of the main pools on five dates listed for the hand check |
+| 9, D6 | (`qa panel`) every month current, one row per pool and hour (and group); supply less borrows within 0.01% of the cash or virtual balance; stored indexes and rates equal to the last ReserveDataUpdated log (sample months); the published figures of February and April 2026 within 1%; balances adding up to supply, groups partitioning them; utilisation in range; the outcomes shares, growing with the horizon, empty exactly where their window runs out. (`qa shocks`) every month current and complete; S1 recomputed apart from the build; the shocks in range and missing together; the 5-minute bar where founded |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
-reconciliation checks (indexes, spare cash, published figures) need later chunks and are listed in
-[docs/pipeline.md](docs/pipeline.md); the coverage check against BigQuery is made, log by log, with R13.
+reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check
+against BigQuery is made, log by log, with R13.
 
 ## Reproducibility and blinding
 
@@ -606,8 +635,10 @@ reconciliation checks (indexes, spare cash, published figures) need later chunks
   without a matching manifest is treated as missing and rebuilt.
 * **Pinned environment.** `requirements.lock.txt` fixes every runtime package version,
   `requirements-bigquery.lock.txt` the BigQuery client's, and `requirements-dev.txt` the test and lint tools.
-* **Blinding.** No command in chunks 1 to 6 relates withdrawals to shocks. Confirmatory outcomes stay
-  unexamined until the design and code are registered (gate G2); the trial uses the pilot window.
+* **Blinding.** No command relates withdrawals to shocks. The panel's shocks (D6_shocks) and outcomes
+  (D6_outcomes) are separate tables, which only the analysis loader joins, shifting S1 by a secret number of
+  days until gate G2, and no check reads both. Confirmatory outcomes stay unexamined until the design and code
+  are registered (gate G2); the trial uses the pilot window.
 
 Choices that differ from, or add to, the design document are explained in
 [docs/decisions.md](docs/decisions.md) and should be copied into the design's deviations log.

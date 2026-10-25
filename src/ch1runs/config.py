@@ -354,6 +354,7 @@ class Settings:
     sky: SkyConfig | None = None
     prices: PricesConfig | None = None
     episodes: tuple[Episode, ...] = ()
+    episode_pad_hours: int = 0  # config/episodes.yaml `pad_hours`: already in each episode's end
     bigquery: BigQueryConfig | None = None
     morpho: MorphoConfig | None = None
     issuance: tuple[IssuanceToken, ...] = ()
@@ -749,7 +750,8 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         )
 
     prices = _load_prices(_read_yaml(cfg_dir / "prices.yaml")) if (cfg_dir / "prices.yaml").is_file() else None
-    episodes = _load_episodes(_read_yaml(cfg_dir / "episodes.yaml")) if (cfg_dir / "episodes.yaml").is_file() else ()
+    episodes_raw = _read_yaml(cfg_dir / "episodes.yaml") if (cfg_dir / "episodes.yaml").is_file() else {}
+    episodes = _load_episodes(episodes_raw) if episodes_raw else ()
     morpho, issuance = (_load_sources(_read_yaml(cfg_dir / "sources.yaml")) if (cfg_dir / "sources.yaml").is_file()
                         else (None, ()))
     governance = (_load_governance(_read_yaml(cfg_dir / "governance.yaml"))
@@ -781,6 +783,7 @@ def load_settings(config_dir: str | Path | None = None, root: str | Path | None 
         sky=sky,
         prices=prices,
         episodes=episodes,
+        episode_pad_hours=int(episodes_raw.get("pad_hours", 0) or 0),
         bigquery=_load_bigquery(study.get("bigquery")),
         morpho=morpho,
         issuance=issuance,

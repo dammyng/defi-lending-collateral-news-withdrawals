@@ -436,7 +436,8 @@ def test_wallet_status_by_hour_from_a_world_written_by_hand(settings):
         b: [(0, 11, F, F, F, F, P_, O_ - 20 * H), (11, 21, T, T, T, F, P_, O_ - 20 * H),
             (21, 45, F, T, T, F, P_, O_ - 20 * H), (45, 741, F, F, T, F, P_, O_ - 20 * H),
             (741, 744, F, F, F, F, P_, O_ - 20 * H)],
-        c: [(0, 41, F, F, F, F, P_, W.at("2023-09-02T00:00")), (41, 744, T, T, T, F, P_, W.at("2023-09-02T00:00"))],
+        c: [(0, 31, F, F, F, F, P_, W.at("2023-09-02T00:00")), (31, 41, F, F, F, F, P_, W.at("2023-09-02T00:00")),
+            (41, 744, T, T, T, F, P_, W.at("2023-09-02T00:00"))],  # dust from hour 31: pure, but not strictly
         d: [(50, 51, F, F, F, F, P_, ON), (51, 61, F, F, F, F, P_, O_ + 50 * H), (61, 85, F, T, T, F, P_, O_ + 50 * H),
             (85, 744, F, F, T, F, P_, O_ + 50 * H)],
         e: [(70, 72, F, F, F, F, P_, ON), (72, 744, T, T, T, F, P_, ON)],
@@ -452,6 +453,11 @@ def test_wallet_status_by_hour_from_a_world_written_by_hand(settings):
             (501, 744, T, T, T, F, P_, O_ + 499 * H)],  # valued at the new reserve's first read
     }
     assert got == want
+    # without the $1 floor, only C's dust changes anything: from hour 31 it owes $0.525 in Aave Core
+    strict = {(r["wallet"], (int(r["from_utc"].timestamp()) - O_) // H): (r["pure"], r["pure_strict"])
+              for r in table.to_pylist()}
+    assert [strict[(c, k)] for k in (0, 31, 41)] == [(True, True), (True, False), (False, False)]
+    assert all(p == q for (w, _k), (p, q) in strict.items() if w != c)
     params = store.manifest(store.partition(S.D3, month="2023-10"))["params"]
     assert params["unlabelled_wallets"] == 1 and params["dust_usd"] == 1.0
     assert params["wallets"] == 10 and params["morpho_wallet_hours"] == 34

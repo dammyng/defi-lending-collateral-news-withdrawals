@@ -455,21 +455,24 @@ def write_minutes(store, venue, symbol, start, stop, price, hole=None):
 
 
 def write_oracle(store, hidx, prices):
-    """Aave Core's oracle price and supply of each reserve at every boundary; a supply may be a function of time."""
+    """Aave Core's oracle price, supply and liquidation threshold (80%) of each reserve at every boundary; a price or
+    a supply may be a function of time."""
     times = hidx.boundaries(hidx.first_unix, hidx.last_unix + 1)
     rows = {"snapshot_utc": [], "reserve": [], "price": [], "base_currency_unit": [], "decimals": [],
-            "scaled_a_token_supply": [], "normalized_income": []}
+            "scaled_a_token_supply": [], "normalized_income": [], "liquidation_threshold_bps": []}
     for t in times:
         for reserve, (usd, supply) in prices.items():
             rows["snapshot_utc"].append(t)
             rows["reserve"].append(reserve)
-            rows["price"].append(str(int(usd * 10**8)))
+            rows["liquidation_threshold_bps"].append(8000)
+            rows["price"].append(str(int((usd(t) if callable(usd) else usd) * 10**8)))
             rows["base_currency_unit"].append(str(10**8))
             rows["decimals"].append(18)
             rows["scaled_a_token_supply"].append(str(int((supply(t) if callable(supply) else supply) * 10**18)))
             rows["normalized_income"].append(str(10**27))
     tab = pa.table({**rows, "snapshot_utc": pa.array(rows["snapshot_utc"], pa.timestamp("s", tz="UTC")),
-                    "decimals": pa.array(rows["decimals"], pa.int32())})
+                    "decimals": pa.array(rows["decimals"], pa.int32()),
+                    "liquidation_threshold_bps": pa.array(rows["liquidation_threshold_bps"], pa.int64())})
     store.write(tab, store.partition(R05, market="aave_core", month="2024-01"), name="R05")
 
 

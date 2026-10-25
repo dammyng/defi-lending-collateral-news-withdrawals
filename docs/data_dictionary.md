@@ -1306,6 +1306,7 @@ hour's start or at the end of one of the hour's transactions. Rows are cut at th
 | `has_debt` | bool | The wallet owes $1 or more across the eight markets at the hour's start |
 | `debt_24h`, `debt_30d` | bool | It owed $1 or more at the hour's start or at the end of a transaction in the 24 hours (30 days) before |
 | `pure` | bool | Not `debt_24h`: a pure supplier in the design's sense (A4), with the $1 floor |
+| `pure_strict` | bool | No debt of any size at the hour's start or at the end of a transaction in the 24 hours before: the check without the $1 floor (0.8.0) |
 | `morpho_debt_24h` | bool | It held borrow shares in a Morpho Blue market (R19) at some time in the 24 hours before the hour's start (A4's check; not part of `pure`) |
 | `wallet_type` | string | R15's `type` at B(T) |
 | `first_supply_utc` | timestamp[s, UTC] | The hour of its first supply in any of the eight markets (aTokens, Compound v3 base supply; collateral is not supply), from each market's launch; null before it |
@@ -1318,8 +1319,218 @@ changes the wallet's debt in any market. The two months before `state_start` are
 debt valued at R05's first hour (R05 begins on `state_start`). Manifest `params`: `digest` (SHA-256 over every
 input file's: D2 of every market, R05, R07, R19, R15 and the registries; D3 is rebuilt whole when any
 changes), `rules`, `dust_usd`, `window_hours`, `long_window_days`, `lead_in_months`, `price_sources`,
-`stablecoins`, `rows`, `wallets`, `wallet_hours`, `pure_wallet_hours`, `debt_wallet_hours`,
+`stablecoins`, `rows`, `wallets`, `wallet_hours`, `pure_wallet_hours`, `pure_strict_wallet_hours` (0.8.0, rules 2),
+`debt_wallet_hours`,
 `morpho_wallet_hours`, `unlabelled_wallets`, `stats` and `problems`.
+
+## D4: exposure shares and debt near liquidation (chunk 9, 0.8.0)
+
+Every day at 00:00 UTC (the end of block B(T) for the day's first hour T) each borrower's positions in a market
+are read from D2 and valued at the protocol's oracle prices (R05; Compound v3: R07 in dollars through Aave
+Core's price of the base token, else SparkLend's, else Aave Prime's). A borrower's collateral is what counts in
+its health factor: Aave-family reserves it uses as collateral, at the liquidation threshold that applies (the
+e-mode category's where the category counts the asset, from the bitmap of v3.2 on or the asset's own legacy
+category before; else the reserve's), and every Compound v3 collateral at its liquidation factor. Each
+borrower's debt in a pool is split across its collateral in proportion to value × threshold; debt with no
+collateral that counts is backed by nothing (`collateral` empty).
+
+### `derived/D4_exposure_daily/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per pool (the debt asset), collateral and day · key `reserve`, `collateral`, `day`.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `reserve`, `collateral` | string | | The market, the pool's asset and the collateral asset (empty: debt backed by nothing) |
+| `day`, `snapshot_utc` | date32, timestamp[s, UTC] | | The day and its 00:00 |
+| `pool_debt_usd` | float64 | dollars | The pool's debt at the snapshot (Aave: variable debt at R05's normalised index plus stable debt; Compound v3: the accounts' principals at R07's borrow index) |
+| `backed_usd` | float64 | dollars | The part of it this collateral backs |
+| `share` | float64 | share | `backed_usd` ÷ `pool_debt_usd`: the design's s_jk,d; sums to one per pool-day |
+| `near_liquidation_usd` | float64 | dollars | The part held by borrowers within 5% of liquidation (health factor below 1.05) at oracle prices |
+| `borrowers` | int64 | | Borrowers with debt in the pool backed by this collateral |
+
+### `derived/D4_near_liquidation/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per pool and hour of the day · key `reserve`, `hour_utc`. The day's positions are held fixed and moved
+from 00:00 by each asset's hourly log returns (D5), which give each borrower's health factor at every hour's
+start. Columns come in two versions. The market version (no suffix) starts from market prices at 00:00 (D5's
+`price_usd`; the protocol's oracle where an asset has none) and moves by market returns, an hour without one
+moving by the oracle's (the design's robustness rule for assets without a market price). The oracle version
+(`_oracle`) starts from the oracles' prices and moves by their returns, the design's check.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `reserve` | string | | The market and the pool's asset |
+| `hour_utc`, `snapshot_utc` | timestamp[s, UTC] | | The hour, and the day's 00:00 whose positions it moves |
+| `pool_debt_usd`, `borrowers` | float64, int64 | dollars | The pool's debt and borrowers at the snapshot |
+| `zone`, `zone_oracle` | float64 | share | The pool's debt held by borrowers within 5% of liquidation (health factor below 1.05) at the hour's start |
+| `zone_in`, `zone_in_oracle` | float64 | share | The debt that enters that zone in the hour for the first time since 00:00: a borrower whose price bounces out and back in counts once a day |
+| `zone_out`, `zone_out_oracle` | float64 | share | The debt that leaves the zone in the hour |
+| `liq`, `liq_in`, `liq_out` (and `_oracle`) | float64 | share | The same for debt open to liquidation (health factor below 1); `liq_in` is the base of S2 |
+| `under`, `under_in`, `under_out` (and `_oracle`) | float64 | share | The same for debt whose collateral, at its value and no threshold, is worth less than it (underwater) |
+
+Built by `ch1runs exposure` from D2 (this month's and the month before's), D5, R04 (the e-mode categories),
+R05 and the reserve registry; Compound v3 from R07, its collateral table and the Comet registry. Interest over
+the day is left out. Manifest `params` (both tables): `market`, `month`, `digest` (SHA-256 over the inputs and
+the rules), `rules` (2 from 0.8.0), `near_hf`, `days`, `rows`, `hourly_rows`, `stats` (borrower-days, days
+without D2 or state, positions without a price, reserve-days valued at the oracle for want of a market price).
+
+## D5: asset returns and episodes (chunk 9, 0.8.0)
+
+### `derived/D5_asset_hour_returns/month=YYYY-MM/part-0.parquet`
+
+One row per asset of the price universe (registry/price_assets.parquet) and hour t = [T, T + 1 h), from the
+first hour of the price window to the end of the extraction window · key `asset`, `hour_utc`.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `asset`, `key`, `class` | string | | The asset's address, its key in config/prices.yaml, and its class (`stable`, `staking`, ...) |
+| `hour_utc` | timestamp[s, UTC] | | T, the hour's start |
+| `price_usd`, `price_method` | float64, string | dollars | The market price at T and how it was set (`exchange`, `dex`, `pt`, `rate`, `peg`; null where none) |
+| `log_return`, `adverse`, `favourable` | float64 | log | log P(T + 1 h) − log P(T), and max(0, −r) and max(0, r) |
+| `oracle_usd`, `oracle_source` | float64, string | dollars | The lending protocols' oracle at B(T): Aave Core where it lists the asset, else Aave Prime, else SparkLend, else the first Compound v3 market listing it as collateral |
+| `oracle_return`, `oracle_gap` | float64 | log | The oracle's log return over the hour; log(market ÷ oracle) at T |
+| `path` | string | | The exchange series (`venue:symbol`) whose minutes trace the asset within the hour: its own pair, or through the route that priced it at T (a DEX pool's reference token, a PT's asset, the underlying or the peg) |
+| `own_depeg` | float64 | log | \|log P(T)\| for dollar stablecoins (the design's control), null otherwise |
+| `supplied_usd` | float64 | dollars | Supplied in all markets at the day's midnight (Aave-family supply and Compound v3 collateral, at oracle prices) |
+| `material`, `collateral`, `below_oracle` | bool | | Listed by an oracle with $25m or more supplied; usable as collateral at B(T) somewhere (a threshold above zero, e-mode included; a Compound v3 liquidation factor above zero); material, collateral and priced at most 95% of the oracle |
+
+### `derived/D5_five_minute/month=YYYY-MM/part-0.parquet`
+
+One row per exchange series (`path`) and hour · `r5`: the twelve 5-minute log returns of the hour (list of
+float64, NaN where a mark has no price; a mark's price is the close of the last minute ending by it within 5
+minutes), and `adverse_bar` (int8): the bar of the hour's largest fall (0 = T to T + 5 min), null when
+nothing fell.
+
+### `derived/D5_episodes.parquet`
+
+The named episodes of config/episodes.yaml and those the oracle-divergence rule adds (a material collateral
+asset priced at most 95% of its oracle for six hours or more in a row; runs of different assets less than 24
+hours apart joined; runs inside a named episode absorbed into it). One row per episode.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `episode`, `source`, `label` | string | The key (`oracle_gap_<assets>_<YYYY_MM_DD>` for those the rule adds), `named` or `rule`, and a description |
+| `first_day`, `last_day` | date32 | The episode's days |
+| `start_utc`, `end_utc` | timestamp[s, UTC] | The span excluded from the main sample, the padding of episodes.yaml (`pad_hours`) included |
+| `assets` | list of string | The assets whose runs make up an episode the rule adds |
+| `first_flagged_utc`, `last_flagged_utc`, `flagged_hours` | timestamp, timestamp, int64 | Its first and last flagged hours and how many |
+| `deepest_gap` | float64 | The lowest log(market ÷ oracle) among them |
+| `absorbed` | string | For a named episode, the runs of six hours or more found inside it (asset, span, hours, deepest gap) |
+
+Built by `ch1runs returns` from R10, R11 (Chainlink, DEX, Balancer and Uniswap v4 prices), R05, R07, R04 and
+the price registries; each month from the files of the months it reads alone, with a day of lead-in.
+Manifest `params`: `month`, `digest`, `rules`, `lead_seconds`, `bar_seconds`, `material_usd`, `gap_below`,
+`oracle_markets`, `rows`, `hours`, `assets`, `paths` and `stats`; D5_episodes: `digest`, `rules`,
+`gap_below`, `gap_hours`, `join_seconds`, `episodes` (a hash of episodes.yaml), `months`, `flagged_hours`,
+`named`, `added_by_rule`, `named_with_absorbed_runs`.
+
+## D6: the pool × hour panel (chunk 9, 0.8.0)
+
+Pools: every Aave-family reserve with borrowing on and something supplied at some hour from `state_start`, and
+the five Compound v3 base assets. Each market-month has rows for the pools with state (R05; Compound v3: R07)
+in the month or its next week, one per hour t = [T, T + 1 h). The shocks and the outcomes are kept in tables of
+their own and joined only by the analysis loader, which shifts S1 by the secret number of days until gate G2
+(docs/decisions.md, 25 October 2026); no check reads both.
+
+### `derived/D6_state/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per pool and hour · key `reserve`, `hour_utc`. State at the hour's start (B(T)); flows within the hour.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `reserve`, `symbol`, `hour_utc` | string, timestamp | | The pool and the hour |
+| `supply`, `borrows` | float64 | tokens | Aave: scaled totals at R05's normalised indexes (plus stable debt); Compound v3: R07's total supply and borrow |
+| `utilisation` | float64 | share | `borrows` ÷ `supply`, the moderator U (Compound v3 can exceed one: it lends its reserves) |
+| `spare_cash` | float64 | tokens | The virtual balance from v3.1 (where virtual accounting is on), else the aToken's balance of the asset; Compound v3: the base token it holds |
+| `buffer`, `buffer_floor` | float64 | share | `spare_cash` ÷ `supply` (decided 24 October, row 1), and max(0, 1 − U), its robustness |
+| `price_usd`, `supply_usd`, `borrows_usd` | float64 | dollars | The oracle price a token and the totals in dollars |
+| `supply_rate`, `borrow_rate` | float64 | a year | A year's simple rate at the hour's start |
+| `kink`, `slope2` | float64 | share, a year | The rate curve's optimal utilisation and the slope above it (Compound v3: the supply curve's) |
+| `rate_regime` | string | | Who set the rate curve last: R18's caller type of the latest action that changed it |
+| `supply_cap`, `borrow_cap` | float64 | tokens | Caps (null: none) |
+| `borrowing_enabled`, `frozen`, `paused` | bool | | Flags at the hour's start |
+| `frozen_any`, `paused_any` | bool | | Frozen or paused at any moment of the hour (R05 and R07 at both ends, R04 and R06 events within) |
+| `governance_action` | bool | | A governance action on the pool in the hour (R18) |
+| `uncovered_loss_share` | float64 | share | Aave's deficit (Compound v3: reserves below zero) ÷ `supply` |
+| `rival_supply_rate`, `rate_gap` | float64 | a year | The same asset's best supply rate in the two other protocols, and it less `supply_rate` |
+| `ssr`, `dsr`, `savings_rate_change` | float64 | a year | Sky's savings rates (R09) and their change in the hour (R08; the SSR's where it exists) |
+| `net_issuance_24h` | float64 | share | USDC and USDT: net issuance over the 24 hours before ÷ total supply (R12) |
+| `pure_balance`, `pure_strict_balance`, `pure_direct_balance`, `levered_balance`, `sky_balance`, `treasury_balance`, `all_balance` | float64 | tokens | Balances at the hour's start by group (below); `all_balance` equals `supply` |
+| `pure_count`, `pure_direct_count`, `all_count` | int64 | | Wallets holding $1 or more |
+| `pure_top10`, `coverage_shortfall` | float64 | tokens, share | The ten largest pure balances, and their sum ÷ `spare_cash` (H1-S) |
+| `intermediated_share` | float64 | share | Vaults, other contracts, treasuries and Sky's accounts ÷ all supply |
+| `hours_of_cover` | float64 | hours | `spare_cash` ÷ the median hourly withdrawal of the 90 days before |
+| `unknown_status_wallets` | int64 | | Wallets holding a balance without a D3 status (expected zero) |
+| `withdrawn`, `deposited`, `borrowed`, `repaid` | float64 | tokens | Amounts in the hour, all wallets |
+| `liquidated_debt`, `liquidated_collateral`, `deficit_created` | float64 | tokens | Debt repaid and collateral seized in liquidations, deficits recorded (Compound v3: zeros for collateral) |
+| `du_borrow`, `du_supply` | float64 | share | The change in utilisation over the hour from borrowing and from supply |
+| `withdrawals`, `liquidations` | int64 | | Counts in the hour |
+
+Groups, for each wallet at the hour's start (D3 and its R15 type): `sky` (Sky's direct deposit modules and the
+Spark Liquidity Layer), `treasury`; of the rest, `pure` (no debt of $1 or more in the 24 hours before: A4),
+`pure_strict` (no debt at all), `pure_direct` (pure, without vaults and other contracts) and `levered`.
+Compound v3 balances are principals at the index accrued to B(T) (total supply over its base), as `supply` is.
+
+### `derived/D6_outcomes/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per pool, hour and group, for the wallets in the group at the start of hour t · key `reserve`,
+`hour_utc`, `group`.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `group` | string | | `pure`, `pure_strict`, `pure_direct`, `levered`, `sky`, `treasury` |
+| `balance`, `count` | float64, int64 | tokens | The group's balance and wallets ($1 or more) at the hour's start, as in D6_state |
+| `outflow_1h`, `_6h`, `_24h`, `_72h`, `_168h` | float64 | share | Their withdrawals in hours t + 1 to t + h, each wallet's counted up to its balance at the start of hour t, ÷ their balance then (levered wallets' net of repayments the same wallet makes in the same transaction in the same market) |
+| `outflow_24h_uncapped` | float64 | share | The 24-hour outflow without the cap |
+| `exit_share_24h` | float64 | share | The share of the group's wallets holding $1 or more that withdraw at least half their balance within 24 hours |
+| `net_flow_24h` | float64 | share | Deposits less withdrawals in hours t + 1 to t + 24 by the wallets in the group at the start of each flow's hour, ÷ the group's balance at the start of hour t |
+| `outflow_over_spare_24h` | float64 | share | The capped 24-hour withdrawals ÷ `spare_cash` at the start of hour t |
+| `exits_by_borrowing_24h` | float64 | share | Aave-family pools, pure suppliers using the pool's asset as collateral: what they borrow in the market in hours t + 1 to t + 24, at most their balance, ÷ the pure balance |
+
+A window that runs past the data's last hour is empty, as is an outflow where the group held nothing.
+
+### `derived/D6_shocks/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per pool and hour, as D6_state · key `reserve`, `hour_utc` · all in per cent.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `s1` | float64 | 100 × max(0, −Σ_k s_jk,d × Δlog(P_k / P_j)): the hour's adverse move of the pool's collateral against its asset, weighted by the day's D4 shares, at market prices (D5). Missing where the pool's asset has no market return, where assets without one make up more than 5% of the exposure (decided 24 October, row 4; otherwise they count as unmoved) or where the market has no D4 shares that day |
+| `favourable` | float64 | The mirror image, the design's placebo |
+| `s1_oracle`, `s1_w7` | float64 | With the oracles' returns (the design's check); with the shares of seven days earlier (A1's check) |
+| `s1_fill` | float64 | Each asset without a market return moved by its oracle's (the design's robustness check for them) |
+| `s2` | float64 | The share of the pool's debt pushed into liquidation in the hour for the first time that day (D4's `liq_in`, market version); missing where `s1` is |
+| `s2_band`, `s2_underwater` | float64 | Pushed within 5% of liquidation, and underwater: the design's band and a robustness check |
+| `s2_oracle`, `s2_fill` | float64 | `liq_in_oracle`; `liq_in` where `s1_fill` exists |
+| `liq_share` | float64 | The debt open to liquidation at the hour's start |
+| `s1_prev24`, `vol24` | float64 | S1 summed over the 24 hours before; the exposure-weighted realised volatility of the 24 hours to the end of hour t |
+| `own_depeg` | float64 | 100 × D5's `own_depeg` of the pool's asset |
+| `unpriced_share` | float64 | The exposure to assets without a market return in the hour (a share, not per cent) |
+| `adverse_bar`, `adverse_bar_move` | int8, float64 | In an hour of adverse move, the 5-minute bar of the most adverse exposure-weighted move and that move (D5_five_minute); empty where the bars account for less than half the move |
+| `timed_share` | float64 | The part of the hour's adverse move the bars account for (a staking token priced against ether moves with it within the hour: its move against ether is not timed) |
+
+### `derived/D6_pools.parquet`
+
+One row per pool · key `market`, `reserve`. The design's frozen rules, measured before the pool enters: in the
+pilot for pools listed before it began, else in the first 90 days after listing.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `market`, `reserve`, `symbol`, `role` | string | The pool; `primary` (Aave Core and Prime) or `replication` |
+| `listed_utc`, `measure_from_utc`, `measure_to_utc`, `enters_utc` | timestamp[s, UTC] | Listing, the measurement window, and when it enters (the window's end, not before the confirmatory window) |
+| `hours_measured`, `borrowing_on_share`, `mean_supply_usd`, `median_utilisation`, `p90_utilisation` | int64, float64 | What the window shows |
+| `non_intermediated_suppliers_median` | float64 | The median of `pure_direct_count` in the window |
+| `class` | string | `lending` (borrowing on, mean supply $50m or more, median utilisation 50% or more), `low utilisation` (the same supply, 90th-percentile utilisation below 30%), `design placebo` (SparkLend DAI and USDS, used only with 200 non-intermediated suppliers or more; `design placebo (too thin)` otherwise), `neither`, `not measured` |
+| `design_names` | string | What the design's sample table names the pool, for comparison |
+
+Built by `ch1runs panel` (D6_state, D6_outcomes and, for all markets and months, D6_pools) and `ch1runs
+shocks` (D6_shocks) from D1, D1_comet_debt, D2 (the month and the one before: a month's first hour is the end of
+the month before), D3, D4, D5, R04 to R09, R12, R18 and the registries. Manifest `params`: D6_state and
+D6_outcomes `market`, `month`, `digest`, `rules` (2 from 0.8.0), `horizons`, `cover_hours`,
+`count_floor_usd`, `exit_share`, `groups`, `pools`, `rows`, `outcome_rows`, `stats`; D6_shocks `market`,
+`month`, `digest`, `rules`, `unpriced_limit`, `timed_floor`, `rows`, `stats`; D6_pools `rules`,
+`min_supply_usd`, `lending_median_utilisation`, `low_p90_utilisation`, `measure_days`,
+`placebo_min_suppliers`, `pools`, `classes`.
 
 ## Manifests
 
@@ -1344,7 +1555,11 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 `reports/qa/chunk1_hour_index.md|json`, `chunk2_logs.md|json`, `chunk3_state.md|json`,
 `chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`, `chunk6_tx_meta.md|json`,
 `chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
-`chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`: checks with pass or fail and summary tables.
+`chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`, `chunk8_positions.md|json` (0.7.0),
+`chunk9_returns.md|json`, `chunk9_exposure.md|json`, `chunk9_panel.md|json` and `chunk9_shocks.md|json` (0.8.0):
+checks with pass or fail and summary tables. `reports/hand_checks/d4_largest_collateral.csv` (0.8.0): the
+largest collateral of the main pools on the design's five dates, with empty `matches_dashboard` and
+`dashboard_and_date_read` for the hand check against public risk dashboards.
 `reports/ledger/attribution_audit.csv` and `.md`: the 100 routed withdrawals drawn for the hand audit, with
 the instructions; the checker fills in `correct` (`yes` or `no`) and `note`. Columns: `n`, `market`,
 `reserve` (symbol), `hour_utc`, `block_number`, `transaction_hash`, `etherscan` (link), `owner`,
