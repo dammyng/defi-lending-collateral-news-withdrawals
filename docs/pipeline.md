@@ -2,16 +2,15 @@
 
 The code is built in twelve chunks. Each chunk produces tables that the next ones read, ends with checks
 that must pass before its tables are used, and maps onto the raw tables (R1 to R19), derived tables
-(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 4 have been run against Ethereum and pass
-their checks; chunk 5 has been run (versions 0.3.0 to 0.3.2, Balancer's pools from 0.3.2), and 0.3.3 adds
-Uniswap v4's pools and hours declared without a market. 0.4.0 starts chunk 6 with R13, transaction metadata
-from BigQuery, run in full in October 2026. 0.5.0 adds chunk 7, the ledger (D1), run in full on 22 October;
-0.5.1 revises its Compound v3 part and checks, adds a top-up by router to the hand audit, and stops pools
-charging more than 1% from setting prices (chunk 5); chunk 7 passes every check, the hand audit included.
-0.6.0 continues chunk 6 with Morpho Blue's borrows (R19) and USDC and USDT issuance (the issuance part of
-R12), 0.6.1 with governance actions and the incident list (R18), and 0.6.2 with wallet labels (R15), all
-run by 24 October; 0.6.9 completes chunk 6 with R12's transfers out of withdrawers' wallets. The rest are
-planned and will be added in order.
+(D1 to D9) and weeks of *Experimental design v2*. Chunks 1 to 7 have been run against Ethereum and pass
+their checks: chunks 1 to 4 first; chunk 5 with versions 0.3.0 to 0.3.3 (Balancer's pools from 0.3.2,
+Uniswap v4's from 0.3.3); chunk 6 from 0.4.0 (R13, transaction metadata from BigQuery, run in full on 17
+October 2026) to 0.6.9 (Morpho Blue's borrows R19 and USDC and USDT issuance in 0.6.0, governance actions and
+the incident list R18 in 0.6.1, wallet labels R15 in 0.6.2, and R12's transfers out of withdrawers' wallets,
+run on 25 October); and chunk 7, the ledger D1, with 0.5.0 and 0.5.1 (22 October), hand audit included.
+0.5.1 also stops pools charging more than 1% from setting prices (chunk 5). The hand checks of the 500
+largest suppliers, chunk 8's manual part, are done (`tools/hand_checks/`). The rest are planned and will be
+added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -19,10 +18,10 @@ planned and will be added in order.
 | 2 | Market registry; raw logs; pool, token and configuration events for Aave Core, Aave Prime and SparkLend | R2, R3, R4 | W2 to W3 | Run, checks pass |
 | 3 | Hourly contract state of every reserve in those markets | R5 | W3 | Run, checks pass |
 | 4 | Compound v3 logs and hourly state; Sky savings rates; D3M and Spark Liquidity Layer | R6, R7, R8, R9 | W4 | Run, checks pass |
-| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run, with Balancer (0.3.2); Uniswap v4 added in 0.3.3, to be run |
-| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); transfers out of withdrawers' wallets (0.6.9) | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | R13, R19, issuance, R18 and R15 run, checks pass; R12's transfers to run |
+| 5 | Exchange prices (Binance, Coinbase) and on-chain prices (DEX, exchange rates, PT, BTC wrappers, Chainlink), with price checks | R10, R11 | W5 | Run (17 Oct 2026), checks pass (with 0.5.1's rule on fees, 22 Oct) |
+| 6 | Transaction metadata (0.4.0); Morpho Blue borrows and stablecoin issuance (0.6.0); governance actions and incident list (0.6.1); wallet labels (0.6.2); transfers out of withdrawers' wallets (0.6.9) | R13, R19, R12 (issuance), R18, R15; R12 (transfers) | W3 to W6 | Run, checks pass (R12's transfers on 25 Oct 2026) |
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
-| 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Planned |
+| 8 | Position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D2, D3 | W7 | Hand checks done (25 Oct 2026, into R15 with 0.6.8); the rest planned |
 | 9 | Exposure shares, asset returns, and the pool × hour panel with S1 and S2 | D4, D5, D6 | W8 | Planned |
 | 10 | Remaining checks (indexes, spare cash, coverage, published figures); data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
 | 11 | Pilot with S1 blinded and power simulation; code registered; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
@@ -850,6 +849,19 @@ amounts as BigQuery, both ways.
 **Commands.** `ch1runs transfers --dry-run` (the cost, free), `ch1runs transfers` (`--start-month`,
 `--end-month`, `--max-gib`, `--max-usd`, `--force` to rebuild from the stored answers, `--requery`), then
 `ch1runs qa transfers`. Months run oldest first.
+
+**First full run** (0.6.9, 25 October 2026, on the Mac). The 72 scans, October 2023 to September 2026, billed
+834.8 GiB (the dry run estimated 837), about $5.10 at list price, in 28 minutes. Of 1,447,501 withdrawals,
+833,479 (57.6%; between 44% and 64% a month) were followed within the hour by a transfer of the withdrawn
+token out of the owner's wallet, and 465,105 paid to another address by a transfer of it on in the same
+transaction. 2,409 withdrawals' windows were cut short (0.17%; at most 285 in a month). The forward windows,
+582,754 month by month (one that runs into the next month counts in both), found 1,640,136 forwards; 14,213
+address-months were hubs, not searched. `qa transfers` passed: every month built from the current answers
+and inputs, every withdrawal timed by R13, and 252 sampled windows (245 transfers) the same at the endpoint,
+both ways. Rows of `R12_withdrawal_transfers` are withdrawal × transfer, so a busy wallet repeats its
+transfers: in May 2026 one wallet's overlapping windows give 1.69 million of the month's 1.84 million rows,
+from 86,231 distinct transfers. D6 is to count distinct transfers, or allocate each to one withdrawal
+(chunk 9).
 
 ## Chunk 7: ledger of balance changes (D1; 0.5.0, revised in 0.5.1)
 

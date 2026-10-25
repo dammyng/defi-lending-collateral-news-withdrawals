@@ -33,6 +33,11 @@ secondary outcome on where withdrawn funds go and the decision of 24 October on 
   project), then `ch1runs qa transfers`.
 - 223 tests; the query itself is also run on DuckDB, translated from BigQuery's dialect by sqlglot, when both
   are installed (`pip install duckdb sqlglot pytz`; skipped otherwise).
+- `tools/hand_checks/`: the three scripts that ranked the 500 largest suppliers, wrote their worksheet and turned
+  the filled worksheet into 0.6.8's hand labels, kept as run (paths now from the environment; the worksheet is
+  never overwritten; the import prints its list unless `--write`), excluded from the lint.
+- Run on 25 October 2026: 835 GiB in 72 scans, about $5.10 at list price; `qa transfers` passes (docs/pipeline.md,
+  "First full run").
 
 ## 0.6.8, 25 Oct 2026
 

@@ -46,6 +46,8 @@ addopts = "-q"
 [tool.ruff]
 line-length = 120
 target-version = "py311"
+# One-off scripts kept as run (tools/hand_checks/README.md)
+extend-exclude = ["tools"]
 
 [tool.ruff.lint]
 select = ["E", "F", "W", "B", "I", "UP", "SIM", "RUF"]
