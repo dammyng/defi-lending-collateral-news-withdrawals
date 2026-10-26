@@ -1256,6 +1256,13 @@ ch1runs destinations                         # every month again
 ch1runs qa panel                             # and qa destinations
 ```
 
+**Run** on the Mac on 26 October (0.12.0): 103 funders (32 seen in one month only); `qa panel` and `qa
+destinations` pass. The group leaves out 2.4% of the pure balance (dollar-hours; Aave Core's USDT 2.2%, USDC
+3.1%, WETH 4.8%), but 10.4% of pure suppliers' withdrawals by value ($23.1bn of $222.5bn) and 18.6% by number.
+In the lending pools the bots' wallets hold 2.6% of the pure balance and make 9.3% of the pure suppliers' capped
+24-hour outflow (Core's USDT 9.4%, USDC 10.6%, WETH 5.4%; Prime's WETH 25.5%), which averages 2.28% of the pure
+balance. Measured on the outcome side only: no shock was read.
+
 ## Chunks 10 to 12 (planned)
 
 * **10. The rest of D6, and the freeze (G1).** Built: the round trips and the 5-minute timing (0.9.0) and where
