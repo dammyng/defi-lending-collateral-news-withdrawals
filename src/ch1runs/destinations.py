@@ -82,7 +82,7 @@ DEPOSITS_FILE = ("derived", "D6_deposit_addresses.parquet")
 D6_DESTINATIONS = "derived/D6_destinations"
 LISTS = "destinations.yaml"            # in the config folder
 REFERENCE = "reference"                # in the data folder: the exchanges' files
-RULES = 1
+RULES = 2                              # 2 (0.10.1): the unidentified split by kind of address in the manifests
 CLASSES = ("lending", "exchange", "swap", "held", "unidentified", "unobserved")
 UNKNOWN_LISTED = 20                    # contracts not recognised, listed per token in each month's manifest
 GROUPS = P.GROUPS
@@ -620,6 +620,8 @@ class Classifier:
 
     def __call__(self, address: str, token: str) -> str:
         a = address
+        if a == ZERO:
+            return "unidentified"              # a burn (a repayment or a redemption): never probed, not unknown
         if a in self.pool_of or a in self.lists["lending"]:
             return "lending"
         if a in self.exchange or a in self.deposit:
@@ -638,6 +640,14 @@ class Classifier:
 
     def is_contract(self, address: str) -> bool:
         return (self.probe.get(address) or {}).get("code") == "contract"
+
+    def kind(self, address: str) -> str:
+        """What an address is, for the unidentified: the zero address, a contract, an account (no code, or an
+        EIP-7702 designator), or not known (not probed, or its probe failed)."""
+        if address == ZERO:
+            return "zero_address"
+        code = (self.probe.get(address) or {}).get("code")
+        return {"contract": "contracts", "none": "accounts", "designator": "accounts"}.get(code, "not_probed")
 
     def paid_as_ether(self, receiver: str, routed_via: str | None, token: str) -> bool:
         """WETH paid to `receiver`, which sent nothing on in the transaction, was paid out as ether: a gateway named
@@ -861,8 +871,11 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
         for to, v in parts.items():
             c = classify(to, token)
             amounts_c[c] += v
-            if c == "unidentified" and classify.is_contract(to):
-                unknown[(mk, token, to)] += v
+            if c == "unidentified":
+                kind = classify.kind(to)
+                tallies[mk][f"unidentified_to_{kind}"][token] += v
+                if kind == "contracts":
+                    unknown[(mk, token, to)] += v
             if to in classify.pool_of:
                 tallies[mk]["lending_to_study_markets"][token] += v
                 if classify.pool_of[to] == (mk, token):

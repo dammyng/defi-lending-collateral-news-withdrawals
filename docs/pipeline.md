@@ -1201,6 +1201,15 @@ pure suppliers' WETH), and 39% of what went to lending venues went back into the
 4. `ch1runs qa destinations`, which writes `reports/qa/chunk10_destinations.md` and, once,
    `reports/hand_checks/d6_deposit_addresses.csv`.
 
+**Run** on the Mac on 26 October (0.10.0): 248,080 addresses probed (58,805 contracts, 13,930 EIP-7702 accounts);
+24,041 deposit addresses; 625,512 rows; every check of the data passed, two of the checks themselves were wrong
+(0.10.1: months before a market existed, and burns to the zero address). Of pure suppliers' $222bn withdrawn, net of
+round trips: 10.5% to lending venues, 18.5% to exchanges, 5.6% swapped, 13.9% held, 43.6% unidentified and 8.1%
+unobserved. The 30 contracts not recognised that received the most took $98.6bn: MEV bots ($45.6bn, nine
+contracts, six labelled so on Etherscan), Sky's AllocatorBuffer ($11.5bn), venues and swap contracts that answer none of the probes' questions
+(named in the config from 0.10.1), converters at par, redemption queues, bridges and flash lenders (open
+questions).
+
 ## Chunks 10 to 12 (planned)
 
 * **10. The rest of D6, and the freeze (G1).** Built: the round trips and the 5-minute timing (0.9.0) and where

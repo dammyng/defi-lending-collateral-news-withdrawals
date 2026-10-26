@@ -15,7 +15,7 @@ The withdrawals (net of round trips; panel_world's, and those added here), and w
   150;
 * W3, P1 600 USDC at X + 5 h, paid to DEP2 (a deposit address of Bybit), which sent nothing on in the transaction:
   exchange 600 (P1's own transfer of 100 to the friend that hour does not count: the funds never reached P1);
-* W4, P2 100 USDC at TM: 100 to the friend, its window cut short;
+* W4, P2 100 USDC at TM: 70 to the friend and 30 to the zero address (a burn), its window cut short;
 * the round trip at RT (net nothing): its transfer of 2,000 to Binance's wallet counts for no withdrawal;
 * W5 and W6, P2 50 and 70 USDC at X + 10 h (blocks 10 and 100 of the hour), then one transfer of 100 to
   Binance's wallet and 20 to the friend: W5 takes 50 of the 100, W6 the other 50 and the 20 (first in, first out);
@@ -71,6 +71,7 @@ VAULT, UNIPOOL, CURVE, CTOKEN, MYSTERY, ROUTER, ROUTER2 = (addr(f"dest-{k}") for
     "vault", "unipool", "curve", "ctoken", "mystery", "router", "router2"))
 FRIEND, FACTORY, COMPTROLLER, DAI, USDT = (addr(f"dest-{k}") for k in ("friend", "factory", "comptroller", "dai",
                                                                      "usdt"))
+ZERO = "0x" + "00" * 20
 CONTRACTS = (VAULT, UNIPOOL, CURVE, CTOKEN, MYSTERY, ROUTER, ROUTER2, COW, MORPHO, GATEWAY, A_USDC)
 SEP_LAST = OCT - HOUR
 
@@ -293,7 +294,8 @@ def write_r12(store, logs: dict[str, int]) -> dict[str, Wd]:
            _transfer(w2, "owner", X + HOUR, 50, 0, L1, BYBIT_HOT, 400),
            _transfer(w2, "owner", X + HOUR, 60, 0, L1, FRIEND, 100),
            _transfer(ws["W3"], "owner", X + 5 * HOUR, 30, 0, P1, FRIEND, 100),
-           _transfer(ws["W4"], "owner", TM, 210, 0, P2, FRIEND, 100),
+           _transfer(ws["W4"], "owner", TM, 210, 0, P2, FRIEND, 70),
+           _transfer(ws["W4"], "owner", TM, 220, 0, P2, ZERO, 30),                # a burn: never probed
            _transfer(ws["RT"], "owner", RT, 20, 0, P2, BIN_HOT, 2_000)]
     for w in (ws["W5"], ws["W6"]):                                              # both windows hold both
         tr += [_transfer(w, "owner", X + 10 * HOUR, 150, 0, P2, BIN_HOT, 100),

@@ -53,6 +53,7 @@ PATTERNS = ("deposit", "wallet", "other", "unclear")
 PASS_SHARE = 0.9              # of the sample read `deposit` (45 of 50): the hand check's pass rule
 LISTED = 25
 ETHERSCAN = "https://etherscan.io/address/"
+UNIDENTIFIED_KINDS = ("contracts", "accounts", "zero_address", "not_probed")
 HOWS = ("paid_to_the_owner", "routed", "paid_to_another_address", "paid_as_ether", "receiver_not_searched",
         "without_window")
 _ADDRESS = re.compile(r"0x[0-9a-f]{40}")
@@ -240,6 +241,7 @@ def qa_destinations(settings, store, hour_index) -> bool:
     markets = [m for m in list(settings.markets) + list(settings.comets) if pools.get(m)]
     shock_tables = _shock_tables()
     missing, stale, no_state, shock_inputs = [], [], [], []
+    before_state = 0                      # empty market-months before the market's first in D6_state
     rc = Counter()
     part_bad: list[dict] = []
     part_n = 0
@@ -249,6 +251,7 @@ def qa_destinations(settings, store, hour_index) -> bool:
     usd: dict[tuple, Counter] = defaultdict(Counter)
     unknown: dict[tuple, Counter] = defaultdict(Counter)
     lend: dict[str, Counter] = defaultdict(Counter)
+    kinds: dict[str, Counter] = defaultdict(Counter)
     for month in iter_months(settings.state_start, settings.extraction_end):
         frame = P.Frame(settings, hour_index, month)
         if not frame.H:
@@ -298,7 +301,10 @@ def qa_destinations(settings, store, hour_index) -> bool:
             # against D6_state: the pools' withdrawals, and the hour's price
             sp = store.partition(P.D6_STATE, market=mk, month=month)
             if not sp.is_file():
-                no_state.append(f"{mk} {month}")
+                if n == 0 and not any(params.get("ungrouped_tokens", {}).values()):
+                    before_state += 1     # a market not yet live: nothing withdrawn, nothing to compare
+                else:
+                    no_state.append(f"{mk} {month}")
                 continue
             st = store.read(sp, columns=["reserve", "hour_utc", "price_usd", "withdrawn"])
             s_res = np.asarray([x.lower() for x in st.column("reserve").to_pylist()], dtype=object)
@@ -339,6 +345,12 @@ def qa_destinations(settings, store, hour_index) -> bool:
                     pr_ = mean_price.get(tok, float("nan"))
                     if np.isfinite(pr_):
                         lend[mk][name] += v * pr_
+            for kind in UNIDENTIFIED_KINDS:
+                for tok, v in params.get(f"unidentified_to_{kind}", {}).items():
+                    pr_ = mean_price.get(tok, float("nan"))
+                    if np.isfinite(pr_):
+                        kinds[mk][kind] += v * pr_
+                        kinds["all"][kind] += v * pr_
     checks.append({"check": "every market-month of D6_destinations is built from its current inputs",
                    "pass": not missing and not stale,
                    "detail": (f"missing: {', '.join(missing[:5])}{' …' if len(missing) > 5 else ''}; "
@@ -360,7 +372,9 @@ def qa_destinations(settings, store, hour_index) -> bool:
                                 else "")
                              + f"; {rc['subset']} pool-hours with a pure subset above the pure"
                              + (f"; D6_state missing for {', '.join(no_state[:5])}: run `ch1runs panel`" if no_state
-                                else "")})
+                                else "")
+                             + (f"; {before_state} empty market-months before the market's first in D6_state" if
+                                before_state else "")})
     tables["Pool-months whose withdrawals differ from D6_state's"] = part_bad[:LISTED]
     total_how = Counter()
     for c in hows.values():
@@ -411,6 +425,12 @@ def qa_destinations(settings, store, hour_index) -> bool:
         {"market": mk, "pool": symbol.get(tok, tok), "contract": contract, "usd_m": _m(c["usd"]),
          "months": int(c["months"]), "page": f"{ETHERSCAN}{contract}"}
         for (mk, tok, contract), c in sorted(unknown.items(), key=lambda kv: -kv[1]["usd"])[:LISTED]]
+    tables["What the unidentified went to, all withdrawals (dollars at the month's mean price): contracts can be "
+           "named in config/destinations.yaml; accounts are wallets (of other users, of the same owner, or deposit "
+           "addresses of exchanges that publish no list); the zero address is burns"] = [
+        {"market": mk, "unidentified_usd_m": _m(sum(c.values())),
+         **{k: _share(c[k], sum(c.values())) for k in UNIDENTIFIED_KINDS}}
+        for mk, c in sorted(kinds.items(), key=lambda kv: (kv[0] == "all", kv[0]))]
     tables["Lending back to the study's own markets (dollars at the month's mean price)"] = [
         {"market": mk, "lending_usd_m": _m(c["lending"]),
          "to_the_study_s_markets": _share(c["lending_to_study_markets"], c["lending"]),

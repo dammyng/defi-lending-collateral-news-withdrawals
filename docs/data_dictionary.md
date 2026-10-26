@@ -1627,7 +1627,10 @@ one before and the next), the three tables above, `config/destinations.yaml` and
 `without_window`); `month_stats` (`destinations_not_probed`, `transfers_read`); by token: `ungrouped_tokens`
 (withdrawals of wallets of unknown status, in no group), `lending`, `lending_to_study_markets`,
 `lending_back_to_the_same_pool`, `tokens_paid_to_another_address`, `tokens_paid_as_ether` and the like;
-`unidentified_contracts` (the 20 contracts not recognised that received the most of each token, with the tokens).
+`unidentified_to_contracts`, `unidentified_to_accounts` (no code, or an EIP-7702 designator),
+`unidentified_to_zero_address` (burns) and `unidentified_to_not_probed` (from 0.10.1, rules 2: what is
+`unidentified`, by kind of address); `unidentified_contracts` (the 20 contracts not recognised that received the
+most of each token, with the tokens).
 
 ## Manifests
 

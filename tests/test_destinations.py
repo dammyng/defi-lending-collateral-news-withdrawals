@@ -136,7 +136,10 @@ def test_the_month_s_manifest_counts_what_the_rows_do_not_show(settings):
     assert params["unidentified_contracts"] == {DW.USDC: [[DW.MYSTERY, 60.0], [DW.ROUTER, 50.0]]}
     assert params["lending_back_to_the_same_pool"] == {DW.USDC: 40.0}
     assert params["tokens_paid_as_ether"] == {DW.WETH: 1.5} and params["ungrouped_tokens"] == {}
-    assert params["month_stats"]["destinations_not_probed"] == 0
+    assert params["month_stats"]["destinations_not_probed"] == 0              # the zero address is no stranger
+    assert params["unidentified_to_accounts"] == {DW.USDC: pytest.approx(40 + 100 + 70 + 20)}
+    assert params["unidentified_to_contracts"] == {DW.USDC: pytest.approx(60 + 50)}
+    assert params["unidentified_to_zero_address"] == {DW.USDC: pytest.approx(30)}
 
 
 def test_a_withdrawal_without_its_window_is_unobserved():
@@ -173,6 +176,9 @@ def test_the_destination_checks_pass_and_the_worksheet_is_kept(settings):
     assert by_year[0]["exchange"] == f"{(250 + 600 + 100 + 60) / 1480:.1%}"
     (unknown,) = [v for k, v in tables.items() if k.startswith("Contracts not recognised")]
     assert [u["contract"] for u in unknown] == [DW.MYSTERY, DW.ROUTER]
+    (kinds,) = [v for k, v in tables.items() if k.startswith("What the unidentified went to")]
+    assert kinds[-1] == {"market": "all", "unidentified_usd_m": 0.00037, "contracts": f"{110 / 370:.1%}",
+                         "accounts": f"{230 / 370:.1%}", "zero_address": f"{30 / 370:.1%}", "not_probed": "0.0%"}
     (lend,) = [v for k, v in tables.items() if k.startswith("Lending back")]
     assert lend == [{"market": "aave_core", "lending_usd_m": 0.000135, "to_the_study_s_markets": "29.6%",
                      "back_to_the_same_pool": "29.6%"}]
@@ -210,3 +216,22 @@ def test_the_checks_fail_where_a_window_is_missing(settings):
     report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
     (followed,) = [c for c in report["checks"] if c["check"].startswith("every withdrawal R12")]
     assert not followed["pass"] and followed["detail"].endswith("without window 1; 0 transfers to addresses not probed")
+
+
+def test_a_market_not_yet_live_has_nothing_to_compare(settings, monkeypatch):
+    import dataclasses
+
+    import ch1runs.qa_destinations as Q
+    import ch1runs.shocks as K
+
+    win, store, hidx, _ws = DW.build(settings)
+    # Aave Prime with a pool but nothing yet (as before its launch): empty months of D6_destinations, no D6_state
+    late = dataclasses.replace(win, markets={**win.markets, "aave_prime": settings.markets["aave_prime"]})
+    pools = K.pools_of(win, store)
+    monkeypatch.setattr(K, "pools_of", lambda _s, _st: {**pools, "aave_prime": {DW.USDC: "USDC"}})
+    D.build_destinations(late, store, hidx)
+    assert store.read(store.partition(D.D6_DESTINATIONS, market="aave_prime", month="2023-10")).num_rows == 0
+    assert Q.qa_destinations(late, store, hidx)
+    report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
+    (part,) = [c for c in report["checks"] if c["check"].startswith("the groups partition")]
+    assert part["detail"].endswith("; 1 empty market-months before the market's first in D6_state")

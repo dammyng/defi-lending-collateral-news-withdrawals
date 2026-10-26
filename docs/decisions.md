@@ -550,6 +550,21 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   WETH (one wallet took 266,000 WETH out through Aave's gateway in November 2023 alone): 8.6% of all $649bn
   withdrawn. To decide: keep it unobserved and report WETH's destinations apart, or follow the owners' own
   payments of ether within the hour (`transactions`, one more scan a month).
+* **Recognisable contracts that fit none of the six classes (D6_destinations, before G1).** Of the 30 contracts
+  not recognised that received the most in the run of 26 October ($98.6bn), the venues and swap contracts are
+  named in `config/destinations.yaml` (0.10.1). The rest are recognisable but are none of the classes as defined:
+  converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter; $5.7bn), redemption queues (Lido's,
+  Kelp's; $4bn), bridges (USDT0's adapter, Ethena's USDe bridge, Plasma's USD vault; $4.1bn), MEV bots (six
+  labelled so on Etherscan and three unlabelled contracts that look like bots: payments from block builders, or
+  a labelled bot's creator; $45.6bn), Sky's AllocatorBuffer ($11.5bn, nearly all from SparkLend's USDS pool) and
+  flash lenders repaid in position unwinds ($2.4bn). To decide: converters and redemptions as
+  swaps (exchanged for another asset), the rest named and counted apart within `unidentified`; or classes of
+  their own; or left unidentified.
+* **Trading bots among the pure suppliers (before G2).** The 1,631 wallets that sent withdrawn funds to those MEV
+  bots are pure suppliers in 48% of their wallet-hours; most are contracts (R15's `contract`), some are bots
+  themselves. A bot withdraws when an arbitrage opens, which is when prices move: its withdrawals could look like
+  runs in shock hours. `pure_direct` leaves out contracts and so most of them; whether the confirmatory sample
+  should leave out wallets that fund MEV bots, or label bots in R15, is to be decided before G2.
 * **Back into the same pool (D6_destinations).** The same trial finds 39% of the $63bn sent to lending venues
   within the hour went back into the pool it was withdrawn from (in later transactions: same-transaction round
   trips are netted out already). It is counted as `lending`, and apart in each month's manifest. To decide

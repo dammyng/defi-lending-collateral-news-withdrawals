@@ -13,6 +13,10 @@ lending:
   - {address: "0x33333aea097c193e66081e930c33020272b33333", name: "Morpho: AAVE v3 ETH Optimizer", source: "Etherscan address page: https://etherscan.io/address/0x33333aea097c193e66081e930c33020272b33333"}
   - {address: "0x777777c9898d384f785ee44acfe945efdff5f3e0", name: "Morpho-AaveV2 Proxy (optimizer)", source: "Etherscan address page: https://etherscan.io/address/0x777777c9898d384f785ee44acfe945efdff5f3e0"}
   - {address: "0x8888882f8f843896699869179fb6e4f7e3b58888", name: "Morpho: Compound v2 proxy (optimizer)", source: "Etherscan address page: https://etherscan.io/address/0x8888882f8f843896699869179fb6e4f7e3b58888"}
+  # added on 26 October 2026 from `qa destinations`' list of contracts not recognised (0.10.1)
+  - {address: "0x52aa899454998be5b000ad077a46bbe360f4e497", name: "Fluid: Liquidity (the liquidity layer of Fluid's lending)", source: "Etherscan address page (name tag): https://etherscan.io/address/0x52aa899454998be5b000ad077a46bbe360f4e497"}
+  - {address: "0x4a6c312ec70e8747a587ee860a0353cd42be0ae0", name: "Morpho: Ethereum General Adapter1 (Bundler3's adapter into Morpho markets and vaults)", source: "Etherscan address page (name tag, verified EthereumGeneralAdapter1): https://etherscan.io/address/0x4a6c312ec70e8747a587ee860a0353cd42be0ae0"}
+  - {address: "0x277c6a642564a91ff78b008022d65683cee5ccc5", name: "Mellow Protocol: strETH Vault (a vault of wstETH)", source: "Etherscan address page (name tag): https://etherscan.io/address/0x277c6a642564a91ff78b008022d65683cee5ccc5"}
 
 # DEX routers, aggregators and settlement contracts (pools are recognised by their answers).
 swap:
@@ -35,6 +39,13 @@ swap:
   - {address: "0xba1333333333a1ba1108e8412f11850a5c319ba9", name: "Balancer V3: Vault", source: "Etherscan address page: https://etherscan.io/address/0xba1333333333a1ba1108e8412f11850a5c319ba9"}
   - {address: "0xcf5540fffcdc3d510b18bfca6d2b9987b0772559", name: "Odos: Router V2", source: "Etherscan address page: https://etherscan.io/address/0xcf5540fffcdc3d510b18bfca6d2b9987b0772559"}
   - {address: "0x6131b5fae19ea4f9d964eac0408e4408b66337b5", name: "KyberSwap: Meta Aggregation Router v2", source: "Etherscan address page: https://etherscan.io/address/0x6131b5fae19ea4f9d964eac0408e4408b66337b5"}
+  # added on 26 October 2026 from `qa destinations`' list of contracts not recognised (0.10.1)
+  - {address: "0x00c600b30fb0400701010f4b080409018b9006e0", name: "Velora: Executor", source: "Etherscan address page (name tag; created by Velora: Deployer 1): https://etherscan.io/address/0x00c600b30fb0400701010f4b080409018b9006e0"}
+  - {address: "0xe0e0e08a6a4b9dc7bd67bcb7aade5cf48157d444", name: "Ekubo: Core (the singleton holding Ekubo's pools)", source: "Etherscan address page (name tag): https://etherscan.io/address/0xe0e0e08a6a4b9dc7bd67bcb7aade5cf48157d444"}
+  - {address: "0x63242a4ea82847b20e506b63b0e2e2eff0cc6cb0", name: "KyberSwap: Aggregator Executor V3", source: "Etherscan address page (name tag): https://etherscan.io/address/0x63242a4ea82847b20e506b63b0e2e2eff0cc6cb0"}
+  - {address: "0x6e4141d33021b52c91c28608403db4a0ffb50ec6", name: "KyberSwap: Aggregator Executor", source: "Etherscan address page (name tag): https://etherscan.io/address/0x6e4141d33021b52c91c28608403db4a0ffb50ec6"}
+  - {address: "0x31373595f40ea48a7aab6cbcb0d377c6066e2dca", name: "Maverick V2 pool of USDC and USDT (its interface, tokenA and tokenB, is not Uniswap's)", source: "Etherscan address page (created by Maverick V2: Factory): https://etherscan.io/address/0x31373595f40ea48a7aab6cbcb0d377c6066e2dca"}
+  - {address: "0xe37e799d5077682fa0a244d46e5649f71457bd09", name: "1inch swap contract (Algebra and Uniswap v3 swaps)", source: "Etherscan address page (created by 1inch: Deployer 5, funded by Aggregation Router V5): https://etherscan.io/address/0xe37e799d5077682fa0a244d46e5649f71457bd09"}
 
 # Contracts that pay withdrawn WETH out as ether: what they pay is unobserved (ether is not in R12).
 gateways:

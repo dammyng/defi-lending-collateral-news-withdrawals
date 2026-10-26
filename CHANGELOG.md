@@ -3,6 +3,25 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.10.1, 26 Oct 2026
+
+After the first full run of chunk 10 on the Mac's data (26 October).
+
+- `qa destinations` failed two checks on the run, both the checks' fault: it asked for D6_state in the months
+  before a market existed (Aave Prime and the newer Comets in 2023), where D6_destinations is empty; and it
+  counted the 16,393 transfers to the zero address (burns) as going to addresses not probed. Those months are
+  now passed over and counted; the zero address is known (still `unidentified`) and never probed.
+- The manifests split what is `unidentified` by kind of address (contracts, accounts, the zero address), and
+  `qa destinations` tabulates it: contracts can be named, accounts mostly cannot (rules 2: every month is
+  rebuilt, offline).
+- `config/destinations.yaml`: the venues and swap contracts that received the most among the contracts the run
+  did not recognise, each checked on its Etherscan page: Fluid's liquidity layer, Morpho's bundler adapter and
+  Mellow's strETH vault (lending); Velora's and KyberSwap's executors, Ekubo's core, a Maverick V2 pool and a 1inch
+  swap contract (swap). 272 tests.
+- docs/decisions.md: two open questions from the run, the recognisable contracts that fit none of the six classes
+  (converters, redemption queues, bridges, MEV bots, Sky's allocator, flash lenders), and the trading bots among
+  the pure suppliers.
+
 ## 0.10.0, 26 Oct 2026
 
 Chunk 10 continues: where withdrawn funds go within the hour (the design's secondary outcome), decided on 24 to 26
