@@ -94,7 +94,7 @@ def test_funds_paid_to_the_owner_are_classed_by_where_the_owner_sent_them(settin
     r = _rows(store)
     w1 = r[(DW.USDC, DW.X, "pure")]
     assert w1["withdrawn"] == pytest.approx(600) and w1["withdrawals"] == 1
-    assert _classes(w1) == _want(lending=135, exchange=250, swap=55, unidentified=100, held=60)
+    assert _classes(w1) == _want(lending=95, same_pool=40, exchange=250, swap=55, unidentified=120, held=40)
     assert _classes(r[(DW.USDC, DW.X, "pure_direct")]) == _classes(w1)
     deposits = D.deposits(store)
     assert deposits == {DW.DEP: "binance", DW.DEP2: "bybit"}                  # not the friend, not Binance's own
@@ -134,7 +134,8 @@ def test_the_month_s_manifest_counts_what_the_rows_do_not_show(settings):
     assert params["stats"] == {"withdrawals": 9, "paid_to_the_owner": 5, "routed": 1, "paid_to_another_address": 1,
                                "paid_as_ether": 2}
     assert params["unidentified_contracts"] == {DW.USDC: [[DW.MYSTERY, 60.0], [DW.ROUTER, 50.0]]}
-    assert params["lending_back_to_the_same_pool"] == {DW.USDC: 40.0}
+    assert "lending_back_to_the_same_pool" not in params and params.get("lending_to_study_markets", {}) == {}
+    assert params["unidentified_to_bots"] == {DW.USDC: pytest.approx(20)}
     assert params["tokens_paid_as_ether"] == {DW.WETH: 1.5} and params["ungrouped_tokens"] == {}
     assert params["month_stats"]["destinations_not_probed"] == 0              # the zero address is no stranger
     assert params["unidentified_to_accounts"] == {DW.USDC: pytest.approx(40 + 100 + 70 + 20)}
@@ -177,17 +178,18 @@ def test_the_destination_checks_pass_and_the_worksheet_is_kept(settings):
     (unknown,) = [v for k, v in tables.items() if k.startswith("Contracts not recognised")]
     assert [u["contract"] for u in unknown] == [DW.MYSTERY, DW.ROUTER]
     (kinds,) = [v for k, v in tables.items() if k.startswith("What the unidentified went to")]
-    assert kinds[-1] == {"market": "all", "unidentified_usd_m": 0.00037, "contracts": f"{110 / 370:.1%}",
-                         "accounts": f"{230 / 370:.1%}", "zero_address": f"{30 / 370:.1%}", "not_probed": "0.0%"}
-    (lend,) = [v for k, v in tables.items() if k.startswith("Lending back")]
-    assert lend == [{"market": "aave_core", "lending_usd_m": 0.000135, "to_the_study_s_markets": "29.6%",
-                     "back_to_the_same_pool": "29.6%"}]
+    assert kinds[-1]["market"] == "all" and kinds[-1]["unidentified_usd_m"] == 0.00039
+    assert {k: kinds[-1][k] for k in ("bots", "contracts", "accounts", "zero_address", "not_probed")} == {
+        "bots": f"{20 / 390:.1%}", "contracts": f"{110 / 390:.1%}", "accounts": f"{230 / 390:.1%}",
+        "zero_address": f"{30 / 390:.1%}", "not_probed": "0.0%"}
+    (lend,) = [v for k, v in tables.items() if k.startswith("Lending to another")]
+    assert lend == [{"market": "aave_core", "lending_usd_m": 0.000095, "to_another_study_pool": "0.0%"}]
     sheet = win.reports_dir / "hand_checks" / Q.WORKSHEET
     with sheet.open(newline="") as fh:
         rows = list(csv.DictReader(fh))
     assert [r["address"] for r in rows] == [DW.DEP, DW.DEP2] and rows[0]["exchange"] == "binance"
     assert rows[0]["address_page"].endswith(f"{DW.DEP}#tokentxns")
-    rows[0]["pattern"], rows[1]["pattern"] = "deposit", "wallet"           # filled in by hand
+    rows[0]["pattern"], rows[1]["pattern"] = "deposit: sweeps each receipt to Binance", "Wallet"   # by hand
     with sheet.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
@@ -197,7 +199,7 @@ def test_the_destination_checks_pass_and_the_worksheet_is_kept(settings):
     (ws,) = [c for c in report["checks"] if c["check"].startswith("the hand check's worksheet")]
     assert ws["detail"] == "kept; 2 of 2 checked (1 deposit, 1 wallet): the pass rule cannot be met"
     with sheet.open(newline="") as fh:
-        assert list(csv.DictReader(fh))[1]["pattern"] == "wallet"          # never overwritten
+        assert list(csv.DictReader(fh))[1]["pattern"] == "Wallet"          # never overwritten
 
 
 def test_the_checks_fail_where_a_window_is_missing(settings):
@@ -235,3 +237,20 @@ def test_a_market_not_yet_live_has_nothing_to_compare(settings, monkeypatch):
     report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
     (part,) = [c for c in report["checks"] if c["check"].startswith("the groups partition")]
     assert part["detail"].endswith("; 1 empty market-months before the market's first in D6_state")
+
+
+def test_converters_count_as_swaps_and_named_contracts_by_kind(settings):
+    from collections import Counter
+
+    lists = D.load_lists(settings)
+    c = D.Classifier.__new__(D.Classifier)
+    c.lists, c.exchange, c.deposit, c.probe, c.counts = lists, {}, {}, {}, Counter()
+    comet, weth, wsteth = "0x" + "c3" * 20, "0x" + "ee" * 20, "0x" + "57" * 20
+    c.pool_of = {comet: ("comet_weth", weth)}
+    psm, lido = "0xa188eec8f81263234da3622a406892f3d630f98c", "0x889edc2edab5f40e902b864ad4d7ade8e412f9b1"
+    assert c(psm, DW.USDC, "aave_core") == "swap" and c(lido, wsteth, "aave_core") == "swap"
+    assert c(DW.BOT, DW.USDC, "aave_core") == "unidentified" and c.kind(DW.BOT, DW.USDC) == "bots"
+    assert c(comet, weth, "comet_weth") == "same_pool" and c(comet, weth, "aave_core") == "lending"
+    assert c(comet, wsteth, "aave_core") == "unidentified" and c.kind(comet, wsteth) == "study_collateral"
+    assert not c.counts                                       # nothing above needed a probe
+

@@ -118,10 +118,15 @@ token transfers tab) and look at its transfers over its life, not only the one f
 
 Fill in, in the CSV or in a copy opened in Excel or Numbers and saved as CSV:
 
-* `pattern`: one of the four words above;
+* `pattern`: one of the four words above, alone or followed by a colon and a note (`deposit`, `deposit: sweeps
+  each receipt to Binance 14`, `other: a bridge`); the report reads the first word;
 * `label_seen`: any public label of the address (Etherscan's name tag, or another explorer's), with the site, or
   `none`; a label is supporting evidence only: the pattern decides;
-* `checked`: the date and your initials.
+* `checked`: the date and your initials (`26 Oct 2026 KD`).
+
+For example, a filled row ends `…,deposit: sweeps each receipt to Binance,Etherscan: Binance Deposit,26 Oct 2026 KD`.
+If you save from Excel or Numbers, keep it as CSV: the report compares the address, exchange, token, block and wallet
+columns with the sample as built, to tell whether the worksheet still matches.
 
 **When it is done.** The check passes if at least 45 of the 50 (90%) read `deposit`; an `unclear` counts against.
 If it fails, the rule is tightened before G1 (for example, an address must pass on what it receives whole, or

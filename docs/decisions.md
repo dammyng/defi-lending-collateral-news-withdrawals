@@ -114,6 +114,9 @@ leaves open or implement it.
 | 26 Oct 2026 | Derived tables: D6 (exchanges' wallets: the lists read) | The exchanges' wallets are read from DefiLlama's CEX adapters (the DefiLlama-Adapters repository, which tracks the wallets exchanges publish; read statically from its files, 83 exchanges on 26 October) and, for the two whose adapters fetch their lists when run, from Binance's and Bybit's own proof-of-reserves files; each file is kept with its SHA-256 and the time it was saved. Exchanges whose adapters fetch their list from elsewhere (Bitstamp) or that publish none (Coinbase) stay unidentified | Completes 25 October's row: one public, citable source covers most exchanges that publish their wallets, and the two largest lists come from the exchanges themselves. The lists are recent: a wallet an exchange retired before it was listed is missing, so `qa destinations` reports the classes by year |
 | 26 Oct 2026 | Derived tables: D6 (destinations: what a contract is) | Lending venues, vaults and DEX pools are recognised by what each contract that received withdrawn funds answers when asked once at the extraction's last block (ERC-4626, aToken, cToken, Comet, Uniswap-type, Curve and DODO interfaces), with the study's own markets from the registries; routers, aggregators, settlement contracts, Morpho Blue and the WETH gateways, which no answer reveals, are named in `config/destinations.yaml`, each with the page it was checked against; `qa destinations` lists the unrecognised contracts that received the most | Answers cover the long tail of pools and vaults without a label set, which could not be redistributed; the short list is checkable line by line |
 | 26 Oct 2026 | Derived tables: D6 (deposit addresses: the hand check's pass rule) | The forwarding rule passes its hand check if at least 45 of the 50 sampled deposit addresses (90%) behave as deposit addresses (tools/hand_checks/README.md); otherwise the rule is tightened and a new sample drawn before G1 | Fixed before the check is made. Passing bounds the share of true deposit addresses above 80% (one-sided 95%, Clopper-Pearson); a rule right for 95% of addresses passes 96% of the time, one right for 90% only 62%, so in effect it asks for about 95%. Exchanges are one class of a secondary outcome |
+| 26 Oct 2026 | Secondary outcome (where withdrawn funds go: back into the same pool, 2a) | A seventh class, `same_pool`: what a wallet puts back within the hour into the pool it withdrew from, in later transactions. `lending` now means another venue, as the design says (another of the study's pools among them) (0.10.2) | In the run of 26 October, 34% of what Aave Core's withdrawals sent to lending venues within the hour went back into the same pool (39% across the Aave-family markets in the trial before the probes); counted as another venue, it would have read as funds moved where they were not |
+| 26 Oct 2026 | Secondary outcome (where withdrawn funds go: recognisable contracts, 3a) | Converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter) and redemption queues (Lido's, Kelp's) count as `swap`: exchanged for another asset. MEV bots, bridges, Sky's own contracts and flash lenders are named in `config/destinations.yaml` (`named:`) and stay `unidentified`, counted by kind in each month's manifest; so is collateral posted to the study's Comets (a token sent to a Comet that is not its base asset is not lent) (0.10.2) | No new classes beyond the seventh: a bridge or a bot is neither another venue, nor an exchange, nor held, but counted apart its share is no longer opaque. Of the 30 contracts not recognised that received the most in the run ($98.6bn), these covered $75bn |
+| 26 Oct 2026 | Secondary outcome (ether after a withdrawal, 1a, reopening 25 October) | Ether paid out for withdrawn WETH (Aave's gateways, Compound's bulker) is followed: the owner's own transactions that send ether within the hour after the withdrawal (BigQuery's `transactions`, with `receipts` for their status), first in, first out as for tokens. Ether a contract owner moves is in no transaction of its own and stays unobserved; that the gateway paid the owner is checked from the endpoint on a sample. Scanned after 1 November, when the free allowance is fresh (0.11.0) | 37% of the WETH withdrawn net of round trips, and 67% of pure suppliers', was paid out as ether: without it the WETH pools' destinations would be mostly unobserved. About 6 GiB a month, 210 GiB in all |
 
 ## Further choices (no change to the design)
 
@@ -541,7 +544,9 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
 * **R14 from BigQuery (chunk 11).** Failed withdrawals through routers (R14) need `traces`, a large table: to be
   dry-run, with the same guards, before choosing. (R12's transfers, the other half of this question, come from
   `token_transfers`: 25 October, first table.)
-* **Ether after a withdrawal (R12).** Answered on 25 October 2026: reported as unobserved (second table). Following
+* **Ether after a withdrawal (R12).** Answered on 26 October 2026 (1a): the owners' own payments of ether within
+  the hour are followed, from BigQuery's `transactions` after 1 November (second table). First answered on 25
+  October: reported as unobserved. Following
   it would need BigQuery's `transactions` (an owner's own payments; about the size of a month's token transfers
   again) or `traces` (contracts' payments too; far more). **Reopened on 26 October (before G1):** the answer
   rested on "about 9% of WETH withdrawn by value", which counted gross withdrawals; flash loans are most of
@@ -550,7 +555,8 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   WETH (one wallet took 266,000 WETH out through Aave's gateway in November 2023 alone): 8.6% of all $649bn
   withdrawn. To decide: keep it unobserved and report WETH's destinations apart, or follow the owners' own
   payments of ether within the hour (`transactions`, one more scan a month).
-* **Recognisable contracts that fit none of the six classes (D6_destinations, before G1).** Of the 30 contracts
+* **Recognisable contracts that fit none of the six classes (D6_destinations).** Answered on 26 October 2026 (3a;
+  second table). Of the 30 contracts
   not recognised that received the most in the run of 26 October ($98.6bn), the venues and swap contracts are
   named in `config/destinations.yaml` (0.10.1). The rest are recognisable but are none of the classes as defined:
   converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter; $5.7bn), redemption queues (Lido's,
@@ -565,7 +571,7 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   themselves. A bot withdraws when an arbitrage opens, which is when prices move: its withdrawals could look like
   runs in shock hours. `pure_direct` leaves out contracts and so most of them; whether the confirmatory sample
   should leave out wallets that fund MEV bots, or label bots in R15, is to be decided before G2.
-* **Back into the same pool (D6_destinations).** The same trial finds 39% of the $63bn sent to lending venues
+* **Back into the same pool (D6_destinations).** Answered on 26 October 2026 (2a; second table). The same trial finds 39% of the $63bn sent to lending venues
   within the hour went back into the pool it was withdrawn from (in later transactions: same-transaction round
   trips are netted out already). It is counted as `lending`, and apart in each month's manifest. To decide
   before G1: a class of its own, so that `lending` means another venue as the design says, or a column beside

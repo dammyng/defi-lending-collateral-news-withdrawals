@@ -1604,16 +1604,18 @@ hour, as D6_outcomes' groups) · key `reserve`, `hour_utc`, `group` · tokens.
 | --- | --- | --- |
 | `market`, `reserve`, `hour_utc`, `group` | string, timestamp[s, UTC] | |
 | `withdrawn` | float64 | The group's withdrawals in the hour, net of same-transaction round trips (as D6_state) |
-| `lending` | float64 | Sent within the hour to another lending venue or a savings rate: a contract of the study's markets (an aToken or a Comet), an aToken, cToken or Comet of the token outside them, a vault of the token (ERC-4626), or a venue in `config/destinations.yaml` (Morpho Blue and its optimizers) |
+| `lending` | float64 | Sent within the hour to another lending venue or a savings rate: another pool of the study's markets (an aToken or a Comet of the token), an aToken, cToken or Comet of the token outside them, a vault of the token (ERC-4626), or a venue in `config/destinations.yaml` (Morpho Blue and its optimizers, Fluid's liquidity layer, Morpho's bundler adapter) |
+| `same_pool` | float64 | Back into the pool it was withdrawn from, in a later transaction within the hour (0.10.2; decided 26 October, 2a: not another venue) |
 | `exchange` | float64 | To an exchange's wallet (R12_exchange_wallets) or a deposit address of one (D6_deposit_addresses) |
-| `swap` | float64 | To a DEX pool of the token (`token0`/`token1` with a factory; Curve's or DODO's tokens) or a router, aggregator or settlement contract in `config/destinations.yaml` |
+| `swap` | float64 | Exchanged for another asset: a DEX pool of the token (`token0`/`token1` with a factory; Curve's or DODO's tokens), or a router, aggregator, executor, settlement contract, converter at par (Spark's USDS–USDC PSM, Sky's DAI–USDS converter) or redemption queue (Lido's, Kelp's) in `config/destinations.yaml` (converters and queues from 0.10.2, 3a) |
 | `held` | float64 | Reached the owner's wallet and was not sent on within the hour |
-| `unidentified` | float64 | To any other address, or kept by an address the withdrawal paid that is none of the above |
+| `unidentified` | float64 | To any other address, or kept by an address the withdrawal paid that is none of the above; the contracts `config/destinations.yaml` names as MEV bots, bridges, Sky's own or flash lenders among them, counted by kind in the manifest (0.10.2, 3a) |
 | `unobserved` | float64 | WETH paid out as ether (a gateway in `config/destinations.yaml`, or the contract the withdrawal was routed through, recognised as nothing, that sent nothing on: ether is not in R12), and withdrawals R12 did not follow |
 | `windows_cut_short` | float64 | The part of `withdrawn` whose window R12 cut short (its transfers beyond the cap are missing, so `held` is overstated there) |
 | `withdrawals` | int64 | |
 
-The classes add up to `withdrawn`. Following a withdrawal (26 October 2026): paid to the owner, its funds are
+The classes (`lending`, `same_pool`, `exchange`, `swap`, `held`, `unidentified`, `unobserved`) add up to
+`withdrawn`. Following a withdrawal (26 October 2026): paid to the owner, its funds are
 followed through the owner's transfers in the hour; paid to another address, through that address's transfers
 later in the transaction first (what it sent the owner is then followed through the owner's transfers after
 that; what it kept is classed by its address; when it sent nothing on, the withdrawal is classed by it). Each
@@ -1626,10 +1628,11 @@ one before and the next), the three tables above, `config/destinations.yaml` and
 `paid_to_the_owner`, `routed`, `paid_to_another_address`, `paid_as_ether`, `receiver_not_searched`,
 `without_window`); `month_stats` (`destinations_not_probed`, `transfers_read`); by token: `ungrouped_tokens`
 (withdrawals of wallets of unknown status, in no group), `lending`, `lending_to_study_markets`,
-`lending_back_to_the_same_pool`, `tokens_paid_to_another_address`, `tokens_paid_as_ether` and the like;
-`unidentified_to_contracts`, `unidentified_to_accounts` (no code, or an EIP-7702 designator),
-`unidentified_to_zero_address` (burns) and `unidentified_to_not_probed` (from 0.10.1, rules 2: what is
-`unidentified`, by kind of address); `unidentified_contracts` (the 20 contracts not recognised that received the
+`tokens_paid_to_another_address`, `tokens_paid_as_ether` and the like; what is `unidentified`, by kind
+(from 0.10.1): `unidentified_to_bots`, `_bridges`, `_sky`, `_flash_lenders` (named in the config, 0.10.2),
+`_study_collateral` (a token sent to one of the study's contracts that is not its pool's: collateral posted to
+a Comet), `_contracts`, `_accounts` (no code, or an EIP-7702 designator), `_zero_address` (burns) and
+`_not_probed`. Rules 3 from 0.10.2 (`same_pool`; the named kinds), 2 from 0.10.1; `unidentified_contracts` (the 20 contracts not recognised that received the
 most of each token, with the tokens).
 
 ## Manifests

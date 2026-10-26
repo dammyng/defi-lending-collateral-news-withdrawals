@@ -5,8 +5,8 @@ round trips (panel.Events.round_trips), are followed for the hour after it throu
 owner's wallet; and, when they were paid to another address, that address's transfers of them later in the same
 transaction), and classed by where they went:
 
-* `lending`: another lending venue or a savings rate: a contract of the study's markets (an aToken or a Comet; what
-  went back to the same pool is counted apart in each month's manifest), an Aave- or Compound-type market outside
+* `lending`: another lending venue or a savings rate: another pool of the study's markets (an aToken or a Comet of
+  the token), an Aave- or Compound-type market outside
   them (an aToken, a cToken or a Comet of the token, by its own answers), a vault of the token (ERC-4626: Morpho's
   vaults, Euler's, Fluid's, sDAI, sUSDS, sUSDe), or a venue named in config/destinations.yaml (Morpho Blue and its
   optimizers);
@@ -14,11 +14,15 @@ transaction), and classed by where they went:
   lists only those that publish their wallets, with Binance's and Bybit's proof-of-reserves files), or a deposit
   address of one: an address that forwarded the token to such a wallet within a day of receiving it (R12's second
   hop; D6_deposit_addresses);
-* `swap`: a DEX pool of the token (a pool that names it as one of its two tokens and the factory that made it, or a
-  Curve or DODO pool that holds it) or a router, aggregator or settlement contract named in the config;
+* `same_pool`: back into the pool it was withdrawn from, in a later transaction (decided 26 October, 2a: not
+  another venue; same-transaction round trips are netted out before);
+* `swap`: exchanged for another asset: a DEX pool of the token (a pool that names it as one of its two tokens and
+  the factory that made it, or a Curve or DODO pool that holds it), a router, aggregator or settlement contract,
+  a converter at par or a redemption queue named in the config (26 October, 3a);
 * `held`: what reached the owner's wallet and was not sent on within the hour;
 * `unidentified`: what went to any other address (the zero address included), or stayed with an address the
-  withdrawal paid that is none of the above;
+  withdrawal paid that is none of the above. Contracts the config names as MEV bots, bridges, Sky's own or flash
+  lenders stay here (26 October, 3a), counted by kind in each month's manifest with the rest by kind of address;
 * `unobserved`: WETH paid out as ether by a gateway, one named in the config or the contract the withdrawal was
   routed through when it sent nothing on in the transaction (decided 25 October): ether is not in R12; and the
   few withdrawals R12 did not follow (no window; paid elsewhere in a transaction whose index R12 lacked), counted in
@@ -82,8 +86,9 @@ DEPOSITS_FILE = ("derived", "D6_deposit_addresses.parquet")
 D6_DESTINATIONS = "derived/D6_destinations"
 LISTS = "destinations.yaml"            # in the config folder
 REFERENCE = "reference"                # in the data folder: the exchanges' files
-RULES = 2                              # 2 (0.10.1): the unidentified split by kind of address in the manifests
-CLASSES = ("lending", "exchange", "swap", "held", "unidentified", "unobserved")
+RULES = 3   # 2 (0.10.1): the unidentified split by kind of address; 3 (0.10.2): `same_pool`, the named kinds
+CLASSES = ("lending", "same_pool", "exchange", "swap", "held", "unidentified", "unobserved")
+NAMED = ("bots", "bridges", "sky", "flash_lenders")   # recognised, yet none of the classes: within unidentified
 UNKNOWN_LISTED = 20                    # contracts not recognised, listed per token in each month's manifest
 GROUPS = P.GROUPS
 PARTITION = ("pure", "levered", "sky", "treasury")   # the groups that partition the wallets of known status
@@ -139,25 +144,41 @@ def _sha256(path: Path) -> str:
 
 # ---------------------------------------------------------------------------- the lists (config/destinations.yaml)
 
+def _entries(path: Path, where: str, items) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for i, e in enumerate(items or []):
+        a = str(e.get("address", "")).lower()
+        if not ADDRESS.fullmatch(a) or not e.get("name") or not e.get("source"):
+            raise SystemExit(f"{path}: {where}[{i}] needs an address, a name and a source")
+        if a in out:
+            raise SystemExit(f"{path}: {where} lists {a} twice")
+        out[a] = str(e["name"])
+    return out
+
+
 def load_lists(settings) -> dict[str, dict[str, str]]:
-    """{kind: {address: name}} for kind lending, swap, gateways, each entry with its source (checked)."""
+    """{list: {address: name}} for lending, swap and gateways, and `named`: {address: kind} for the contracts
+    recognised as one of NAMED (bots, bridges, sky, flash lenders), which stay unidentified but are counted by
+    kind; every entry with its source (checked)."""
     path = Path(settings.config_dir) / LISTS
     if not path.is_file():
         raise SystemExit(f"{path} is missing")
     raw = yaml.safe_load(path.read_text()) or {}
-    out: dict[str, dict[str, str]] = {}
-    for kind in ("lending", "swap", "gateways"):
-        out[kind] = {}
-        for i, e in enumerate(raw.get(kind) or []):
-            a = str(e.get("address", "")).lower()
-            if not ADDRESS.fullmatch(a) or not e.get("name") or not e.get("source"):
-                raise SystemExit(f"{path}: {kind}[{i}] needs an address, a name and a source")
-            if a in out[kind]:
-                raise SystemExit(f"{path}: {kind} lists {a} twice")
-            out[kind][a] = str(e["name"])
-    clash = set(out["lending"]) & set(out["swap"])
-    if clash:
-        raise SystemExit(f"{path}: listed as both lending and swap: {sorted(clash)[:3]}")
+    out: dict[str, dict[str, str]] = {k: _entries(path, k, raw.get(k)) for k in ("lending", "swap", "gateways")}
+    named = raw.get("named") or {}
+    unknown = set(named) - set(NAMED)
+    if unknown:
+        raise SystemExit(f"{path}: named has kinds {sorted(unknown)}; the kinds are {', '.join(NAMED)}")
+    out["named"] = {}
+    for kind in NAMED:
+        for a in _entries(path, f"named.{kind}", named.get(kind)):
+            if a in out["named"]:
+                raise SystemExit(f"{path}: named lists {a} twice")
+            out["named"][a] = kind
+    for x, y in (("lending", "swap"), ("lending", "named"), ("swap", "named"), ("gateways", "named")):
+        clash = set(out[x]) & set(out[y])
+        if clash:
+            raise SystemExit(f"{path}: listed as both {x} and {y}: {sorted(clash)[:3]}")
     return out
 
 
@@ -618,16 +639,24 @@ class Classifier:
         self.probe = probes(store)
         self.counts: Counter = Counter()
 
-    def __call__(self, address: str, token: str) -> str:
+    def __call__(self, address: str, token: str, market: str | None = None) -> str:
+        """The class of `token` sent to `address`, withdrawn from `market`'s pool of the token."""
         a = address
         if a == ZERO:
             return "unidentified"              # a burn (a repayment or a redemption): never probed, not unknown
-        if a in self.pool_of or a in self.lists["lending"]:
+        pool = self.pool_of.get(a)
+        if pool is not None:
+            if pool == (market, token):
+                return "same_pool"             # back into the pool it came from (decided 26 October, 2a)
+            return "lending" if pool[1] == token else "unidentified"   # else collateral posted to a Comet
+        if a in self.lists["lending"]:
             return "lending"
         if a in self.exchange or a in self.deposit:
             return "exchange"
         if a in self.lists["swap"]:
             return "swap"
+        if a in self.lists.get("named", {}):
+            return "unidentified"              # a bot, a bridge, Sky's or a flash lender: counted by kind
         r = self.probe.get(a)
         if r is not None:
             if token in (r["asset"], r["underlying"], r["base_token"]):
@@ -641,9 +670,15 @@ class Classifier:
     def is_contract(self, address: str) -> bool:
         return (self.probe.get(address) or {}).get("code") == "contract"
 
-    def kind(self, address: str) -> str:
-        """What an address is, for the unidentified: the zero address, a contract, an account (no code, or an
-        EIP-7702 designator), or not known (not probed, or its probe failed)."""
+    def kind(self, address: str, token: str | None = None) -> str:
+        """What an address is, for the unidentified: one of NAMED (config/destinations.yaml), a contract of the
+        study's markets sent another token than its pool's (`study_collateral`: collateral posted to a Comet), the
+        zero address, a contract, an account (no code, or an EIP-7702 designator), or not known (not probed, or its
+        probe failed)."""
+        if address in self.lists.get("named", {}):
+            return self.lists["named"][address]
+        if address in self.pool_of and self.pool_of[address][1] != token:
+            return "study_collateral"
         if address == ZERO:
             return "zero_address"
         code = (self.probe.get(address) or {}).get("code")
@@ -655,7 +690,8 @@ class Classifier:
         if receiver in self.lists["gateways"]:
             return True
         if routed_via and receiver == routed_via:
-            return self.is_contract(receiver) and self(receiver, token) == "unidentified"
+            return (self.is_contract(receiver) and receiver not in self.lists.get("named", {})
+                    and self(receiver, token) == "unidentified")
         return False
 
 
@@ -869,17 +905,15 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
         amounts_c = dict.fromkeys(CLASSES, 0.0)
         amounts_c["held"], amounts_c["unobserved"] = held, unobserved
         for to, v in parts.items():
-            c = classify(to, token)
+            c = classify(to, token, mk)
             amounts_c[c] += v
             if c == "unidentified":
-                kind = classify.kind(to)
+                kind = classify.kind(to, token)
                 tallies[mk][f"unidentified_to_{kind}"][token] += v
                 if kind == "contracts":
                     unknown[(mk, token, to)] += v
-            if to in classify.pool_of:
-                tallies[mk]["lending_to_study_markets"][token] += v
-                if classify.pool_of[to] == (mk, token):
-                    tallies[mk]["lending_back_to_the_same_pool"][token] += v
+            elif c == "lending" and to in classify.pool_of:
+                tallies[mk]["lending_to_study_markets"][token] += v       # another of the study's pools
         tallies[mk]["lending"][token] += amounts_c["lending"]
         if how not in ("paid_to_the_owner", "routed"):
             tallies[mk][f"tokens_{how}"][token] += tokens

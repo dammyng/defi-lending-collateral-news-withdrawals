@@ -5,10 +5,10 @@ more withdrawals in D1, R12's windows, transfers and forwards written by hand, t
 The withdrawals (net of round trips; panel_world's, and those added here), and where their funds go:
 
 * W1, P1 600 USDC at X (paid to P1), sent on within the hour: 150 to Binance's wallet, 100 to DEP (a deposit
-  address of Binance: it forwards to that wallet), 50 to Morpho Blue, 40 to Aave Core's aUSDC (the same pool),
-  30 to an ERC-4626 vault of USDC, 15 to a cToken of USDC (lending: 135); 20 to a Uniswap-type pool, 10 to a Curve
-  pool, 25 to CoW Protocol (swap: 55); 60 to a contract that answers nothing and 40 to a friend (unidentified:
-  100); 60 held;
+  address of Binance: it forwards to that wallet), 50 to Morpho Blue, 30 to an ERC-4626 vault of USDC, 15 to a
+  cToken of USDC (lending: 95); 40 back to Aave Core's aUSDC (same_pool); 20 to a Uniswap-type pool, 10 to a Curve
+  pool, 25 to CoW Protocol (swap: 55); 60 to a contract that answers nothing, 40 to a friend and 20 to an MEV bot
+  the config names (unidentified: 120); 40 held;
 * W2, L1 1,000 USDC at X + 1 h, paid to ROUTER, which sends 300 to the pool and 650 back to L1 and keeps 50; L1
   then sends 400 to Bybit's wallet and 100 to the friend (and, before the router paid it, 30 of its own funds to
   the friend, which do not count): swap 300, exchange 400, unidentified 150 (the friend 100, the router 50), held
@@ -72,6 +72,7 @@ VAULT, UNIPOOL, CURVE, CTOKEN, MYSTERY, ROUTER, ROUTER2 = (addr(f"dest-{k}") for
 FRIEND, FACTORY, COMPTROLLER, DAI, USDT = (addr(f"dest-{k}") for k in ("friend", "factory", "comptroller", "dai",
                                                                      "usdt"))
 ZERO = "0x" + "00" * 20
+BOT = "0x000000000035b5e5ad9019092c665357240f594e"         # named in config/destinations.yaml: bots
 CONTRACTS = (VAULT, UNIPOOL, CURVE, CTOKEN, MYSTERY, ROUTER, ROUTER2, COW, MORPHO, GATEWAY, A_USDC)
 SEP_LAST = OCT - HOUR
 
@@ -287,7 +288,7 @@ def write_r12(store, logs: dict[str, int]) -> dict[str, Wd]:
     w1, w2 = ws["W1"], ws["W2"]
     tr = [_transfer(w1, "owner", X, 20 + i, o, P1, to, v) for i, (to, v) in enumerate(
         [(BIN_HOT, 150), (DEP, 100), (MORPHO, 50), (A_USDC, 40), (VAULT, 30), (UNIPOOL, 20), (CURVE, 10), (COW, 25),
-         (CTOKEN, 15), (MYSTERY, 60), (FRIEND, 40)])]
+         (CTOKEN, 15), (MYSTERY, 60), (FRIEND, 40), (BOT, 20)])]
     tr += [_transfer(w2, "receiver", X + HOUR, 10, 101, ROUTER, UNIPOOL, 300),
            _transfer(w2, "receiver", X + HOUR, 10, 102, ROUTER, L1, 650),
            _transfer(w2, "owner", X + HOUR, 10, 100, L1, FRIEND, 30),             # before the router paid L1

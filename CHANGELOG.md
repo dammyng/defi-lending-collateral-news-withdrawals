@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.10.2, 26 Oct 2026
+
+Decisions 2a and 3a of 26 October (docs/decisions.md, second table).
+
+- D6_destinations gains a seventh class, `same_pool`: what went back within the hour into the pool it was
+  withdrawn from. `lending` now means another venue (another of the study's pools among them).
+- `config/destinations.yaml`: converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter) and
+  redemption queues (Lido's, Kelp's) count as `swap`; a new `named:` section names MEV bots (nine), bridges
+  (USDT0, Ethena's USDe bridge, Plasma's vault), Sky's AllocatorBuffer and flash lenders, which stay
+  `unidentified` and are counted by kind in each month's manifest, with collateral posted to the study's Comets.
+- `qa destinations`: the unidentified by kind, the named kinds first; the hand check's `pattern` read by its
+  first word, so a note may follow (`deposit: sweeps to Binance 14`). Rules 3: every month is rebuilt, offline.
+  273 tests.
+
 ## 0.10.1, 26 Oct 2026
 
 After the first full run of chunk 10 on the Mac's data (26 October).

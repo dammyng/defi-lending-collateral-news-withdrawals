@@ -46,6 +46,11 @@ swap:
   - {address: "0x6e4141d33021b52c91c28608403db4a0ffb50ec6", name: "KyberSwap: Aggregator Executor", source: "Etherscan address page (name tag): https://etherscan.io/address/0x6e4141d33021b52c91c28608403db4a0ffb50ec6"}
   - {address: "0x31373595f40ea48a7aab6cbcb0d377c6066e2dca", name: "Maverick V2 pool of USDC and USDT (its interface, tokenA and tokenB, is not Uniswap's)", source: "Etherscan address page (created by Maverick V2: Factory): https://etherscan.io/address/0x31373595f40ea48a7aab6cbcb0d377c6066e2dca"}
   - {address: "0xe37e799d5077682fa0a244d46e5649f71457bd09", name: "1inch swap contract (Algebra and Uniswap v3 swaps)", source: "Etherscan address page (created by 1inch: Deployer 5, funded by Aggregation Router V5): https://etherscan.io/address/0xe37e799d5077682fa0a244d46e5649f71457bd09"}
+  # converters at par and redemption queues: exchanged for another asset (decided 26 October 2026, 3a)
+  - {address: "0xa188eec8f81263234da3622a406892f3d630f98c", name: "Spark: Usds Psm Wrapper (USDC and USDS at par)", source: "Etherscan address page (name tag, verified UsdsPsmWrapper): https://etherscan.io/address/0xa188eec8f81263234da3622a406892f3d630f98c"}
+  - {address: "0x3225737a9bbb6473cb4a45b7244aca2befdb276a", name: "Sky: DaiUsds (DAI and USDS at par)", source: "Etherscan address page (verified DaiUsds, created by Sky: Deployer): https://etherscan.io/address/0x3225737a9bbb6473cb4a45b7244aca2befdb276a#code"}
+  - {address: "0x889edc2edab5f40e902b864ad4d7ade8e412f9b1", name: "Lido: Withdrawal Queue (stETH and wstETH redeemed for ether)", source: "Etherscan address page (name tag): https://etherscan.io/address/0x889edc2edab5f40e902b864ad4d7ade8e412f9b1"}
+  - {address: "0x62de59c08eb5dae4b7e6f7a8cad3006d6965ec16", name: "Kelp DAO: Withdrawal (rsETH redeemed)", source: "Etherscan address page (name tag): https://etherscan.io/address/0x62de59c08eb5dae4b7e6f7a8cad3006d6965ec16"}
 
 # Contracts that pay withdrawn WETH out as ether: what they pay is unobserved (ether is not in R12).
 gateways:
@@ -57,3 +62,27 @@ gateways:
   - {address: "0x0b8c700917a6991fea7198ddfc80bc8962b5055d", name: "Aave: Wrapped Token Gateway 2 (WrappedTokenGatewayV3)", source: "Etherscan address page: https://etherscan.io/address/0x0b8c700917a6991fea7198ddfc80bc8962b5055d"}
   - {address: "0xbd7d6a9ad7865463de44b05f04559f65e3b11704", name: "Spark Protocol: WrappedTokenGatewayV3", source: "Etherscan address page: https://etherscan.io/address/0xbd7d6a9ad7865463de44b05f04559f65e3b11704"}
   - {address: "0xa397a8c2086c554b531c02e29f3291c9704b00c7", name: "Compound: WETH Bulker (MainnetBulker)", source: "Etherscan address page: https://etherscan.io/address/0xa397a8c2086c554b531c02e29f3291c9704b00c7"}
+
+# Recognised, yet none of the classes (decided 26 October 2026, 3a): what is sent to them stays `unidentified`, and
+# each month's manifest counts it by kind. From the run of 26 October, `qa destinations`' list of contracts not
+# recognised.
+named:
+  bots:
+    - {address: "0x000000000035b5e5ad9019092c665357240f594e", name: "MEV Bot: 0x000...94e", source: "Etherscan address page (name tag, label MEV Bot): https://etherscan.io/address/0x000000000035b5e5ad9019092c665357240f594e"}
+    - {address: "0xe8c060f8052e07423f71d445277c61ac5138a2e5", name: "MEV Bot: 0xE8c...2e5", source: "Etherscan address page (name tag, label MEV Bot): https://etherscan.io/address/0xe8c060f8052e07423f71d445277c61ac5138a2e5"}
+    - {address: "0x00000000003b3cc22af3ae1eac0440bcee416b40", name: "MEV Bot: 0x000...B40", source: "Etherscan address page (name tag, label MEV Bot): https://etherscan.io/address/0x00000000003b3cc22af3ae1eac0440bcee416b40"}
+    - {address: "0x01fdc48ba0903bb1ae7c517c9287d88ea236f8e1", name: "MEV Bot: 0x01FDc4...36f8E1", source: "Etherscan address page (name tag, label MEV Bot): https://etherscan.io/address/0x01fdc48ba0903bb1ae7c517c9287d88ea236f8e1"}
+    - {address: "0x1f2f10d1c40777ae1da742455c65828ff36df387", name: "jaredfromsubway: MEV Bot 2", source: "Etherscan address page (name tag, label MEV Bot): https://etherscan.io/address/0x1f2f10d1c40777ae1da742455c65828ff36df387"}
+    - {address: "0xa8c1c98aaf99a5dfc907d61b892b2ad624901185", name: "MEV Bot", source: "Etherscan address page (name tag, label MEV Bot): https://etherscan.io/address/0xa8c1c98aaf99a5dfc907d61b892b2ad624901185"}
+    - {address: "0x5814fc20f0e09114503569ed6b27a4a86c9f8de4", name: "unlabelled bot contract (created by the creator of MEV Bot 0x000...94e)", source: "Etherscan address page (creator 0x3376EBC8...8b2ED581e): https://etherscan.io/address/0x5814fc20f0e09114503569ed6b27a4a86c9f8de4"}
+    - {address: "0x555f240e556788e65306754a0ba6e7a76c2ab59e", name: "unlabelled contract that looks like a bot (transfers with MEV builders)", source: "Etherscan address page: https://etherscan.io/address/0x555f240e556788e65306754a0ba6e7a76c2ab59e"}
+    - {address: "0x45e9b04942176a513b22acc1ced75c34d2fd9215", name: "unlabelled contract that looks like a bot (payments from block builders)", source: "Etherscan address page: https://etherscan.io/address/0x45e9b04942176a513b22acc1ced75c34d2fd9215"}
+  bridges:
+    - {address: "0x6c96de32cea08842dcc4058c14d3aaad7fa41dee", name: "USDT0: OAdapterUpgradeable (USDT to other chains, LayerZero)", source: "Etherscan address page (name tag): https://etherscan.io/address/0x6c96de32cea08842dcc4058c14d3aaad7fa41dee"}
+    - {address: "0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34", name: "Ethena: USDe Bridge (USDeOFTAdapter)", source: "Etherscan address page (name tag): https://etherscan.io/address/0x5d3a1ff2b6bab83b63cd9ad0787074081a52ef34"}
+    - {address: "0xd1074e0ae85610ddba0147e29ebe0d8e5873a000", name: "Plasma: USD Vault (deposits for the Plasma chain)", source: "Etherscan address page (name tag, verified BoringVault): https://etherscan.io/address/0xd1074e0ae85610ddba0147e29ebe0d8e5873a000"}
+  sky:
+    - {address: "0xc395d150e71378b47a1b8e9de0c1a83b75a08324", name: "Sky: AllocatorBuffer (Sky's allocation system)", source: "Etherscan address page (verified AllocatorBuffer): https://etherscan.io/address/0xc395d150e71378b47a1b8e9de0c1a83b75a08324"}
+  flash_lenders:
+    - {address: "0x352423e2fa5d5c99343d371c9e3bc56c87723cc7", name: "Instadapp: InstaFluidFlashAggregatorProxy", source: "Etherscan address page (verified InstaFluidFlashAggregatorProxy): https://etherscan.io/address/0x352423e2fa5d5c99343d371c9e3bc56c87723cc7"}
+    - {address: "0xebe12d858e55ddc5fc5a8153dc3e117824fbf5d2", name: "StakeWise: OsTokenFlashLoans", source: "Etherscan address page (verified OsTokenFlashLoans, created by StakeWise: Deployer 1): https://etherscan.io/address/0xebe12d858e55ddc5fc5a8153dc3e117824fbf5d2"}

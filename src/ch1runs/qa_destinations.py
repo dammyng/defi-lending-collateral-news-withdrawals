@@ -53,7 +53,7 @@ PATTERNS = ("deposit", "wallet", "other", "unclear")
 PASS_SHARE = 0.9              # of the sample read `deposit` (45 of 50): the hand check's pass rule
 LISTED = 25
 ETHERSCAN = "https://etherscan.io/address/"
-UNIDENTIFIED_KINDS = ("contracts", "accounts", "zero_address", "not_probed")
+UNIDENTIFIED_KINDS = (*D.NAMED, "study_collateral", "contracts", "accounts", "zero_address", "not_probed")
 HOWS = ("paid_to_the_owner", "routed", "paid_to_another_address", "paid_as_ether", "receiver_not_searched",
         "without_window")
 _ADDRESS = re.compile(r"0x[0-9a-f]{40}")
@@ -115,6 +115,12 @@ def worksheet_rows(store, hour_index, symbol: dict[str, str]) -> list[dict[str, 
     return out
 
 
+def _pattern(text: str | None) -> str:
+    """The word a `pattern` cell starts with (`deposit`, or `deposit: sweeps to Binance 14`); `blank` if none."""
+    m = re.match(r"\s*([A-Za-z]+)", text or "")
+    return m.group(1).lower() if m else "blank"
+
+
 def _write_rows(path, rows: list[dict]) -> None:
     with path.open("w", newline="") as fh:
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
@@ -135,7 +141,7 @@ def keep_worksheet(path, rows: list[dict]) -> str:
         got = list(csv.DictReader(fh))
     kept = [tuple((r.get(k) or "").strip() for k in WORKSHEET_KEYS) for r in got]
     now = [tuple(str(r.get(k) if r.get(k) is not None else "").strip() for k in WORKSHEET_KEYS) for r in rows]
-    filled = Counter((r.get("pattern") or "").strip().lower() or "blank" for r in got)
+    filled = Counter(_pattern(r.get("pattern")) for r in got)
     done = len(got) - filled.get("blank", 0)
     tally = ", ".join(f"{filled[p]} {p}" for p in (*PATTERNS, "blank") if filled.get(p)) or "none"
     need = math.ceil(PASS_SHARE * len(got) - 1e-9)
@@ -340,7 +346,7 @@ def qa_destinations(settings, store, hour_index) -> bool:
                     u = unknown[(mk, tok, contract)]
                     u["usd"] += v * pr_ if np.isfinite(pr_) else 0.0
                     u["months"] += 1
-            for name in ("lending", "lending_to_study_markets", "lending_back_to_the_same_pool"):
+            for name in ("lending", "lending_to_study_markets"):
                 for tok, v in params.get(name, {}).items():
                     pr_ = mean_price.get(tok, float("nan"))
                     if np.isfinite(pr_):
@@ -425,16 +431,17 @@ def qa_destinations(settings, store, hour_index) -> bool:
         {"market": mk, "pool": symbol.get(tok, tok), "contract": contract, "usd_m": _m(c["usd"]),
          "months": int(c["months"]), "page": f"{ETHERSCAN}{contract}"}
         for (mk, tok, contract), c in sorted(unknown.items(), key=lambda kv: -kv[1]["usd"])[:LISTED]]
-    tables["What the unidentified went to, all withdrawals (dollars at the month's mean price): contracts can be "
-           "named in config/destinations.yaml; accounts are wallets (of other users, of the same owner, or deposit "
-           "addresses of exchanges that publish no list); the zero address is burns"] = [
+    tables["What the unidentified went to, all withdrawals (dollars at the month's mean price): bots, bridges, Sky's "
+           "and flash lenders as named in config/destinations.yaml; collateral posted to the study's Comets; other "
+           "contracts, which can be named there; accounts, wallets (of other users, of the same owner, or deposit "
+           "addresses of exchanges that publish no list); the zero address, burns"] = [
         {"market": mk, "unidentified_usd_m": _m(sum(c.values())),
          **{k: _share(c[k], sum(c.values())) for k in UNIDENTIFIED_KINDS}}
         for mk, c in sorted(kinds.items(), key=lambda kv: (kv[0] == "all", kv[0]))]
-    tables["Lending back to the study's own markets (dollars at the month's mean price)"] = [
+    tables["Lending to another of the study's pools (dollars at the month's mean price; what went back to the same "
+           "pool is the class `same_pool`)"] = [
         {"market": mk, "lending_usd_m": _m(c["lending"]),
-         "to_the_study_s_markets": _share(c["lending_to_study_markets"], c["lending"]),
-         "back_to_the_same_pool": _share(c["lending_back_to_the_same_pool"], c["lending"])}
+         "to_another_study_pool": _share(c["lending_to_study_markets"], c["lending"])}
         for mk, c in sorted(lend.items())]
     return _write(settings, "chunk10_destinations", "Chunk 10: where withdrawn funds go (D6_destinations)", checks,
                   tables)
