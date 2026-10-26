@@ -697,8 +697,9 @@ goes to OSF:
    ([OSF Support](https://help.osf.io/article/555-add-ons-storage-api-integration-faq-s), checked 7 October
    2026). If the data exceed the cap, deposit them in a data repository (the university's or a general one) and
    link the deposit from OSF. Raw logs in `source/` can be left out: the code rebuilds them, and the manifests of
-   the decoded tables record their SHA-256. Whether Binance's and Coinbase's terms allow R10 itself to be
-   redistributed is to be checked first (docs/decisions.md, open questions).
+   the decoded tables record their SHA-256. R10 goes in too (decided on 26 October 2026); Binance's and
+   Coinbase's terms are to be read again then, and Coinbase asked for its consent (docs/decisions.md, open
+   questions).
 4. **Design.** The design document exported to PDF, with its deviations log, and `docs/decisions.md`.
 5. **Instructions.** This README's quick start and run order, the lock files, and the commands that rebuild each
    table from the endpoint and BigQuery.

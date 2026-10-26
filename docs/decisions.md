@@ -623,14 +623,20 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   sits far above the market), is a design decision to take before G2, by a rule stated in the design rather
   than read off this listing. Answered on 25 October 2026 by the rule in the second table (oracle divergence),
   applied when D5 is built (chunk 9); until then `config/episodes.yaml` keeps the design's dates.
-* **Exchange prices in the deposit (R10).** Binance's public data and Coinbase's market data are free to
-  download, but their terms of use may not allow redistribution. The code rebuilds R10 from the sources,
-  and the manifests record each Binance file's SHA-256; whether R10 itself is deposited is to check against
-  both exchanges' terms before gate G1.
+* **Exchange prices in the deposit (R10).** Answered on 26 October 2026 (the author's decision, (c)): everything
+  is deposited, R10 included, at the end of the work (in about 18 months), as the university allows. The
+  exchanges' own terms, read on 26 October, ask more: Binance Vision licenses its data under CC BY-NC-SA 4.0,
+  with terms that bar hosting the datasets themselves and ask that derived works carry the attribution and the
+  same licence ([terms](https://data.binance.vision/Binance_Vision-Terms_of_Use.pdf)); Coinbase's market-data
+  terms allow personal and research use and require its prior written consent to redistribute or display the
+  data or work derived from it ([terms](https://www.coinbase.com/legal/market_data)). Both are to be read again
+  at the deposit, and Coinbase asked for its consent then. The code rebuilds R10 from the sources, and the
+  manifests record each Binance file's SHA-256.
 * **Hours of cover where most hours have no withdrawal (before G2).** The design's hours of cover divide spare cash by the
   median hourly withdrawal of the 90 days before. Where fewer than half of those hours have a withdrawal the median
   is zero and the variable is empty: in November 2023 (the trial), in every hour of 23 of Aave Core's 25 pools,
   all but USDC and WETH (DAI and USDT among them). The mean hourly withdrawal, or the median of the hours with
   one, would define it everywhere; to decide before the moderators are used (G2).
 * **Licence for the data.** CC BY 4.0 is suggested for the deposited data and documentation; to confirm
-  with the supervisors and the university's research data policy.
+  with the supervisors and the university's research data policy. Binance's data come under CC BY-NC-SA 4.0,
+  whose share-alike terms would reach the tables built from them (exchange prices, above).
