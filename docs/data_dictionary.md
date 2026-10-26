@@ -1459,12 +1459,13 @@ One row per pool and hour · key `reserve`, `hour_utc`. State at the hour's star
 | `pure_count`, `pure_direct_count`, `all_count` | int64 | | Wallets holding $1 or more |
 | `pure_top10`, `coverage_shortfall` | float64 | tokens, share | The ten largest pure balances, and their sum ÷ `spare_cash` (H1-S) |
 | `intermediated_share` | float64 | share | Vaults, other contracts, treasuries and Sky's accounts ÷ all supply |
-| `hours_of_cover` | float64 | hours | `spare_cash` ÷ the median hourly withdrawal of the 90 days before |
+| `hours_of_cover` | float64 | hours | `spare_cash` ÷ the median hourly withdrawal (net of round trips) of the 90 days before; empty where that median is zero |
 | `unknown_status_wallets` | int64 | | Wallets holding a balance without a D3 status (expected zero) |
-| `withdrawn`, `deposited`, `borrowed`, `repaid` | float64 | tokens | Amounts in the hour, all wallets |
+| `withdrawn`, `deposited`, `borrowed`, `repaid` | float64 | tokens | Amounts in the hour, all wallets; withdrawals and deposits net of same-transaction round trips (from rules 3, 0.9.0) |
+| `withdrawn_round_trips` | float64 | tokens | What was withdrawn and deposited back by the same wallet in the same pool and transaction in the hour, left out of `withdrawn` and `deposited` |
 | `liquidated_debt`, `liquidated_collateral`, `deficit_created` | float64 | tokens | Debt repaid and collateral seized in liquidations, deficits recorded (Compound v3: zeros for collateral) |
 | `du_borrow`, `du_supply` | float64 | share | The change in utilisation over the hour from borrowing and from supply |
-| `withdrawals`, `liquidations` | int64 | | Counts in the hour |
+| `withdrawals`, `liquidations` | int64 | | Counts in the hour (withdrawals: those not wholly undone in their transaction) |
 
 Groups, for each wallet at the hour's start (D3 and its R15 type): `sky` (Sky's direct deposit modules and the
 Spark Liquidity Layer), `treasury`; of the rest, `pure` (no debt of $1 or more in the 24 hours before: A4),
@@ -1480,12 +1481,13 @@ One row per pool, hour and group, for the wallets in the group at the start of h
 | --- | --- | --- | --- |
 | `group` | string | | `pure`, `pure_strict`, `pure_direct`, `levered`, `sky`, `treasury` |
 | `balance`, `count` | float64, int64 | tokens | The group's balance and wallets ($1 or more) at the hour's start, as in D6_state |
-| `outflow_1h`, `_6h`, `_24h`, `_72h`, `_168h` | float64 | share | Their withdrawals in hours t + 1 to t + h, each wallet's counted up to its balance at the start of hour t, ÷ their balance then (levered wallets' net of repayments the same wallet makes in the same transaction in the same market) |
+| `outflow_1h`, `_6h`, `_24h`, `_72h`, `_168h` | float64 | share | Their withdrawals in hours t + 1 to t + h, each net of what the same wallet deposits back in the same pool and transaction and counted up to its balance at the start of hour t, ÷ their balance then (levered wallets' also net of repayments the same wallet makes in the same transaction in the same market) |
 | `outflow_24h_uncapped` | float64 | share | The 24-hour outflow without the cap |
 | `exit_share_24h` | float64 | share | The share of the group's wallets holding $1 or more that withdraw at least half their balance within 24 hours |
 | `net_flow_24h` | float64 | share | Deposits less withdrawals in hours t + 1 to t + 24 by the wallets in the group at the start of each flow's hour, ÷ the group's balance at the start of hour t |
 | `outflow_over_spare_24h` | float64 | share | The capped 24-hour withdrawals ÷ `spare_cash` at the start of hour t |
 | `exits_by_borrowing_24h` | float64 | share | Aave-family pools, pure suppliers using the pool's asset as collateral: what they borrow in the market in hours t + 1 to t + 24, at most their balance, ÷ the pure balance |
+| `outflow_24h_from_bar` | list<float64> (12) | share | The design's 5-minute timing check: element k counts the withdrawals from the k-th 5-minute bar of hour t (0 is :00 to :04) to the end of hour t + 24, each wallet's net of round trips and up to its balance at the start of hour t, ÷ the group's balance then; never rising with k, the last at least `outflow_24h`. A withdrawal is placed in its bar by its block's time (R13; bar 0 where R13 lacks the block). Empty where `outflow_24h` is. The analysis takes the bar of D6_shocks' `adverse_bar` |
 
 A window that runs past the data's last hour is empty, as is an outflow where the group held nothing.
 
@@ -1526,8 +1528,8 @@ pilot for pools listed before it began, else in the first 90 days after listing.
 
 Built by `ch1runs panel` (D6_state, D6_outcomes and, for all markets and months, D6_pools) and `ch1runs
 shocks` (D6_shocks) from D1, D1_comet_debt, D2 (the month and the one before: a month's first hour is the end of
-the month before), D3, D4, D5, R04 to R09, R12, R18 and the registries. Manifest `params`: D6_state and
-D6_outcomes `market`, `month`, `digest`, `rules` (2 from 0.8.0), `horizons`, `cover_hours`,
+the month before), D3, D4, D5, R04 to R09, R12, R13 (the blocks' times, from 0.9.0), R18 and the registries. Manifest `params`: D6_state and
+D6_outcomes `market`, `month`, `digest`, `rules` (3 from 0.9.0: round trips netted, the 5-minute timing; 2 from 0.8.0), `horizons`, `cover_hours`,
 `count_floor_usd`, `exit_share`, `groups`, `pools`, `rows`, `outcome_rows`, `stats`; D6_shocks `market`,
 `month`, `digest`, `rules`, `unpriced_limit`, `timed_floor`, `rows`, `stats`; D6_pools `rules`,
 `min_supply_usd`, `lending_median_utilisation`, `low_p90_utilisation`, `measure_days`,

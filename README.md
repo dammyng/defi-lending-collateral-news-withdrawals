@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.8.3 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
-253 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.9.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
+256 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -27,7 +27,9 @@ near-liquidation debt D4, and the pool × hour panel D6, its shocks (S1, S2) in 
 Tried on the Mac's data on 25 October 2026, every check passes, the design's spare-cash, index and
 published-figure checks among them (Aave Core's available liquidity of $9.77bn and $5.75bn on 18 and 19 April
 2026 matched within 0.3%); 0.8.1 applies the decisions taken on those results (S2 the design's band, the pool
-rules). Chunks 10 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+rules). 0.9.0 begins chunk 10: withdrawals net of same-transaction round trips (flash loans run through the
+pools) in every outcome, and the design's 5-minute timing outcome. Chunks 10 to 12 are planned in
+[docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -615,7 +617,7 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 | 8 | every month of every market's D2 built from its current inputs, each starting where the last ended, without problems; the positions open at each month's end equal to the ledger's balances, wallet by wallet, exactly; Compound v3 collateral adding up to R07's totals at every hour (but for the market's own, 2022) and debt within 10^-5 of R07's total borrow base; D3 built from its current inputs, its flags consistent; from the endpoint, 30 Aave-family wallets and 20 Compound v3 accounts as D2 has them at month ends, and the pure-supplier status both ways on 100 wallet-hours |
 | 9, D5 | every month current and complete; the episodes current; a month built alone equal to one built with its neighbours; the material assets priced; no halving or doubling outside episodes; the 5-minute bars adding up to the hour's return in 99.9% of hours |
 | 9, D4 | every month current; shares summing to one per pool-day; each pool's debt equal to the protocol's total to 10^-9; the hourly zones shares; the largest collateral of the main pools on five dates listed for the hand check |
-| 9, D6 | (`qa panel`) every month current, one row per pool and hour (and group); supply less borrows within 0.01% of the cash or virtual balance; stored indexes and rates equal to the last ReserveDataUpdated log (sample months); the published figures of February and April 2026 within 1%; balances adding up to supply, groups partitioning them; utilisation in range; the outcomes shares, growing with the horizon, empty exactly where their window runs out. (`qa shocks`) every month current and complete; S1 recomputed apart from the build; the shocks in range and missing together; the 5-minute bar where founded |
+| 9, D6 | (`qa panel`) every month current, one row per pool and hour (and group); supply less borrows within 0.01% of the cash or virtual balance; stored indexes and rates equal to the last ReserveDataUpdated log (sample months); the published figures of February and April 2026 within 1%; balances adding up to supply, groups partitioning them; utilisation in range; the outcomes shares, growing with the horizon, empty exactly where their window runs out; withdrawals net of same-transaction round trips, recomputed from D1 in sample months; the 5-minute timing outcome consistent with the 24-hour outflow. (`qa shocks`) every month current and complete; S1 recomputed apart from the build; the shocks in range and missing together; the 5-minute bar where founded |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check

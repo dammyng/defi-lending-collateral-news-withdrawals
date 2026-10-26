@@ -66,6 +66,54 @@ def test_outcomes_follow_the_wallets_of_the_hour_s_start(settings):
     assert o[(W.USDC, W.X - 2 * H, "pure")]["outflow_1h"] == 0
 
 
+def test_a_round_trip_in_one_transaction_is_not_a_withdrawal(settings):
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    s, o = _state(store), _outcomes(store)
+    rt = s[(W.USDC, W.RT)]
+    assert rt["withdrawn"] == 0 and rt["deposited"] == 0 and rt["withdrawals"] == 0
+    assert rt["withdrawn_round_trips"] == pytest.approx(2_000)
+    before = o[(W.USDC, W.RT - H, "pure")]
+    assert before["balance"] == pytest.approx(1_300)                    # P1 300, P2 500, the vault 300, N 200
+    assert before["outflow_1h"] == 0                                     # not P2's 2,000 capped at its 500
+    assert before["outflow_24h_uncapped"] == pytest.approx(100 / 1_300)  # P2's 100 at TM only
+    assert before["net_flow_24h"] == pytest.approx(-100 / 1_300)
+
+
+def test_round_trips_share_out_pro_rata():
+    import numpy as np
+
+    from ch1runs.panel import Events
+
+    e = Events.__new__(Events)
+    e.n = 6
+    e.wid = np.array([1, 1, 1, 2, 2, 1])
+    e.pool = np.array([0, 0, 0, 0, 0, 1])
+    e.txid = np.array([0, 0, 0, 1, 2, 0])                  # transactions a, a, a, b, c, a
+    e.tokens = np.array([200.0, 100.0, 120.0, 50.0, 50.0, 40.0])
+    e.channel = np.array(["withdrawal", "withdrawal", "deposit", "withdrawal", "deposit", "deposit"], dtype=object)
+    e.supply, e.debt = np.ones(6, dtype=bool), np.zeros(6, dtype=bool)
+    keep_w, keep_d = e.round_trips()
+    assert keep_w[:2] == pytest.approx([0.6, 0.6])        # 300 out, 120 back: 180 withdrawn, shared out
+    assert keep_d[2] == 0 and keep_d[5] == 1              # the other pool's deposit is its own
+    assert keep_w[3] == 1 and keep_d[4] == 1              # two transactions: no round trip
+
+
+def test_the_5_minute_timing_counts_from_each_bar_on(settings):
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    o = _outcomes(store)
+    tm = o[(W.USDC, W.TM, "pure")]
+    assert tm["outflow_24h"] == 0
+    assert tm["outflow_24h_from_bar"] == pytest.approx([100 / 1_300] * 8 + [0] * 4)   # P2's 100 in bar 7
+    assert o[(W.USDC, W.TM - H, "pure")]["outflow_24h_from_bar"] == pytest.approx([100 / 1_300] * 12)
+    x = o[(W.USDC, W.X, "pure")]           # P1's 600 in bar 0 of hour X, then 600 more at X + 5 h, of its 1,000
+    assert x["outflow_24h"] == pytest.approx(600 / 1_800)
+    assert x["outflow_24h_from_bar"] == pytest.approx([1_000 / 1_800] + [600 / 1_800] * 11)
+    assert o[(W.USDC, W.X, "levered")]["outflow_24h_from_bar"] == pytest.approx([600 / 2_000] * 12)  # net of $400
+    assert o[(W.USDC, W.NOV - 10 * H, "pure")]["outflow_24h_from_bar"] is None
+
+
 def test_the_pool_list_classes_pools_by_the_frozen_rules(settings):
     win, store, hidx = W.build(settings)
     build_panel(win, store, hidx)
@@ -101,6 +149,11 @@ def test_the_panel_checks_pass(settings, monkeypatch):
     assert rates["detail"].startswith("0 of 1,488")        # two reserves x 744 hours of October
     (spare,) = [c for c in report["checks"] if c["check"].startswith("the design's spare-cash")]
     assert spare["detail"].startswith("0 pool-hours beyond in 0 pool-months, of 1,488;")
+    (trips,) = [c for c in report["checks"] if c["check"].startswith("withdrawals are net of same-transaction")]
+    assert trips["detail"].startswith("0 of 2 pool-months differ; 0 pool-hours below zero; 1 of 2 pools")
+    (netted,) = [v for k, v in report["tables"].items() if k.startswith("Same-transaction round trips")]
+    assert netted == [{"market": "aave_core", "pool": "USDC", "withdrawn_net": 2_300.0, "round_trips": 2_000.0,
+                       "share_of_gross": "46.51%"}]
     s = _state(store)
     first = s[(W.USDC, W.OCT)]                               # the month's first hour, from September's D2
     assert first["all_balance"] == pytest.approx(8_900) and first["pure_balance"] == pytest.approx(1_800)

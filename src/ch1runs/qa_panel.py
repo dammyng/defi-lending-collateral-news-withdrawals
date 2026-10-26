@@ -23,6 +23,11 @@ their raw inputs:
 * the outcomes are shares: within [0, 1] where capped, growing with the horizon, the uncapped at least the
   capped; empty exactly where the window runs past the data's last hour or nothing was held; the outcomes'
   balances are the state's;
+* same-transaction round trips (26 October 2026): what D6_state nets out of each pool's withdrawals equals what
+  D1 says the same wallets deposited back in the same transactions, recomputed apart from the build in sample
+  months; no flow below zero; a table of what was netted, by pool;
+* the 5-minute timing outcome: twelve shares per row, never rising from bar 0 to bar 11, the last at least the
+  24-hour outflow, within [0, 1], and empty exactly where the 24-hour outflow is;
 * D6_pools: each pool's class under the design's frozen rules, against the design's sample table.
 
 `ch1runs qa shocks` writes reports/qa/chunk9_shocks.md (and .json), from D6_shocks with D4, D5 and D6_pools:
@@ -256,9 +261,45 @@ def _published(settings, store) -> tuple[list[dict], bool | None]:
     return rows, all(r["pass"] for r in rows)
 
 
+def _round_trips_from_d1(store, market: str, month: str, comet: dict | None) -> dict[str, float]:
+    """Tokens withdrawn and deposited back by the same wallet in the same pool and transaction, by reserve, over
+    the month: D1's supply rows, counted apart from the panel's code."""
+    from ch1runs.ledger import D1
+
+    p = store.partition(D1, market=market, month=month)
+    if not p.is_file():
+        return {}
+    if comet is not None:
+        dec = {comet["base_token"].lower(): int(comet["base_decimals"])}
+    else:
+        dec = {r["reserve"].lower(): int(r["decimals"]) for r in store.read(store.file("registry", "reserves.parquet"),
+                                                                       columns=["market", "reserve", "decimals"])
+               .to_pylist() if r["market"] == market}
+    scale = P.COMET_SCALE if comet is not None else P.RAY
+    t = store.read(p, columns=["transaction_hash", "reserve", "token_type", "owner", "channel", "scaled_change",
+                               "index"])
+    t = t.filter(pc.and_(pc.is_in(t["token_type"], pa.array(["atoken", "base"])),
+                         pc.is_in(t["channel"], pa.array(["withdrawal", "deposit"]))))
+    drawn: dict[tuple, float] = defaultdict(float)
+    put: dict[tuple, float] = defaultdict(float)
+    for h, r, o, ch, sc, ix in zip(*(t.column(c).to_pylist() for c in ("transaction_hash", "reserve", "owner",
+                                                                      "channel", "scaled_change", "index")),
+                                   strict=True):
+        r = r.lower()
+        a = abs(float(sc)) * (float(ix) / scale if ix is not None else 1.0) / 10 ** dec.get(r, 18)
+        (drawn if ch == "withdrawal" else put)[(r, o, h)] += a
+    out: dict[str, float] = defaultdict(float)
+    for k, w in drawn.items():
+        if k in put:
+            out[k[0]] += min(w, put[k])
+    return out
+
+
 def qa_panel(settings, store, hour_index) -> bool:
     checks: list[dict[str, Any]] = []
     tables: dict[str, list[dict]] = {}
+    netted: dict[tuple[str, str], Counter] = defaultdict(Counter)
+    rt_rows: list[dict] = []
     comets = _comets(settings, store)
     pools_by_market = K.pools_of(settings, store)
     missing, stale, bad_rows = [], [], []
@@ -380,6 +421,35 @@ def qa_panel(settings, store, hour_index) -> bool:
                 want_b = state_bal[g_][idx[m]]
                 oc["balance_differs"] += int((~np.isclose(bal[m], want_b, rtol=1e-12, atol=1e-12)
                                               & ~(np.isnan(bal[m]) & np.isnan(want_b))).sum())
+            # same-transaction round trips (26 October 2026)
+            wd_st, rt_st = _f(st.column("withdrawn")), _f(st.column("withdrawn_round_trips"))
+            oc["negative_flows"] += int(((wd_st < -1e-12) | (rt_st < -1e-12)
+                                         | (_f(st.column("deposited")) < -1e-12)).sum())
+            for r_ in np.unique(res):
+                c_ = netted[(market, str(sym_[res == r_][0]))]
+                c_["withdrawn"] += float(np.nansum(wd_st[res == r_]))
+                c_["round_trips"] += float(np.nansum(rt_st[res == r_]))
+            if month in {months[0], months[-1], *INDEX_SAMPLE}:
+                want = _round_trips_from_d1(store, market, month, comet)
+                for r_ in np.unique(res):
+                    ours, theirs = float(np.nansum(rt_st[res == r_])), want.get(str(r_).lower(), 0.0)
+                    rt_rows.append({"market": market, "pool": str(sym_[res == r_][0]), "month": month,
+                                    "netted_in_D6": round(ours, 6), "from_D1": round(theirs, 6),
+                                    "agrees": "yes" if abs(ours - theirs) <= 1e-9 * max(1.0, theirs) else "no"})
+            # the 5-minute timing outcome
+            fb = out.column("outflow_24h_from_bar").combine_chunks()
+            filled = ~np.asarray(fb.is_null().to_numpy(zero_copy_only=False), dtype=bool)
+            lens = np.asarray(pc.list_value_length(fb).fill_null(0).to_numpy(zero_copy_only=False))
+            oc["bar_null_mismatch"] += int((filled != ~np.isnan(flows[24])).sum())
+            oc["bar_length"] += int((filled & (lens != P.BARS)).sum())
+            if filled.any() and not oc["bar_length"]:
+                vals = np.asarray(fb.flatten().to_numpy(zero_copy_only=False), dtype=float).reshape(-1, P.BARS)
+                f24 = flows[24][filled]
+                oc["bar_rising"] += int((np.diff(vals, axis=1) > 1e-12).sum())
+                oc["bar_below"] += int((vals[:, -1] < f24 - 1e-12).sum())
+                oc["bar_out_of_range"] += int(((vals < -1e-12) | (vals > 1 + 1e-9)).sum())
+                oc["bar_rows"] += int(filled.sum())
+                oc["bar_rows_with_more"] += int((vals[:, 0] > f24 + 1e-12).sum())
         # the design's index and rate check, in sample months
         if comet is None:
             sample = sorted({*([months[0], months[-1]] if months else []), *[m for m in INDEX_SAMPLE if m in months]})
@@ -448,6 +518,29 @@ def qa_panel(settings, store, hour_index) -> bool:
                              "filled past the last hour"})
     checks.append({"check": "the outcomes' balances are the state's group balances", "pass": oc["balance_differs"] == 0,
                    "detail": f"{oc['balance_differs']} rows differ"})
+    bad_rt = [r for r in rt_rows if r["agrees"] == "no"]
+    checks.append({"check": "withdrawals are net of same-transaction round trips: what D6_state nets out of each pool "
+                            "equals the deposits back in the same transactions recomputed from D1 (sample months, to "
+                            "1e-9), and no withdrawal, deposit or round trip is below zero",
+                   "pass": bool(rt_rows) and not bad_rt and oc["negative_flows"] == 0,
+                   "detail": f"{len(bad_rt)} of {len(rt_rows)} pool-months differ; {oc['negative_flows']} pool-hours "
+                             f"below zero; {len([c for c in netted.values() if c['round_trips'] > 0])} of "
+                             f"{len(netted)} pools with round trips (the table: tokens netted out, by pool)"})
+    tables["Same-transaction round trips netted out of withdrawals, by pool (tokens; largest 25)"] = [
+        {"market": m, "pool": s, "withdrawn_net": round(c["withdrawn"], 2), "round_trips": round(c["round_trips"], 2),
+         "share_of_gross": f"{c['round_trips'] / (c['withdrawn'] + c['round_trips']):.2%}"}
+        for (m, s), c in sorted(netted.items(), key=lambda kv: -kv[1]["round_trips"] / max(
+            kv[1]["withdrawn"] + kv[1]["round_trips"], 1e-30))[:25] if c["round_trips"] > 0]
+    tables["Round trips recomputed from D1 (sample months)"] = [r for r in rt_rows if r["from_D1"] or r["netted_in_D6"]]
+    checks.append({"check": "the 5-minute timing outcome: twelve shares per row, never rising from bar 0 to bar 11, "
+                            "the last at least the 24-hour outflow, within [0, 1], and empty exactly where the "
+                            "24-hour outflow is",
+                   "pass": not (oc["bar_null_mismatch"] or oc["bar_length"] or oc["bar_rising"] or oc["bar_below"]
+                                or oc["bar_out_of_range"]),
+                   "detail": f"{oc['bar_null_mismatch']} empty where the 24-hour outflow is not (or the other way), "
+                             f"{oc['bar_length']} not of twelve, {oc['bar_rising']} rising, {oc['bar_below']} below "
+                             f"the 24-hour outflow, {oc['bar_out_of_range']} out of range, of {oc['bar_rows']:,} rows; "
+                             f"{oc['bar_rows_with_more']:,} rows where withdrawals within hour t add to it"})
     pools_file = store.file(*P.POOLS_FILE)
     if pools_file.is_file():
         rows = []

@@ -5,7 +5,10 @@ R15's labels, and D3 built from them. WETH's borrow cap is one token ($2,000): b
 USDC suppliers from July: P1 1,000 and P2 500 (pure), V 300 (a vault, pure), K 5,000 (Sky's deposit module),
 T 100 (the treasury) and L1 2,000 (levered: it owes 1 WETH). B supplies WETH and owes 4,000 USDC.
 At X = 1 October + 100 h: P1 withdraws 600; at X + 1 h, L1 withdraws 1,000 and repays 0.2 WETH ($400) in the same
-transaction; at X + 2 h, N deposits 200; at X + 3 h, P1 deposits 500; at X + 5 h, P1 withdraws 600 again.
+transaction; at X + 2 h, N deposits 200; at X + 3 h, P1 deposits 500; at X + 5 h, P1 withdraws 600 again. At RT =
+X + 290 h, P2 deposits 2,000 and withdraws it in the same transaction (a round trip: its balance stays 500); at TM =
+X + 300 h, P2 withdraws 100 in the hour's 200th block, 39 minutes 48 seconds in (5-minute bar 7). R13 times every
+October transaction (block j of an hour is 12 (j - 1) seconds after its start).
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from ch1runs.util import month_key, month_start, next_month_start, to_unix
 USDC = "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48"
 WETH = addr("p-weth")
 X = OCT + 100 * HOUR
+RT, TM = X + 290 * HOUR, X + 300 * HOUR
 P1, P2, V, K, T, L1, Bw, N = (addr(f"p-{k}") for k in ("p1", "p2", "v", "k", "t", "l1", "b", "n"))
 U6, U18 = 10**6, 10**18
 
@@ -63,8 +67,22 @@ def _d1(store, rows: list[tuple]) -> None:
 
 def _usdc_supply(t: int) -> int:
     """USDC supplied at the start of hour t: the wallets' balances (the moves of the module's docstring)."""
-    moves = ((X, -600), (X + HOUR, -1_000), (X + 2 * HOUR, 200), (X + 3 * HOUR, 500), (X + 5 * HOUR, -600))
+    moves = ((X, -600), (X + HOUR, -1_000), (X + 2 * HOUR, 200), (X + 3 * HOUR, 500), (X + 5 * HOUR, -600),
+             (TM, -100))
     return (8_900 + sum(d for at, d in moves if t > at)) * U6
+
+
+def _r13(store, txs: list[tuple]) -> None:
+    """R13 for October: txs are (hour, block in hour, tx, sender)."""
+    from ch1runs.tx_meta import R13, R13_SCHEMA
+
+    rows = [{"block_number": blk(t, j), "block_timestamp": dt.datetime.fromtimestamp(t + 12 * (j - 1), dt.UTC),
+             "transaction_index": 1, "transaction_hash": tx, "from_address": o, "to_address": addr("pool-aave_core"),
+             "selector": "0x12345678", "value_wei": 0, "gas_limit": 1, "effective_gas_price": 1,
+             "base_fee_per_gas": 1, "gas_used": 1, "status": 1, "transaction_type": 2, "lending_logs": [],
+             "markets": ["aave_core"], "source": "bigquery"} for t, j, tx, o in sorted(set(txs))]
+    store.write(pa.table({f.name: pa.array([r.get(f.name) for r in rows], f.type) for f in R13_SCHEMA},
+                         schema=R13_SCHEMA), store.partition(R13, month="2023-10"), name="R13", params={})
 
 
 def _r05(store) -> None:
@@ -134,14 +152,20 @@ def build(settings):
                (X + HOUR, 10, L1, USDC, 1_000 * U6, 0), (X + HOUR, 10, L1, WETH, 0, 8 * U18 // 10),
                (X + 2 * HOUR, 10, N, USDC, 200 * U6, 0),
                (X + 3 * HOUR, 10, P1, USDC, 900 * U6, 0),
-               (X + 5 * HOUR, 10, P1, USDC, 300 * U6, 0)]
+               (X + 5 * HOUR, 10, P1, USDC, 300 * U6, 0),
+               (TM, 200, P2, USDC, 400 * U6, 0)]
     _d2(store, changes)
-    _d1(store, [(X, 10, "0xa1", P1, USDC, "atoken", "withdrawal", -600 * U6),
-                (X + HOUR, 10, "0xb1", L1, USDC, "atoken", "withdrawal", -1_000 * U6),
-                (X + HOUR, 10, "0xb1", L1, WETH, "vdebt", "repay", -2 * U18 // 10),
-                (X + 2 * HOUR, 10, "0xc1", N, USDC, "atoken", "deposit", 200 * U6),
-                (X + 3 * HOUR, 10, "0xd1", P1, USDC, "atoken", "deposit", 500 * U6),
-                (X + 5 * HOUR, 10, "0xe1", P1, USDC, "atoken", "withdrawal", -600 * U6)])
+    ledger = [(X, 10, "0xa1", P1, USDC, "atoken", "withdrawal", -600 * U6),
+              (X + HOUR, 10, "0xb1", L1, USDC, "atoken", "withdrawal", -1_000 * U6),
+              (X + HOUR, 10, "0xb1", L1, WETH, "vdebt", "repay", -2 * U18 // 10),
+              (X + 2 * HOUR, 10, "0xc1", N, USDC, "atoken", "deposit", 200 * U6),
+              (X + 3 * HOUR, 10, "0xd1", P1, USDC, "atoken", "deposit", 500 * U6),
+              (X + 5 * HOUR, 10, "0xe1", P1, USDC, "atoken", "withdrawal", -600 * U6),
+              (RT, 10, "0xf1", P2, USDC, "atoken", "deposit", 2_000 * U6),
+              (RT, 10, "0xf1", P2, USDC, "atoken", "withdrawal", -2_000 * U6),
+              (TM, 200, "0xa7", P2, USDC, "atoken", "withdrawal", -100 * U6)]
+    _d1(store, ledger)
+    _r13(store, [(t, j, tx, o) for t, j, tx, o, *_ in ledger])
     _r05(store)
     _r02(store)
     write_labels(store, [P1, P2, V, K, T, L1, Bw, N], {V: (B0 + 1, "vault"), K: (B0 + 1, "d3m"),

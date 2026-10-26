@@ -3,6 +3,24 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.9.0, 26 Oct 2026
+
+Chunk 10 begins: two changes to D6's outcomes, decided on 26 October 2026 (docs/decisions.md, second table).
+
+- Same-transaction round trips are netted out: a withdrawal counts only net of what the same wallet deposits back
+  in the same pool in the same transaction (and a deposit net of what it withdraws again), in every outcome, the
+  hour's flows and the hours of cover. In the pilot window $172.8bn of the $173.3bn withdrawn from Aave Core's DAI
+  pool was such loops; the uncapped 24-hour outflow of its pure suppliers had reached 540% of their balance.
+  D6_state gains `withdrawn_round_trips`; D6_state and D6_outcomes go to rules 3, so `ch1runs panel` rebuilds
+  every month.
+- The design's 5-minute timing check: D6_outcomes' `outflow_24h_from_bar`, twelve shares per row, the k-th
+  counting withdrawals from the hour's k-th 5-minute bar to the end of hour t + 24, each wallet's up to its
+  balance; withdrawals are placed by their blocks' times (R13, now an input of D6).
+- `qa panel`: round trips recomputed from D1 in sample months, no flow below zero, a table of what was netted by
+  pool; the timing outcome never rising across the bars, the last at least the 24-hour outflow. 256 tests.
+- docs/decisions.md: the destinations' six classes (the design's three, swapped, unidentified, unobserved), and
+  an open question on the hours of cover, empty wherever the median hourly withdrawal is zero.
+
 ## 0.8.3, 26 Oct 2026
 
 The supplier hand checks completed.

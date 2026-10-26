@@ -25,7 +25,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
-| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Planned |
+| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | In progress: 0.9.0 nets round trips out of the outcomes and adds the 5-minute timing |
 | 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
@@ -1128,6 +1128,30 @@ Compound v3 balances at the stored index, which lags the total supply by up to 7
 (now at the index accrued to the block); shocks rows for pools before their listing; and S1 at zero rather than
 missing on days a market had no exposure shares at all.
 
+## Chunk 10, begun: round trips and the 5-minute timing (0.9.0)
+
+**Round trips.** Flash loans run through the pools: a wallet deposits and withdraws the same amount in one
+transaction, or withdraws and puts back. In the pilot window $172.8bn of the $173.3bn withdrawn from Aave Core's DAI
+pool came back in the same transaction, and 71% of Core's WETH withdrawals. From 0.9.0 (rules 3 of D6_state and
+D6_outcomes; docs/decisions.md, 26 October 2026) a withdrawal counts only net of what the same wallet deposits back
+in the same pool and transaction, a deposit net of what it withdraws again, everywhere: the outcomes, the hour's
+flows and the hours of cover. D6_state keeps what was netted (`withdrawn_round_trips`); `qa panel` recomputes it
+from D1 in sample months.
+
+**The 5-minute timing.** The design's check counts withdrawals from the 5-minute bar of the hour's largest adverse
+move on. D6_outcomes' `outflow_24h_from_bar` holds twelve shares per pool, hour and group: the k-th counts the
+withdrawals from bar k of hour t to the end of hour t + 24, each wallet's up to its balance at the start of hour
+t. Withdrawals are placed by their blocks' times (R13, now one of D6's inputs); the analysis takes the bar from
+D6_shocks' `adverse_bar`, so the outcomes still never read the shocks.
+
+**Tried** on the trial copy for Aave Core, November 2023 (pilot window): 4.7 seconds, 0.5 GB. DAI's withdrawals fell
+from 25.27bn to 28.4m tokens net (25.24bn of round trips), and the uncapped 24-hour outflow of its pure suppliers from
+at most 540% of their balance to 4%; the capped outflows of DAI, WETH, USDC and USDT changed in one to three hours
+each. No withdrawal lacked a block time.
+
+**Commands.** `ch1runs panel` (every month again, as the rules changed; D6_pools after it), then
+`ch1runs qa panel`. D6_shocks does not change.
+
 ## Chunks 10 to 12 (planned)
 
 * **10. The rest of D6, and the freeze (G1).** Where withdrawn funds go (exchanges recognised by the wallet
@@ -1143,7 +1167,7 @@ missing on days a market had no exposure shares at all.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.8.3)
+## Module map (version 0.9.0)
 
 | Module | Role |
 | --- | --- |
