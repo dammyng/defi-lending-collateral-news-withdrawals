@@ -3,6 +3,27 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.15.0, 26 Oct 2026
+
+A robustness outcome, decided on 26 October ((b)) after notebook 01 showed that much of what is withdrawn comes back
+within a day; the primary outcome is unchanged.
+
+- D6_outcomes' `outflow_24h_kept_out`: the 24-hour outflow without what each wallet puts back. Each withdrawal counts
+  net of the deposits the same wallet makes into the same pool after it, in its hour or the 24 hours after (each
+  deposit to the wallet's earliest withdrawals still open, first in first out, once; `Events.put_back`), each
+  wallet's up to its balance at t; empty where the 48 hours after t run past the data. Outcome rules 5.
+- D6_state and D6_outcomes carry digests of their own (`panel.digests`): `ch1runs panel` rebuilds D6_outcomes alone
+  ("built (outcomes only)") and leaves D6_state as it was frozen; D6_pools is rebuilt only when D6_state changes.
+  The outcomes' manifest records, by pool, the month's withdrawals and what of them was put back.
+- `qa panel` checks the new outcome (within [0, the 24-hour outflow], empty exactly where its window runs past the
+  data), recomputes what was put back from D1 apart from the build in sample months, and tabulates how much of the
+  24-hour outflow it keeps, by pool. On a copy of the Mac's data: 15 checks of 15 pass; in Aave Core USDC the pure
+  suppliers' outflow keeps 38.5% of itself (1.12% of 2.90% a day).
+- `ch1runs.analysis.panel.load_panel(..., outcome=...)` takes any of D6_outcomes' columns as `y` (the lags stay the
+  primary outflow's), and says to rebuild D6_outcomes when the column is missing.
+- Docs: decisions.md (the outcome, (b)), pipeline.md (data v2.1 and its freeze), the data dictionary, the README.
+  302 tests.
+
 ## 0.14.0, 26 Oct 2026
 
 Chunk 11 begins: notebooks to explore the frozen data, the blinding, and the blinded analysis panel.

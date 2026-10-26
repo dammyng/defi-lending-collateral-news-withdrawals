@@ -23,6 +23,10 @@ their raw inputs:
 * the outcomes are shares: within [0, 1] where capped, growing with the horizon, the uncapped at least the
   capped; empty exactly where the window runs past the data's last hour or nothing was held; the outcomes'
   balances are the state's;
+* the outflow kept out (26 October 2026, (b)): within [0, the 24-hour outflow], empty exactly where its 48-hour
+  window runs past the data or nothing was held; what the build found put back within 24 hours, pool by pool,
+  equals a recomputation from D1 apart from the build in sample months; a table of how much of the 24-hour
+  outflow it leaves, by lending pool and group;
 * same-transaction round trips (26 October 2026): what D6_state nets out of each pool's withdrawals equals what
   D1 says the same wallets deposited back in the same transactions, recomputed apart from the build in sample
   months; no flow below zero; a table of what was netted, by pool;
@@ -300,6 +304,76 @@ def _round_trips_from_d1(store, market: str, month: str, comet: dict | None) -> 
     return out
 
 
+
+def _put_back_from_d1(store, market: str, month: str, comet: dict | None, frame, reserves: set[str]
+                      ) -> dict[str, list[float]]:
+    """By reserve: the tokens withdrawn in the month's hours, net of same-transaction round trips, and what of them
+    the same wallet put back into the same pool after them, in their hour or the 24 after (each deposit to the
+    wallet's earliest withdrawals still open, first in first out, once): D1's supply rows of the three months before
+    to the month after, transaction by transaction, counted apart from the panel's code."""
+    from collections import deque
+
+    from ch1runs.ledger import D1
+
+    if comet is not None:
+        dec = {comet["base_token"].lower(): int(comet["base_decimals"])}
+    else:
+        dec = {r["reserve"].lower(): int(r["decimals"]) for r in store.read(store.file("registry", "reserves.parquet"),
+                                                                       columns=["market", "reserve", "decimals"])
+               .to_pylist() if r["market"] == market}
+    scale = P.COMET_SCALE if comet is not None else P.RAY
+    txs: dict[tuple, list] = {}           # (owner, reserve, transaction): [block, first log, hour, out, in]
+    for m in [*P._months_back(month, 3), frame.next_month]:
+        p = store.partition(D1, market=market, month=m)
+        if not p.is_file():
+            continue
+        t = store.read(p, columns=["block_number", "log_index", "hour_utc", "transaction_hash", "reserve",
+                                   "token_type", "owner", "channel", "scaled_change", "index"])
+        t = t.filter(pc.and_(pc.is_in(t["token_type"], pa.array(["atoken", "base"])),
+                             pc.is_in(t["channel"], pa.array(["withdrawal", "deposit"]))))
+        hours = (unix_seconds(t.column("hour_utc")) // P.HOUR).tolist()
+        for b, li, h, tx, r, o, ch, sc, ix in zip(*(t.column(c).to_pylist() for c in (
+                "block_number", "log_index")), hours, *(t.column(c).to_pylist() for c in (
+                "transaction_hash", "reserve", "owner", "channel", "scaled_change", "index")), strict=True):
+            r = r.lower()
+            if r not in reserves:
+                continue
+            a = abs(float(sc)) * (float(ix) / scale if ix is not None else 1.0) / 10 ** dec.get(r, 18)
+            e = txs.setdefault((o, r, tx), [b, li, h, 0.0, 0.0])
+            if (b, li) < (e[0], e[1]):
+                e[0], e[1] = b, li
+            e[3 if ch == "withdrawal" else 4] += a
+    lists: dict[tuple, list] = defaultdict(list)
+    for (o, r, _tx), (b, li, h, w, d) in txs.items():
+        lists[(o, r)].append((b, li, h, max(w - d, 0.0), max(d - w, 0.0)))
+    lo = frame.T0 // P.HOUR
+    hi = lo + frame.H
+    out: dict[str, list[float]] = {r: [0.0, 0.0] for r in reserves}
+    for (_o, r), evs in lists.items():
+        evs.sort()
+        open_: deque = deque()
+        drawn: list[list[float]] = []         # [hour, amount, left] of each withdrawal
+        for _b, _li, h, w, d in evs:
+            if w > 0:
+                drawn.append([h, w, w])
+                open_.append(drawn[-1])
+            while d > 0 and open_:
+                x = open_[0]
+                if h - x[0] > P.PUT_BACK_HOURS:
+                    open_.popleft()
+                    continue
+                take = min(d, x[2])
+                x[2] -= take
+                d -= take
+                if x[2] <= 1e-12 * x[1]:
+                    x[2] = 0.0
+                    open_.popleft()
+        for h, w, left in drawn:
+            if lo <= h < hi:
+                out[r][0] += w
+                out[r][1] += w - left
+    return out
+
 def qa_panel(settings, store, hour_index) -> bool:
     checks: list[dict[str, Any]] = []
     tables: dict[str, list[dict]] = {}
@@ -316,6 +390,9 @@ def qa_panel(settings, store, hour_index) -> bool:
     oc = Counter()
     index_rows = []
     linked = defaultdict(Counter)        # (market, pool): dollar-hours of the pure and of the bots' wallets among them
+    kept_by: dict[tuple, Counter] = defaultdict(Counter)   # (market, reserve, group): the outflow and what it keeps
+    pb_rows: list[dict] = []
+    symbols = {(m, r): sym for m, d in pools_by_market.items() for r, sym in d.items()}
     for market in list(settings.markets) + list(settings.comets):
         pools = pools_by_market.get(market)
         if pools is None:
@@ -327,14 +404,13 @@ def qa_panel(settings, store, hour_index) -> bool:
             if not frame.H:
                 continue
             paths = P.month_inputs(settings, store, market, month, comet)
-            digest = P._digest(store, paths, {**P._rules(), "market": market, "month": month,
-                                              "pools": sorted(pools)})
+            digest, o_digest = P.digests(store, paths, market, month, pools)
             ps = store.partition(P.D6_STATE, market=market, month=month)
             po = store.partition(P.D6_OUTCOMES, market=market, month=month)
             if not (ps.is_file() and po.is_file()):
                 missing.append(f"{market} {month}")
                 continue
-            if not all(store.is_complete(p, {"digest": digest}) for p in (ps, po)):
+            if not (store.is_complete(ps, {"digest": digest}) and store.is_complete(po, {"digest": o_digest})):
                 stale.append(f"{market} {month}")
             st = store.read(ps)
             out = store.read(po)
@@ -423,6 +499,35 @@ def qa_panel(settings, store, hour_index) -> bool:
                 oc["not_growing"] += int((flows[b] < flows[a] - 1e-12).sum())
             unc = _f(out.column("outflow_24h_uncapped"))
             oc["uncapped_below"] += int((unc < flows[24] - 1e-12).sum())
+            # the outflow kept out (26 October 2026, (b))
+            ko = _f(out.column("outflow_24h_kept_out")) if "outflow_24h_kept_out" in out.column_names \
+                else np.full(out.num_rows, np.nan)
+            late48 = oh + (24 + P.PUT_BACK_HOURS + 1) * P.HOUR > frame.last
+            oc["kept_rows"] += int((~np.isnan(ko)).sum())
+            oc["kept_out_of_range"] += int(((ko < -1e-12) | (ko > flows[24] + 1e-9)).sum())
+            oc["kept_empty_wrongly"] += int((~late48 & (bal > 0) & np.isnan(ko)).sum())
+            oc["kept_filled_wrongly"] += int((late48 & ~np.isnan(ko)).sum())
+            gk = group
+            for r_ in np.unique(ores):
+                for g_ in P.GROUPS:
+                    sel = (ores == r_) & (gk == g_) & ~np.isnan(ko) & ~np.isnan(flows[24]) & (bal > 0)
+                    if sel.any():
+                        c_ = kept_by[(market, str(r_).lower(), g_)]
+                        c_["outflow"] += float(flows[24][sel].sum())
+                        c_["kept"] += float(ko[sel].sum())
+                        c_["hours"] += int(sel.sum())
+            if month in {months[0], months[-1], *INDEX_SAMPLE}:
+                built = {k.lower(): v for k, v in ((store.manifest(po).get("params") or {}).get("put_back")
+                                                   or {}).items()}
+                want = _put_back_from_d1(store, market, month, comet, frame, set(built) | set(pools))
+                for r_ in sorted(set(built) | set(want)):
+                    ours = built.get(r_, [0.0, 0.0])
+                    theirs = want.get(r_, [0.0, 0.0])
+                    agree = all(abs(a - b) <= 1e-9 * max(1.0, abs(b)) for a, b in zip(ours, theirs, strict=True))
+                    pb_rows.append({"market": market, "pool": symbols.get((market, r_), r_), "month": month,
+                                    "withdrawn_in_D6": round(ours[0], 6), "withdrawn_from_D1": round(theirs[0], 6),
+                                    "put_back_in_D6": round(ours[1], 6), "put_back_from_D1": round(theirs[1], 6),
+                                    "agrees": "yes" if agree else "no"})
             ex = _f(out.column("exit_share_24h"))
             oc["exit_out_of_range"] += int(((ex < -1e-12) | (ex > 1 + 1e-12)).sum())
             oc["rows"] += out.num_rows
@@ -556,6 +661,27 @@ def qa_panel(settings, store, hour_index) -> bool:
                              f"{oc['bar_length']} not of twelve, {oc['bar_rising']} rising, {oc['bar_below']} below "
                              f"the 24-hour outflow, {oc['bar_out_of_range']} out of range, of {oc['bar_rows']:,} rows; "
                              f"{oc['bar_rows_with_more']:,} rows where withdrawals within hour t add to it"})
+    bad_pb = [r for r in pb_rows if r["agrees"] == "no"]
+    checks.append({"check": "the outflow kept out (26 October 2026, (b)): within [0, the 24-hour outflow], empty "
+                            "exactly where its 48-hour window runs past the data's last hour or the group held "
+                            "nothing, and what was put back within 24 hours, by pool, equals a recomputation from D1 "
+                            "apart from the build (sample months, to 1e-9)",
+                   "pass": oc["kept_rows"] > 0 and not (oc["kept_out_of_range"] or oc["kept_empty_wrongly"]
+                                                        or oc["kept_filled_wrongly"]) and bool(pb_rows) and not bad_pb,
+                   "detail": f"{oc['kept_out_of_range']} out of range, {oc['kept_empty_wrongly']} empty with a full "
+                             f"window and a balance, {oc['kept_filled_wrongly']} filled past the last hour, of "
+                             f"{oc['kept_rows']:,} rows filled; {len(bad_pb)} of {len(pb_rows)} pool-months differ "
+                             "from D1"})
+    kept_rows = []
+    for (m, r, g), c in sorted(kept_by.items(), key=lambda kv: (kv[0][2] != "pure", kv[0][0], kv[0][1], kv[0][2])):
+        if g in ("pure", "levered") and c["hours"] and c["outflow"] > 0:
+            kept_rows.append({"market": m, "pool": symbols.get((m, r), r), "group": g, "hours": c["hours"],
+                              "mean_outflow_24h": f"{c['outflow'] / c['hours']:.3%}",
+                              "mean_kept_out": f"{c['kept'] / c['hours']:.3%}",
+                              "kept_out_of_outflow": f"{c['kept'] / c['outflow']:.1%}"})
+    tables["The 24-hour outflow and what it keeps out once what is put back within 24 hours is netted, by pool "
+           "(pure and levered; means over the hours both are filled)"] = kept_rows
+    tables["What was put back within 24 hours: the build against D1 (sample months; tokens)"] = pb_rows
     _bot_checks(settings, store, checks, tables, linked)
     pools_file = store.file(*P.POOLS_FILE)
     if pools_file.is_file():

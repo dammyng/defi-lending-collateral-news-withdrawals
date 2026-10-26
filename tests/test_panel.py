@@ -99,6 +99,70 @@ def test_round_trips_share_out_pro_rata():
     assert keep_w[3] == 1 and keep_d[4] == 1              # two transactions: no round trip
 
 
+
+def test_the_outflow_kept_out_nets_what_is_put_back_within_a_day(settings):
+    """(b), 26 October 2026: P1's 500 deposited 3 hours after its first 600 puts most of it back; its second 600,
+    with nothing deposited in the day after it, stays out."""
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    o = _outcomes(store)
+    pure = o[(W.USDC, W.X - H, "pure")]
+    assert pure["outflow_24h"] == pytest.approx(1_000 / 1_800)            # P1's 1,200 capped at its 1,000
+    assert pure["outflow_24h_kept_out"] == pytest.approx(700 / 1_800)     # 100 of the first 600, and the second
+    assert o[(W.USDC, W.X - H, "pure_direct")]["outflow_24h_kept_out"] == pytest.approx(700 / 1_500)
+    assert o[(W.USDC, W.X - H, "levered")]["outflow_24h_kept_out"] == pytest.approx(600 / 2_000)  # nothing back
+    later = o[(W.USDC, W.X + 2 * H, "pure")]                              # P1's second 600, capped at its 400
+    assert later["outflow_24h_kept_out"] == pytest.approx(400 / 1_200) == later["outflow_24h"]
+    assert o[(W.USDC, W.TM - H, "pure")]["outflow_24h_kept_out"] == pytest.approx(100 / 1_300)  # P2's 100 at TM
+    edge = o[(W.USDC, W.NOV - 30 * H, "pure")]                            # its day ends before the data do, its
+    assert edge["outflow_24h"] is not None and edge["outflow_24h_kept_out"] is None  # second day does not
+
+
+def test_a_deposit_puts_back_the_earliest_withdrawals_open_within_a_day():
+    import numpy as np
+
+    from ch1runs.panel import Events
+
+    e = Events.__new__(Events)
+    # wallet 1, pool 0: out 100 (hour 0), out 50 (hour 5), in 120 (hour 20), in 60 (hour 30), out 40 (hour 40,
+    # block 1), in 40 (hour 40, block 2); wallet 2: in 70 (hour 0), out 70 (hour 1); wallet 1, pool 1: in 30
+    # (hour 41); wallet 3: out 80 (hour 0), in 80 (hour 24); wallet 4: out 10 (hour 0), in 10 (hour 25)
+    rows = [(1, 0, 0, 1, "withdrawal", 100.0), (1, 0, 5, 1, "withdrawal", 50.0), (1, 0, 20, 1, "deposit", 120.0),
+            (1, 0, 30, 1, "deposit", 60.0), (1, 0, 40, 1, "withdrawal", 40.0), (1, 0, 40, 2, "deposit", 40.0),
+            (2, 0, 0, 1, "deposit", 70.0), (2, 0, 1, 1, "withdrawal", 70.0), (1, 1, 41, 1, "deposit", 30.0),
+            (3, 0, 0, 1, "withdrawal", 80.0), (3, 0, 24, 1, "deposit", 80.0),
+            (4, 0, 0, 1, "withdrawal", 10.0), (4, 0, 25, 1, "deposit", 10.0)]
+    e.n = len(rows)
+    e.wid, e.pool, e.hour = (np.array([r[i] for r in rows]) for i in range(3))
+    e.block = e.hour * 300 + np.array([r[3] for r in rows])
+    e.log_index, e.part = np.zeros(e.n, dtype=np.int64), np.zeros(e.n, dtype=np.int64)
+    e.channel = np.array([r[4] for r in rows], dtype=object)
+    e.supply, e.debt = np.ones(e.n, dtype=bool), np.zeros(e.n, dtype=bool)
+    tok = np.array([r[5] for r in rows])
+    kept = e.put_back(tok, tok)
+    assert kept[:2] == pytest.approx([0.0, 30 / 50])   # 120 back: the first 100, then 20 of the 50
+    assert kept[4] == 0.0                              # put back in a later block of its own hour
+    assert kept[7] == 1.0                              # a deposit before a withdrawal puts nothing back
+    assert kept[9] == 0.0 and kept[11] == 1.0          # 24 hours after: back; 25: too late
+    assert kept[2] == 1.0 and kept[8] == 1.0           # deposits are not withdrawals; another pool's is its own
+
+
+def test_a_change_to_the_outcomes_rules_rebuilds_the_outcomes_only(settings, monkeypatch):
+    import ch1runs.panel as P
+
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    state = store.partition(D6_STATE, market="aave_core", month="2023-10")
+    before = store.manifest(state)
+    monkeypatch.setattr(P, "OUTCOME_RULES", P.OUTCOME_RULES + 1)
+    out = build_panel(win, store, hidx)
+    months = [o for o in out if "month" in o]
+    assert {o["status"] for o in months} == {"built (outcomes only)"}
+    assert store.manifest(state) == before                                # D6_state untouched
+    assert out[-1] == {"table": "D6_pools", "status": "skipped (D6_state unchanged)"}
+    o = store.manifest(store.partition(D6_OUTCOMES, market="aave_core", month="2023-10"))["params"]
+    assert o["outcome_rules"] == P.OUTCOME_RULES and o["put_back"][W.USDC] == pytest.approx([2_300, 500])
+
 def test_the_5_minute_timing_counts_from_each_bar_on(settings):
     win, store, hidx = W.build(settings)
     build_panel(win, store, hidx)
@@ -189,6 +253,12 @@ def test_the_panel_checks_pass(settings, monkeypatch):
     assert spare["detail"].startswith("0 pool-hours beyond in 0 pool-months, of 1,488;")
     (trips,) = [c for c in report["checks"] if c["check"].startswith("withdrawals are net of same-transaction")]
     assert trips["detail"].startswith("0 of 2 pool-months differ; 0 pool-hours below zero; 1 of 2 pools")
+    (kept,) = [c for c in report["checks"] if c["check"].startswith("the outflow kept out")]
+    assert kept["detail"].startswith("0 out of range, 0 empty with a full window and a balance, 0 filled past")
+    assert kept["detail"].endswith("0 of 2 pool-months differ from D1")
+    (back,) = [v for k, v in report["tables"].items() if k.startswith("What was put back within 24 hours")]
+    assert {(r["pool"], r["put_back_in_D6"], r["put_back_from_D1"]) for r in back} == {("USDC", 500.0, 500.0),
+                                                                                    ("WETH", 0.0, 0.0)}
     (netted,) = [v for k, v in report["tables"].items() if k.startswith("Same-transaction round trips")]
     assert netted == [{"market": "aave_core", "pool": "USDC", "withdrawn_net": 2_300.0, "round_trips": 2_000.0,
                        "share_of_gross": "46.51%"}]

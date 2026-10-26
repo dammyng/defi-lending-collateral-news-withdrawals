@@ -5,7 +5,9 @@ puts the outcomes and the shocks side by side.
 
 The variables of equation (1) (Experimental design v2, "Estimating equations"), as columns:
 
-* `y`: the group's outflow over hours t+1 to t+h (h = 24 unless asked otherwise), a share of its balance at t;
+* `y`: the group's outflow over hours t+1 to t+h (h = 24 unless asked otherwise), a share of its balance at t; or
+  another of D6_outcomes' columns (`outcome=`), such as the robustness outcome `outflow_24h_kept_out` (decided on
+  26 October 2026, (b): the 24-hour outflow without what each wallet puts back into the pool within 24 hours);
 * `s` (S1, per cent) and `u10` (utilisation at t in units of 10 percentage points), and `s_u` = s x u10;
 * the loss terms `s2` and `s2_u`;
 * the controls: `s_prev24` (S1 summed over the 24 hours before) and `s_prev24_u`; the group's own outflow over
@@ -34,8 +36,8 @@ STATE = ["utilisation", "spare_cash", "supply", "borrows", "price_usd", "supply_
          "coverage_shortfall", "hours_of_cover", "intermediated_share", "withdrawn", "deposited", "du_borrow",
          "du_supply", "frozen_any", "paused_any", "governance_action"]
 OUTCOMES = ["balance", "count", "outflow_1h", "outflow_6h", "outflow_24h", "outflow_72h", "outflow_168h",
-            "outflow_24h_uncapped", "exit_share_24h", "net_flow_24h", "outflow_over_spare_24h",
-            "exits_by_borrowing_24h"]
+            "outflow_24h_uncapped", "outflow_24h_kept_out", "exit_share_24h", "net_flow_24h",
+            "outflow_over_spare_24h", "exits_by_borrowing_24h"]
 SHOCKS = ["s1", "favourable", "s1_oracle", "s1_w7", "s1_fill", "s2", "s2_liq", "s2_underwater", "s2_oracle",
           "s2_fill", "zone_share", "liq_share", "s1_prev24", "vol24", "own_depeg", "unpriced_share", "adverse_bar",
           "adverse_bar_move", "timed_share"]
@@ -58,6 +60,13 @@ def _read(settings, table: str, columns: list[str], lo: pd.Timestamp, hi: pd.Tim
     return con.execute(q).df()
 
 
+def _columns(settings, table: str) -> set[str]:
+    """The columns a partitioned D6 table has (its files' union)."""
+    path = str(Path(settings.data_dir) / table / "market=*" / "month=*" / "part-0.parquet").replace("'", "''")
+    con = duckdb.connect()
+    return set(con.execute(f"DESCRIBE SELECT * FROM read_parquet('{path}', union_by_name = true)").df()["column_name"])
+
+
 def shift_circular(hours: pd.Series, start: pd.Timestamp, end: pd.Timestamp, days: int) -> pd.Series:
     """Each hour moved forward by `days` days within [start, end), the end wrapping round to the start."""
     offset = (pd.to_datetime(hours, utc=True) - start) + pd.Timedelta(days=days)
@@ -75,11 +84,13 @@ def within_24h_after(flag: pd.Series, hours: pd.Series, pools: pd.Series) -> pd.
 
 def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list[str] = "lending",
                markets: list[str] | None = None, group: str = "pure", horizon: int = 24,
-               unblind: bool = False) -> pd.DataFrame:
+               outcome: str | None = None, unblind: bool = False) -> pd.DataFrame:
     """The analysis panel (the module's head) for `window` (pilot, confirmatory, prospective), the pools of a
     class of D6_pools (`lending`, `low utilisation`) or a list of names (`Core USDC`), optionally only those of
-    `markets`, and a group of suppliers (`pure`, `pure_direct`, `pure_no_bots`, ...). Blinded unless `unblind`,
-    which needs gate G2 (the git tag `code-g2`)."""
+    `markets`, and a group of suppliers (`pure`, `pure_direct`, `pure_no_bots`, ...). `y` is the outflow over
+    `horizon` hours, or the column `outcome` of D6_outcomes (`outflow_24h_kept_out`, ...); the lagged outflows
+    stay the 24-hour and 7-day outflows before t. Blinded unless `unblind`, which needs gate G2 (the git tag
+    `code-g2`)."""
     settings = settings or load_settings()
     if unblind and not blinding.may_unblind(settings):
         raise PermissionError(f"unblinding needs gate G2: the repository has no tag `{blinding.UNBLIND_TAG}`")
@@ -87,6 +98,8 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
         raise ValueError(f"no group {group!r}: choose one of {', '.join(GROUPS)}")
     if f"outflow_{horizon}h" not in OUTCOMES:
         raise ValueError(f"no outflow over {horizon} hours: choose one of 1, 6, 24, 72, 168")
+    if outcome is not None and outcome not in OUTCOMES:
+        raise ValueError(f"no outcome {outcome!r}: choose one of {', '.join(OUTCOMES[2:])}")
     start, end = data.windows(settings)[window]
     con = data.connect(settings)
     pl = data.pools(con)
@@ -98,8 +111,11 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     keys = pick[["market", "reserve", "symbol", "pool", "class", "enters_utc"]].reset_index(drop=True)
     # the pool's state at each hour's start, and the group's outflows after it (the week before, for the lags)
     state = _read(settings, "derived/D6_state", ["symbol", *STATE], start, end, keys)
-    outc = _read(settings, "derived/D6_outcomes", OUTCOMES, start - 8 * pd.Timedelta(days=1), end, keys,
-                 where=f"t.\"group\" = '{group}'")
+    have = _columns(settings, "derived/D6_outcomes")
+    if outcome is not None and outcome not in have:
+        raise ValueError(f"D6_outcomes has no column {outcome!r}: rebuild it (`ch1runs panel`)")
+    outc = _read(settings, "derived/D6_outcomes", [c for c in OUTCOMES if c in have], start - 8 * pd.Timedelta(days=1),
+                 end, keys, where=f"t.\"group\" = '{group}'")
     df = state.merge(outc[outc["hour_utc"] >= start], on=["market", "reserve", "hour_utc"], how="left")
     for name, col, lag in (("y_prev24", "outflow_24h", 25), ("y_prev168", "outflow_168h", 169)):
         past = outc[["market", "reserve", "hour_utc", col]].rename(columns={col: name})
@@ -114,7 +130,7 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     # the variables of equation (1)
     df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")
     df = df.sort_values(["pool", "hour_utc"]).reset_index(drop=True)
-    df["y"] = df[f"outflow_{horizon}h"]
+    df["y"] = df[outcome or f"outflow_{horizon}h"]
     df["s"] = df["s1"]
     df["u10"] = 10 * df["utilisation"]
     df["s_u"] = df["s"] * df["u10"]
@@ -131,5 +147,6 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     df["u_above_99"] = df["utilisation"] > 0.99
     df["before_entry"] = df["hour_utc"] < pd.to_datetime(df["enters_utc"], utc=True)
     df.attrs.update({"blinded": not unblind, "window": window, "start": start, "end": end, "group": group,
-                     "horizon": horizon, "pools": sorted(df["pool"].unique())})     # those with data in the window
+                     "horizon": horizon, "outcome": outcome or f"outflow_{horizon}h",
+                     "pools": sorted(df["pool"].unique())})     # those with data in the window
     return df

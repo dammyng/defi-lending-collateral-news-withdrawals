@@ -1485,6 +1485,7 @@ One row per pool, hour and group, for the wallets in the group at the start of h
 | `balance`, `count` | float64, int64 | tokens | The group's balance and wallets ($1 or more) at the hour's start, as in D6_state |
 | `outflow_1h`, `_6h`, `_24h`, `_72h`, `_168h` | float64 | share | Their withdrawals in hours t + 1 to t + h, each net of what the same wallet deposits back in the same pool and transaction and counted up to its balance at the start of hour t, ÷ their balance then (levered wallets' also net of repayments the same wallet makes in the same transaction in the same market) |
 | `outflow_24h_uncapped` | float64 | share | The 24-hour outflow without the cap |
+| `outflow_24h_kept_out` | float64 | share | The robustness outcome of 26 October 2026, (b) (0.15.0): the 24-hour outflow without what each wallet puts back. Each withdrawal counts net of the deposits the same wallet makes into the same pool after it, in its hour or the 24 hours after (by block and log order within the hour; each deposit goes to the wallet's earliest withdrawals from the pool still open, first in first out, once; both net of same-transaction round trips), each wallet's counted up to its balance at the start of hour t, ÷ the group's balance then (levered wallets' also net of same-transaction repayments). At most `outflow_24h`; empty where the 48 hours after t run past the data's last hour |
 | `exit_share_24h` | float64 | share | The share of the group's wallets holding $1 or more that withdraw at least half their balance within 24 hours |
 | `net_flow_24h` | float64 | share | Deposits less withdrawals in hours t + 1 to t + 24 by the wallets in the group at the start of each flow's hour, ÷ the group's balance at the start of hour t |
 | `outflow_over_spare_24h` | float64 | share | The capped 24-hour withdrawals ÷ `spare_cash` at the start of hour t |
@@ -1555,7 +1556,11 @@ Built by `ch1runs panel` (D6_state, D6_outcomes and, for all markets and months,
 shocks` (D6_shocks) from D1, D1_comet_debt, D2 (the month and the one before: a month's first hour is the end of
 the month before), D3, D4, D5, R04 to R09, R12, R13 (the blocks' times, from 0.9.0), R18, D6_bot_links (from 0.12.0; `ch1runs panel` builds it first) and the registries. Manifest `params`: D6_state and
 D6_outcomes `market`, `month`, `digest`, `rules` (4 from 0.12.0: the group `pure_no_bots`; 3 from 0.9.0: round trips netted, the 5-minute timing; 2 from 0.8.0), `horizons`, `cover_hours`,
-`count_floor_usd`, `exit_share`, `groups`, `pools`, `rows`, `outcome_rows`, `stats`; D6_shocks `market`,
+`count_floor_usd`, `exit_share`, `groups`, `pools`, `rows`, `outcome_rows`, `stats`; D6_outcomes also (0.15.0)
+`outcome_rules` (5: `outflow_24h_kept_out`), `put_back_hours` (24) and `put_back` (by reserve: the tokens
+withdrawn in the month's hours, net of round trips, and what of them was put back within 24 hours, which `qa panel`
+recomputes from D1), its `digest` its own: from 0.15.0 a change to the outcomes' rules rebuilds D6_outcomes and
+leaves D6_state as it is; D6_shocks `market`,
 `month`, `digest`, `rules`, `unpriced_limit`, `timed_floor`, `rows`, `stats`; D6_pools `rules`,
 `min_supply_usd`, `lending_median_utilisation`, `low_p90_utilisation`, `measure_days`,
 `placebo_min_suppliers`, `robust_min_suppliers`, `min_borrow_cap_usd`, `pools`, `classes`. D6_shocks is at rules

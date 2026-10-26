@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.14.0 (26 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
-the code passes 297 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.15.0 (26 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 302 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -34,8 +34,10 @@ exchanges' published wallets, a reading of every contract that received withdraw
 the exchanges' deposit addresses. 0.11.0 to 0.13.0 follow ether paid out for WETH, add the MEV bots' wallets (a
 falsification group) and write the data report; the data were frozen as data v2.0 (G1) on 26 October 2026, git
 tag `data-v2.0`. 0.14.0 begins chunk 11 with notebooks (`notebooks/`, run in VS Code): one to explore the frozen
-data, and one that draws the blinding's secret and builds the blinded analysis panel. The rest of chunk 11 and
-chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+data, and one that draws the blinding's secret and builds the blinded analysis panel. 0.15.0 adds a robustness
+outcome, the 24-hour outflow without what each wallet puts back into the pool within a day (decided on 26 October
+2026), rebuilding D6_outcomes alone: data v2.1. The rest of chunk 11 and chunk 12 are planned in
+[docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -71,7 +73,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 297 offline tests, about a minute, no network (the analysis's 7 skip without its packages)
+make test         # 302 offline tests, about a minute, no network (the analysis's 9 skip without its packages)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?

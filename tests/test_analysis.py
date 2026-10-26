@@ -28,9 +28,9 @@ def _write(store, table, df, month_col=True):
                     store.partition(table, market=mk, month=mo), name=table.split("/")[1])
 
 
-def _world(store):
+def _world(store, kept=True):
     """Two lending pools of Aave Core over the pilot window (and the week before, for the lags): S1 equal to the
-    hours since the window's start, the outflow to that over 1,000, utilisation 0.5."""
+    hours since the window's start, the outflow to that over 1,000 (kept out: over 4,000), utilisation 0.5."""
     pools = pd.DataFrame({"market": ["aave_core", "aave_core"], "reserve": [USDC, WETH], "symbol": ["USDC", "WETH"],
                           "class": ["lending", "lending"],
                           "enters_utc": [START, START + pd.Timedelta(days=31)]})
@@ -60,8 +60,10 @@ def _world(store):
         o["balance"] = 100.0
         o["outflow_24h"] = o["n"] / 1000 + (0.5 if group == "levered" else 0.0)
         o["outflow_168h"] = o["n"] / 2000
+        o["outflow_24h_kept_out"] = o["n"] / 4000
         out.append(o)
-    _write(store, "derived/D6_outcomes", pd.concat(out).drop(columns="n"))
+    out = pd.concat(out).drop(columns="n")
+    _write(store, "derived/D6_outcomes", out if kept else out.drop(columns="outflow_24h_kept_out"))
     shocks = state[["market", "reserve", "hour_utc"]].copy()
     for c in panel.SHOCKS:
         shocks[c] = 0.0
@@ -119,6 +121,25 @@ def test_the_exclusions_and_flags(settings, store):
     assert usdc["u_above_99"].sum() == 1
     weth = df[df["pool"] == "Core WETH"]
     assert weth["before_entry"].sum() == 31 * 24 and not usdc["before_entry"].any()
+
+
+def test_the_robustness_outcome_can_be_y(settings, store):
+    _world(store)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools=["Core USDC"], outcome="outflow_24h_kept_out")
+    n = ((df["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(int)
+    assert (df["y"] == n / 4000).all() and df.attrs["outcome"] == "outflow_24h_kept_out"
+    assert (df["y_prev24"] == (n - 25) / 1000).all()                    # the lags stay the outflow's
+    with pytest.raises(ValueError, match="no outcome"):
+        panel.load_panel(settings, window="pilot", outcome="outflow_24h_everything")
+
+
+def test_the_robustness_outcome_needs_the_rebuilt_outcomes(settings, store):
+    _world(store, kept=False)
+    blinding.draw(settings)
+    assert panel.load_panel(settings, window="pilot", pools=["Core USDC"])["y"].notna().all()
+    with pytest.raises(ValueError, match="rebuild it"):
+        panel.load_panel(settings, window="pilot", outcome="outflow_24h_kept_out")
 
 
 def test_unblinding_needs_gate_g2(settings, store):

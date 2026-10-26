@@ -12,7 +12,9 @@ most charts have the table they are drawn from just above them. The charts are s
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
 Parquet files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the
-blinded panel, the only code that puts outcomes and shocks side by side.
+blinded panel, the only code that puts outcomes and shocks side by side. Its `y` is the 24-hour outflow, or with
+`outcome="outflow_24h_kept_out"` the robustness outcome of 26 October: the same outflow without what each wallet
+puts back into the pool within 24 hours (data v2.1).
 
 ## Setting up (once)
 

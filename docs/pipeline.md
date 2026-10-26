@@ -1331,6 +1331,30 @@ the pools enter the sample on 1 April 2024, so the entry rule does not apply to 
 scratch copy of the data folder, not the real one. To come in chunk 11: the pilot regression (03), the power
 simulation (04), the code frozen at G2, then equation (1) once.
 
+**The robustness outcome and data v2.1 (0.15.0).** Notebook 01 showed that much of what is withdrawn comes back
+within a day (decided on 26 October 2026, (b); docs/decisions.md): D6_outcomes gains `outflow_24h_kept_out`, the
+24-hour outflow without what each wallet puts back into the same pool in the hour of a withdrawal or the 24 after
+(each deposit to the wallet's earliest withdrawals still open, first in first out, once), each wallet's counted up
+to its balance at t, its window running to t + 48 (`Events.put_back`). The blinded loader takes it as `y` with
+`load_panel(..., outcome="outflow_24h_kept_out")`. D6_state and D6_outcomes now carry digests of their own, so
+`ch1runs panel` rebuilds D6_outcomes alone and leaves D6_state (and so D6_pools) as they are; `qa panel` checks the
+new outcome (within [0, the 24-hour outflow], empty exactly where its 48 hours run past the data) and recomputes
+what was put back, pool by pool, from D1 apart from the build in sample months. Tried on a copy of the Mac's data
+on 26 October 2026: the rebuild took about nine minutes (D6_state untouched, D6_pools skipped), `qa panel` passes
+(15 of 15; the recomputation agrees in all 382 sample pool-months), and over October 2023 to September 2026 the
+pure suppliers' mean 24-hour outflow keeps 38.5% of itself in Aave Core USDC (1.12% of 2.90%), 73% in Core USDT,
+83% in Core WETH, 68% in Aave Prime WETH and 88% in Compound v3 USDC. The data are frozen again as data v2.1, the
+same steps as G1:
+
+```bash
+ch1runs panel                        # D6_outcomes rebuilt: "built (outcomes only)"; D6_pools skipped
+ch1runs qa panel
+ch1runs report                       # "Ready to freeze: yes"
+ch1runs checksums
+shasum -a 256 ~/ch1-data/CHECKSUMS.sha256 ~/ch1-data/reports/data_report.md
+git tag -a data-v2.1 -m "Data v2.1: D6_outcomes with outflow_24h_kept_out; CHECKSUMS.sha256 <hash>, data_report.md <hash>"
+```
+
 ## Chunks 11 and 12 (to come)
 
 * **11. Confirmatory analysis.** Begun (above). To come: the pilot with S1 blinded and the power simulation; the
@@ -1341,7 +1365,7 @@ simulation (04), the code frozen at G2, then equation (1) once.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.14.0)
+## Module map (version 0.15.0)
 
 | Module | Role |
 | --- | --- |
@@ -1391,7 +1415,7 @@ simulation (04), the code frozen at G2, then equation (1) once.
 | `qa_returns.py` | Checks and report for D5 (chunk 9) |
 | `exposure.py` | D4: exposure shares at 00:00 and the debt entering the 5% band, liquidation and the underwater zone hour by hour (chunk 9) |
 | `qa_exposure.py` | Checks and report for D4, with the hand-check list of the largest collateral (chunk 9) |
-| `panel.py` | D6_state, D6_outcomes and D6_pools: the pool × hour state, suppliers by group, flows, outcomes and the pool list (chunk 9) |
+| `panel.py` | D6_state, D6_outcomes and D6_pools: the pool × hour state, suppliers by group, flows, outcomes (with the robustness outcome net of what is put back within a day, 0.15.0) and the pool list (chunk 9) |
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
