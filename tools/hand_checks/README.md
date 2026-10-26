@@ -17,12 +17,16 @@ the `ch1runs` package. They are kept as run, so that the worksheet in the data d
 2. `sheet.py` ranks the wallets by their peak and writes the worksheet `top500_suppliers.xlsx`: the 500
    largest, with R15's label for each, and empty columns to fill in by hand (sheet "Suppliers"), the
    instructions ("How to check") and the types ("Types"). It never overwrites a worksheet that exists.
-3. The worksheet was filled in by hand on 25 October 2026 (all 500 checked; 439 left unknown). It is kept in
-   the reports folder of the data deposit, `reports/hand_checks/top500_suppliers.xlsx`.
+3. The worksheet was filled in by hand on 25 October 2026 (all 500 checked; 439 left unknown); on 26 October
+   sources were added for the five named wallets that had none (ranks 83, 305, 310, 342 and 349) and changed
+   for two (109 and 320). It is kept in the reports folder of the data deposit,
+   `reports/hand_checks/top500_suppliers.xlsx`.
 4. `import_labels.py` turns the filled worksheet into the `manual` list of `config/labels.yaml`: a hand label
    names the owner, and changes the type only to an owner's kind (exchange, treasury, D3M, Liquidity Layer)
    or, for a contract, to another kind of contract; a named wallet without a source is left out. It prints
-   the list; with `--write` it fills an empty `manual: []`, as it did on 25 October.
+   the list; with `--write` it fills an empty `manual: []`, as it did on 25 October. On 26 October the list it
+   printed replaced the old one in `config/labels.yaml` as printed (68 labels: 61 named wallets, and 7 whose
+   type was corrected without a name), so the file and the worksheet can be compared line for line.
 
 The scripts read the data folder (`CH1RUNS_DATA_DIR`, default `./data`) and read and write the worksheet's
 folder (`HAND_CHECKS_DIR`, default `<CH1RUNS_REPORTS_DIR or data/reports>/hand_checks`). Besides the package's

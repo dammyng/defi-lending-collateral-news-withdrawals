@@ -6,7 +6,7 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.8.2 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
+**Status, version 0.8.3 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
 253 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
@@ -482,7 +482,7 @@ transfers of them later in the same transaction; then, for the addresses the fun
 of the token within a day (an exchange's deposit address forwards what it receives to the exchange's own
 wallets). Months go oldest first, as a month's second scan needs the previous month's first; `--max-gib`
 stops between months, so a free project's TiB can be used before a paid one. Which destinations are lending
-venues or exchanges is decided in chunk 9 (D6). Ether is not followed: WETH paid out as ether, by Aave's WETH
+venues or exchanges is settled in chunk 10 (D6's destinations; docs/decisions.md, 24 and 25 October). Ether is not followed: WETH paid out as ether, by Aave's WETH
 gateways or Compound's bulker, leaves no token transfer, and its receiver names the gateway.
 
 ### Governance actions and incidents (chunk 6, 0.6.1)

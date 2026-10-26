@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.8.3, 26 Oct 2026
+
+The supplier hand checks completed.
+
+- `config/labels.yaml`: the five named wallets that waited for a source have one (ranks 83, 305, 310, 342 and
+  349: Treehouse's tETH strategy, a vault; Index Coop's ETH2X token, a contract; Aave's Collector, already a
+  treasury by the code; a Nexo wallet, an exchange; a wallet reported as compromised, plain), and ranks 109 and
+  320 cite their Etherscan pages. 68 hand labels, printed again by `tools/hand_checks/import_labels.py` from
+  the worksheet. The only changes of type are Treehouse's strategy (contract to vault) and the Nexo wallet
+  (plain to exchange), which fall in the panel's groups as before, so D6's figures should not move; R15, D3
+  and D6 are rebuilt from them (`ch1runs labels`, `positions`, `panel`).
+- docs: chunk 10 holds the rest of D6 (where withdrawn funds go, the 5-minute timing) before the freeze;
+  "registered" becomes "frozen" where it described the plan.
+
 ## 0.8.2, 26 Oct 2026
 
 Housekeeping after the first hand checks of D4.

@@ -25,8 +25,8 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
-| 10 | Data report; freeze and deposit of data v2.0 | all | W9 (G1, Fri 11 Dec) | Planned |
-| 11 | Pilot with S1 blinded and power simulation; code registered; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
+| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Planned |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1130,17 +1130,20 @@ missing on days a market had no exposure shares at all.
 
 ## Chunks 10 to 12 (planned)
 
-* **10. Freeze (G1).** The data report; `ch1runs checksums`; deposit of data v2.0. (The design's index,
-  spare-cash and published-figure checks were brought forward to chunk 9's `qa panel`.)
-* **11. Confirmatory analysis.** The pilot with S1 blinded and the power simulation; registration of
-  code and pilot-based numbers (G2); equation (1) once, falsification tests, randomisation inference,
+* **10. The rest of D6, and the freeze (G1).** Where withdrawn funds go (exchanges recognised by the wallet
+  lists they publish, their deposit addresses by forwarding to them, other lending venues by their contracts;
+  docs/decisions.md, 24 and 25 October) and the design's 5-minute timing; the data report; `ch1runs checksums`
+  and a git tag (nothing is deposited before the replication package). The design's index, spare-cash and
+  published-figure checks were brought forward to chunk 9's `qa panel`.
+* **11. Confirmatory analysis.** The pilot with S1 blinded and the power simulation; the code and the
+  pilot-based numbers frozen (G2); equation (1) once, falsification tests, randomisation inference,
   robustness with failed withdrawals (R14), replications; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.8.2)
+## Module map (version 0.8.3)
 
 | Module | Role |
 | --- | --- |
