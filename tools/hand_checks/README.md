@@ -87,7 +87,8 @@ as CSV:
   * `no`: the source puts another asset first, followed by that asset and its share (`no; wstETH 41%`);
   * `no source`: nothing dated within a month, or nothing about this pool.
 
-**When it is done.** The check passes if no row reads `no`, and at least one row with figures (`yes` or `close`)
+**When it is done.** `qa exposure` and the data report (`ch1runs report`) count the answers and say whether
+the rule is met. The check passes if no row reads `no`, and at least one row with figures (`yes` or `close`)
 supports each protocol's way of building D4: Aave Core, SparkLend and Compound v3. Any `no` is traced back to D4
 (the borrowers behind the share that day) before G1. The filled CSV stays in `reports/hand_checks/` for the data
 package. `qa exposure` writes it once and never overwrites it; if D4's figures ever change, the new ones go to

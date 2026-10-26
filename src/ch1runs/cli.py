@@ -1015,6 +1015,16 @@ def cmd_qa(settings: Settings, args) -> int:
     return 0 if ok else 1
 
 
+def cmd_report(settings: Settings, args) -> int:
+    """The data report for the freeze (G1): reports/data_report.md, from the QA reports, the manifests and the hand
+    checks; reads no table."""
+    from ch1runs.report import build_report
+
+    out = build_report(settings, _store(settings))
+    _print(out)
+    return 0 if out["ready_to_freeze"] else 1
+
+
 def cmd_checksums(settings: Settings, args) -> int:
     path = _store(settings).write_checksums(exclude=("source/",) if args.without_source else ())
     print(f"wrote {path}")
@@ -1253,6 +1263,11 @@ def build_parser() -> argparse.ArgumentParser:
                                      "exposure", "panel", "shocks", "destinations", "all"])
     s.set_defaults(func=cmd_qa)
 
+    s = sub.add_parser("report", help="the data report for the freeze (G1), reports/data_report.md: the design's "
+                                      "eleven checks, the QA reports (and whether each is current), the hand checks, "
+                                      "the tables and the open questions; reads no table; exits 1 until the data may "
+                                      "be frozen")
+    s.set_defaults(func=cmd_report)
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")
     s.add_argument("--without-source", action="store_true",
                    help="leave out source/ (raw logs), when the deposit does not include them")

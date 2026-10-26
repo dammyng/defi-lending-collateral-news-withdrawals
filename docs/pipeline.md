@@ -1263,6 +1263,39 @@ In the lending pools the bots' wallets hold 2.6% of the pure balance and make 9.
 24-hour outflow (Core's USDT 9.4%, USDC 10.6%, WETH 5.4%; Prime's WETH 25.5%), which averages 2.28% of the pure
 balance. Measured on the outcome side only: no shock was read.
 
+## The data report and the freeze (G1; 0.13.0)
+
+The design's gate G1: "passing all eleven [checks] freezes data v2.0", with a data report (W9). `ch1runs report`
+(report.py) writes `reports/data_report.md` and `.json` from what is already there, reading no table: the QA
+reports, the manifest of every file, the hand checks' worksheets and docs/decisions.md. It sets out:
+
+* the design's eleven checks, each with the QA checks that carry it (supply reconciliation: `qa ledger` and `qa
+  positions`; indexes and rates, spare cash and the published figures: `qa panel`; coverage: `qa hours`, `qa
+  logs`, `qa comet` and `qa tx`; attribution: `qa ledger`; pure suppliers: `qa positions`; exchange and on-chain
+  prices: `qa prices`; exposure shares: `qa exposure` with the hand check of the largest collateral; time: `qa
+  hours` and `qa tx`), met only when all of them pass and their reports are current;
+* every QA report: pass or fail, and stale when a file it checks was built after it was written (every report
+  records when it was written from 0.13.0; before, the file's own time);
+* the hand checks against their pass rules: the routed withdrawals, the pure suppliers, the largest collateral
+  (no row `no`, and a row with figures for each of Aave, SparkLend and Compound v3) and the deposit addresses (45
+  of 50);
+* every table: files, rows, size, months, when it was last built and by which version, and whether a QA report
+  checks it; the commits that built the data, and the files built from a tree with uncommitted changes;
+* the open questions and known gaps of docs/decisions.md.
+
+It exits 1 until every QA report passes and is current, the eleven checks are met and the hand checks pass. The
+freeze, in order:
+
+```bash
+ch1runs qa all                       # every check again, on the data as they are (some read the endpoint)
+ch1runs report                       # reports/data_report.md: "Ready to freeze: yes"
+ch1runs checksums                    # <data>/CHECKSUMS.sha256: every file hashed again against its manifest
+shasum -a 256 ~/ch1-data/CHECKSUMS.sha256 ~/ch1-data/reports/data_report.md
+git tag -a data-v2.0 -m "Data v2.0 (G1): CHECKSUMS.sha256 <hash>, data_report.md <hash>"
+```
+
+The tag ties the code to the data: the checksums name every file, and the report the checks they passed.
+
 ## Chunks 10 to 12 (planned)
 
 * **10. The rest of D6, and the freeze (G1).** Built: the round trips and the 5-minute timing (0.9.0) and where
@@ -1277,7 +1310,7 @@ balance. Measured on the outcome side only: no shock was read.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.12.0)
+## Module map (version 0.13.0)
 
 | Module | Role |
 | --- | --- |
@@ -1331,6 +1364,7 @@ balance. Measured on the outcome side only: no shock was read.
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
+| `report.py` | `ch1runs report`: the data report for the freeze (G1), from the QA reports, the manifests, the hand checks and docs/decisions.md (0.13.0) |
 | `bots.py` | D6_bot_links: the wallets linked to the named MEV bots (the bots, their creators, and wallets that paid one in the block of their withdrawal), for D6's group `pure_no_bots` (chunk 10, 0.12.0) |
 | `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |

@@ -46,8 +46,9 @@ def _write(settings, name: str, title: str, checks: list[dict[str, Any]], tables
     out_dir = settings.reports_dir / "qa"
     out_dir.mkdir(parents=True, exist_ok=True)
     ok = all(c["pass"] for c in checks)
-    (out_dir / f"{name}.json").write_text(json.dumps({"pass": ok, "checks": checks, "tables": tables},
-                                                     indent=2, default=str))
+    written = dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")      # for the data report: stale or not
+    (out_dir / f"{name}.json").write_text(json.dumps({"pass": ok, "written_utc": written, "checks": checks,
+                                                      "tables": tables}, indent=2, default=str))
     lines = [f"# {title}", "", f"Overall: **{'PASS' if ok else 'FAIL'}**", "", "| Check | Result | Detail |",
              "| --- | --- | --- |"]
     for c in checks:

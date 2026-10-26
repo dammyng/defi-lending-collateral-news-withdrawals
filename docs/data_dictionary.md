@@ -1722,7 +1722,11 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 `chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
 `chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`, `chunk8_positions.md|json` (0.7.0),
 `chunk9_returns.md|json`, `chunk9_exposure.md|json`, `chunk9_panel.md|json` and `chunk9_shocks.md|json` (0.8.0),
-`chunk10_destinations.md|json` (0.10.0): checks with pass or fail and summary tables.
+`chunk10_destinations.md|json` (0.10.0): checks with pass or fail and summary tables; the JSON records when it
+was written (`written_utc`, from 0.13.0). `reports/data_report.md|json` (0.13.0, `ch1runs report`): the data
+report for the freeze, built from the QA reports, the manifests, the hand checks and docs/decisions.md (the
+design's eleven checks, the QA reports and whether each is current, the hand checks, the tables, the open
+questions; `ready_to_freeze` and its `reasons`).
 `reports/hand_checks/d4_largest_collateral.csv` (0.8.0): the largest collateral of the main pools on the design's
 five dates, with empty `matches_dashboard` and `dashboard_and_date_read` for the hand check against public risk
 dashboards. `reports/hand_checks/d6_deposit_addresses.csv` (0.10.0): 50 deposit addresses drawn with a fixed seed

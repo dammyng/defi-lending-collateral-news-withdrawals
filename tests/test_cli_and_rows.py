@@ -61,7 +61,7 @@ def test_parser_lists_every_command():
                             "uniswap-v4-sources", "uniswap-v4-prices", "chainlink-logs", "bq-probe", "tx-meta",
                             "morpho-borrows", "stablecoin-supply", "governance", "labels", "transfers", "ledger",
                             "ledger-audit", "positions", "returns", "exposure", "panel", "shocks", "bot-links",
-                            "exchange-wallets", "destination-probes", "destinations", "qa", "checksums"}
+                            "exchange-wallets", "destination-probes", "destinations", "qa", "report", "checksums"}
 
 
 def test_a_used_up_allowance_ends_the_command_cleanly(settings, monkeypatch, caplog):

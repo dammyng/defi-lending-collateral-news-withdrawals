@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.13.0, 26 Oct 2026
+
+The data report for the freeze (G1).
+
+- `ch1runs report` (report.py): `reports/data_report.md` and `.json`, from the QA reports, every table's
+  manifest, the hand checks' worksheets and docs/decisions.md; it reads no table. How each of the design's eleven
+  checks stands, with the QA checks that carry it; whether each QA report passes and is current (no file it
+  checks built after it); the hand checks against their pass rules; the tables (files, rows, size, months, the
+  code that built them); the open questions and known gaps; and whether the data may be frozen (it exits 1 until
+  they may). docs/pipeline.md sets out the freeze: `qa all`, `report`, `checksums`, a git tag.
+- `qa exposure` says how far the hand check of the largest collateral is filled in and whether its pass rule is
+  met (no `no`, and a row with figures for each of Aave, SparkLend and Compound v3).
+- Every QA report records when it was written (`written_utc`). 290 tests.
+
 ## 0.12.0, 26 Oct 2026
 
 Decision (a) of 26 October on the MEV bots: the confirmatory sample stays the pure suppliers, and a falsification

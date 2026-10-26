@@ -12,7 +12,8 @@
 * the design's hand check: the largest collateral of the main pools on five dates, listed for comparison with
   public risk dashboards (reports/hand_checks/d4_largest_collateral.csv). The worksheet is written once and
   never overwritten, since it is filled in by hand; if D4's figures change, the new ones go to
-  d4_largest_collateral_current.csv beside it, and the report says so;
+  d4_largest_collateral_current.csv beside it, and the report says so; it also says how far the worksheet is
+  filled in and whether the README's pass rule is met (`d4_verdict`);
 * for S2, how often a pool's debt crosses each line (within 5% of liquidation, into liquidation, underwater) in
   stablecoin and other pools, by market prices and by oracle prices.
 """
@@ -126,6 +127,48 @@ def _keep_worksheet(path, rows: list[dict]) -> str:
     differ = sum(1 for a, b in zip(kept, now, strict=False) if a != b) + abs(len(kept) - len(now))
     return (f"kept; {differ} of its rows differ from D4 as built now, whose figures are in {side.name}: the checks "
             "made on the worksheet refer to the figures it shows")
+
+
+ANSWERS = ("yes", "close", "consistent", "no", "no source")
+FIGURES = ("yes", "close")                    # answers resting on a source's figures
+WAYS = {"aave_core": "Aave", "aave_prime": "Aave", "sparklend": "SparkLend"}   # Compound v3: comet_*
+
+
+def _answer(text: str | None) -> str:
+    """What a `matches_dashboard` cell answers: one of ANSWERS, `blank`, or `other`."""
+    t = (text or "").strip().lower()
+    if not t:
+        return "blank"
+    if t.startswith("no source"):
+        return "no source"
+    for a in ("yes", "close", "consistent"):
+        if t.startswith(a):
+            return a
+    return "no" if t == "no" or t.startswith(("no;", "no:", "no ", "no,")) else "other"
+
+
+def d4_verdict(path) -> tuple[str, bool | None]:
+    """The hand check's pass rule (tools/hand_checks/README.md) on the filled worksheet: no row reads `no`, and a
+    row with figures (`yes` or `close`) supports each protocol's way of building D4 (Aave, SparkLend, Compound v3).
+    (detail, met), met None while nothing is filled in."""
+    if not path.is_file():
+        return "not written yet", None
+    with path.open(newline="", encoding="utf-8-sig") as fh:
+        got = list(csv.DictReader(fh))
+    answers = [(WAYS.get(r.get("market", ""), "Compound v3"), _answer(r.get("matches_dashboard"))) for r in got]
+    tally = Counter(a for _w, a in answers)
+    filled = len(got) - tally.get("blank", 0)
+    if not filled:
+        return f"0 of {len(got)} rows filled in", None
+    backed = {w: any(a in FIGURES for w_, a in answers if w_ == w) for w in ("Aave", "SparkLend", "Compound v3")}
+    words = ", ".join(f"{tally[a]} {a}" for a in (*ANSWERS, "other", "blank") if tally.get(a))
+    lacking = [w for w, ok in backed.items() if not ok]
+    met = not tally.get("no") and not lacking and not tally.get("other")
+    why = ("the pass rule is met" if met else
+           "a row reads `no`: trace it in D4 before G1" if tally.get("no") else
+           f"a word other than the README's: {tally['other']} rows" if tally.get("other") else
+           f"no row with figures (`yes` or `close`) yet for {' and '.join(lacking)}")
+    return f"{filled} of {len(got)} rows filled in ({words}): {why}", met
 
 
 def qa_exposure(settings, store, hour_index) -> bool:
@@ -254,8 +297,11 @@ def qa_exposure(settings, store, hour_index) -> bool:
                             "is no more than lay outside or inside it", "pass": not bad_hours,
                    "detail": "; ".join(bad_hours[:5]) or "all"})
     out = settings.reports_dir / "hand_checks" / "d4_largest_collateral.csv"
+    kept = _keep_worksheet(out, hand)
     checks.append({"check": "the hand check's worksheet (reports/hand_checks/d4_largest_collateral.csv) is written "
-                            "once and never overwritten", "pass": True, "detail": _keep_worksheet(out, hand)})
+                            "once and never overwritten; how far it is filled in, against the pass rule "
+                            "(tools/hand_checks/README.md)", "pass": True,
+                   "detail": f"{kept}; {d4_verdict(out)[0]}" if out.is_file() else kept})
     tables["The design's hand check: the largest collateral of the main pools (compare with public risk dashboards; "
            "reports/hand_checks/d4_largest_collateral.csv)"] = [
         {k: v for k, v in r.items() if k not in ("matches_dashboard", "dashboard_and_date_read")} for r in hand]

@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.12.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
-285 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.13.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
+290 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -647,6 +647,13 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check
 against BigQuery is made, log by log, with R13.
+
+**The data report and the freeze (G1, 0.13.0).** `ch1runs report` writes `reports/data_report.md` (and `.json`)
+from the QA reports, every table's manifest, the hand checks and docs/decisions.md, reading no table: how each of
+the design's eleven checks stands and which QA checks carry it, whether each QA report passes and is current (no
+file it checks built after it), the hand checks against their pass rules, every table's files, rows, size, months
+and the code that built it, and the open questions. It exits 1 until the data may be frozen; then `ch1runs
+checksums` and a git tag freeze them (docs/pipeline.md, the freeze).
 
 ## Reproducibility and blinding
 
