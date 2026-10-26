@@ -128,6 +128,35 @@ def test_ether_paid_out_is_followed_through_the_owner_s_own_payments(settings):
     assert (DW.WETH, DW.X + 40 * H, "pure_direct") not in r
 
 
+def test_ether_that_created_a_contract_is_unidentified(settings):
+    """A payment of ether with no recipient (its transaction created a contract): unidentified, counted with the
+    contracts not recognised but not listed among them (no address), and neither probed nor counted as not probed."""
+    import datetime as dt
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    import ch1runs.qa_destinations as Q
+
+    win, store, hidx, ws = DW.build(settings, destinations=False)
+    p = store.partition(DW.R12_ETHER_PAYMENTS, month="2023-10")
+    rows = store.read(p).to_pylist()
+    (first,) = [r for r in rows if r["withdrawal_transaction_hash"] == ws["W7"].tx and r["to_address"] == DW.BIN_HOT]
+    rows.append(first | {"block_number": first["block_number"] + 25, "to_address": None,
+                         "block_timestamp": first["block_timestamp"] + dt.timedelta(seconds=300),
+                         "amount": Decimal(5 * 10**16), "seconds_after": first["seconds_after"] + 300})
+    store.write(pa.Table.from_pylist(rows, schema=DW.ETHER_PAYMENTS_SCHEMA), p, name="R12_ether_payments", params={})
+    assert None not in D.destination_addresses(store) and D.CREATION not in D.destination_addresses(store)
+    D.build_destinations(win, store, hidx)
+    w7 = _rows(store)[(DW.WETH, DW.X + 20 * H, "levered")]
+    assert _classes(w7) == _want(exchange=0.6, same_pool=0.1, unidentified=0.05, held=0.25)
+    params = store.manifest(store.partition(D.D6_DESTINATIONS, market="aave_core", month="2023-10"))["params"]
+    assert params["unidentified_to_contracts"] == {DW.USDC: pytest.approx(110), DW.WETH: pytest.approx(0.05)}
+    assert DW.WETH not in params["unidentified_contracts"]
+    assert params["month_stats"]["destinations_not_probed"] == 0 and params["month_stats"]["ether_payments_read"] == 5
+    assert Q.qa_destinations(win, store, hidx, DW.TxClient(ws))
+
+
 def test_cut_windows_are_marked(settings):
     _win, store, _hidx, _ws = DW.build(settings)
     r = _rows(store)
@@ -217,6 +246,22 @@ def test_the_destination_checks_pass_and_the_worksheet_is_kept(settings):
     assert ws["detail"] == "kept; 2 of 2 checked (1 deposit, 1 wallet): the pass rule cannot be met"
     with sheet.open(newline="") as fh:
         assert list(csv.DictReader(fh))[1]["pattern"] == "Wallet"          # never overwritten
+
+
+def test_a_word_the_worksheet_does_not_know_is_reported(tmp_path):
+    from ch1runs.qa_destinations import WORKSHEET_KEYS, keep_worksheet
+
+    rows = [{**{k: f"{k}-{i}" for k in WORKSHEET_KEYS}, "pattern": "", "label_seen": "", "checked": ""}
+            for i in range(2)]
+    sheet = tmp_path / "sheet.csv"
+    assert keep_worksheet(sheet, rows) == "written: 2 addresses to check"
+    filled = [rows[0] | {"pattern": "deposit: sweeps each receipt"}, rows[1] | {"pattern": "contract: a proxy"}]
+    with sheet.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(filled)
+    assert keep_worksheet(sheet, rows) == ("kept; 2 of 2 checked (1 deposit, 1 not one of the four words: contract): "
+                                           "the pass rule cannot be met")
 
 
 def test_the_checks_fail_where_a_window_is_missing(settings):

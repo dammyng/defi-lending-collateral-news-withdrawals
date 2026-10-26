@@ -1242,7 +1242,7 @@ questions).
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.11.0)
+## Module map (version 0.11.1)
 
 | Module | Role |
 | --- | --- |

@@ -24,7 +24,8 @@ Tables:
 * R12_ether_windows (raw, month): one row per candidate and month searched: its key, owner and receiver, its times,
   the payments found that month and whether the window was cut short (`carried`: a withdrawal of the month before);
 * R12_ether_payments (raw, month): the payments, each with its withdrawal's key, recipient, value (wei) and seconds
-  after the withdrawal.
+  after the withdrawal. A payment that created a contract has no recipient (`to_address` null, from 0.11.1): the
+  answer does not carry the new contract's address.
 
 `ch1runs transfers --ether` builds them (dry-run first, with `--dry-run`, free); `ch1runs destination-probes` then
 reads the recipients that no token reached, and `ch1runs destinations` follows the ether.
@@ -156,7 +157,7 @@ PAYMENTS_SCHEMA = pa.schema([
     pa.field("block_number", pa.int64(), nullable=False),
     pa.field("block_timestamp", _TS, nullable=False),
     pa.field("transaction_index", pa.int32(), nullable=False),
-    pa.field("to_address", pa.string(), nullable=False),
+    pa.field("to_address", pa.string()),             # null: the transaction created a contract (0.11.1)
     pa.field("amount", DEC),
     pa.field("seconds_after", pa.int32()),
 ])
@@ -459,11 +460,12 @@ def build_ether_month(ectx: EtherContext, month: str, *, force: bool = False) ->
                 "capped": capped, "beyond_extraction": c.stop >= end})
             for r in mine:
                 ts = int(r["block_timestamp"].timestamp())
+                to = r["to_address"].lower() if r["to_address"] else None      # none: it created a contract
                 payments.append({
                     "market": c.market, "withdrawal_block": c.block, "withdrawal_transaction_hash": c.tx_hash,
                     "withdrawal_log_index": c.log_index, "withdrawal_part": c.part, "owner": c.owner,
                     "block_number": r["block_number"], "block_timestamp": _time(ts),
-                    "transaction_index": r["transaction_index"], "to_address": r["to_address"].lower(),
+                    "transaction_index": r["transaction_index"], "to_address": to,
                     "amount": _amount(r["value"]), "seconds_after": ts - c.ts if c.exact else None})
     windows.sort(key=lambda r: (r["block_number"], r["log_index"], r["part"], r["market"]))
     payments.sort(key=lambda r: (r["withdrawal_block"], r["withdrawal_log_index"], r["withdrawal_part"], r["market"],
@@ -472,7 +474,8 @@ def build_ether_month(ectx: EtherContext, month: str, *, force: bool = False) ->
              "windows": len(plan.windows), "with_a_payment": sum(r["payments"] > 0 for r in windows),
              "capped": sum(r["capped"] for r in windows), "payments": len(payments),
              "index_unknown": sum(r["transaction_index"] is None for r in windows),
-             "amounts_too_large": sum(r["amount"] is None for r in payments)}
+             "amounts_too_large": sum(r["amount"] is None for r in payments),
+             "contract_creations": sum(r["to_address"] is None for r in payments)}
     for table, rws, schema in ((R12_ETHER_WINDOWS, windows, WINDOWS_SCHEMA), (R12_ETHER_PAYMENTS, payments,
                                                                                PAYMENTS_SCHEMA)):
         store.write(pa.Table.from_pylist(rws, schema=schema), paths[table], name=table.split("/", 1)[1],

@@ -3,6 +3,19 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.11.1, 26 Oct 2026
+
+- `ch1runs transfers --ether` stopped on March 2025 at a payment of ether that created a contract (a transaction
+  with no recipient: 0.0002 ether, the only one among the 42,435 rows of the answers stored to March 2025).
+  R12_ether_payments now keeps it, with `to_address` empty, and counts such payments in its manifest
+  (`contract_creations`). The query and the stored answers are unchanged: no month is scanned again, and the
+  months built before keep their files.
+- `ch1runs destinations` classes ether that created a contract as `unidentified`, counted with the contracts not
+  recognised (`unidentified_to_contracts`) but not listed among them (`unidentified_contracts`: it has no
+  address), and not counted as not probed. Rules unchanged: no month built before held such a payment.
+- `qa destinations`: a word in the hand check's `pattern` column other than the four the README names is reported
+  apart (it counts against the pass rule, as before). 281 tests.
+
 ## 0.11.0, 26 Oct 2026
 
 Decision 1a of 26 October: WETH paid out as ether is followed.

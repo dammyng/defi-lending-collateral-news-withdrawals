@@ -119,7 +119,8 @@ token transfers tab) and look at its transfers over its life, not only the one f
 Fill in, in the CSV or in a copy opened in Excel or Numbers and saved as CSV:
 
 * `pattern`: one of the four words above, alone or followed by a colon and a note (`deposit`, `deposit: sweeps
-  each receipt to Binance 14`, `other: a bridge`); the report reads the first word;
+  each receipt to Binance 14`, `other: a bridge`); the report reads the first word, and reports a word other
+  than these four apart (it counts against, as `unclear` does);
 * `label_seen`: any public label of the address (Etherscan's name tag, or another explorer's), with the site, or
   `none`; a label is supporting evidence only: the pattern decides;
 * `checked`: the date and your initials (`26 Oct 2026 KD`).

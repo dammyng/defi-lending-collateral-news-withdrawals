@@ -27,8 +27,9 @@ transaction), and classed by where they went:
   routed through when it sent nothing on in the transaction (decided 25 October), where the ether cannot be
   followed: an owner that is a contract (its payments are no transactions of its own), or a month R12's ether scan
   has not reached (from 0.11.0, decided 26 October, 1a: an account's own payments of ether within the hour are
-  followed, R12_ether_payments, and classed as the tokens are; ether wrapped back into WETH is held, and ether
-  supplied through a gateway lending, or `same_pool` for the withdrawal's own market); and the
+  followed, R12_ether_payments, and classed as the tokens are; ether wrapped back into WETH is held, ether
+  supplied through a gateway lending, or `same_pool` for the withdrawal's own market, and ether that created a
+  contract unidentified, counted with the contracts not recognised, 0.11.1); and the
   few withdrawals R12 did not follow (no window; paid elsewhere in a transaction whose index R12 lacked), counted in
   each month's manifest and failed by `qa destinations` when there are any of the first kind.
 
@@ -99,6 +100,7 @@ UNKNOWN_LISTED = 20                    # contracts not recognised, listed per to
 GROUPS = P.GROUPS
 PARTITION = ("pure", "levered", "sky", "treasury")   # the groups that partition the wallets of known status
 ZERO = "0x" + "00" * 20
+CREATION = "contract_creation"         # the recipient of a payment of ether that created a contract (no address)
 ADDRESS = re.compile(r"0x[0-9a-fA-F]{40}")
 WETH = "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2"
 _TS = pa.timestamp("s", tz="UTC")
@@ -480,7 +482,7 @@ def destination_addresses(store) -> list[str]:
         found.update(x.lower() for x in pc.unique(t["receiver"]).to_pylist())
     for f in store.files(R12_ETHER_PAYMENTS):            # where owners paid the ether out (R12's third scan)
         t = store.read(f, columns=["to_address"])
-        found.update(x.lower() for x in pc.unique(t["to_address"]).to_pylist())
+        found.update(x.lower() for x in pc.unique(t["to_address"]).to_pylist() if x)   # none: a new contract
     found.discard(ZERO)
     return sorted(found)
 
@@ -680,7 +682,10 @@ class Classifier:
     def ether(self, address: str, market: str, token: str) -> str:
         """The class of ether that the owner of a withdrawal of WETH (`token`) from `market` paid to `address`
         (R12's third scan): wrapped back into WETH, still the owner's (`held`); supplied as ether through a gateway,
-        to the gateway's market (`same_pool` if it is the withdrawal's); else as for the token."""
+        to the gateway's market (`same_pool` if it is the withdrawal's); paid to create a contract, unidentified (a
+        contract not recognised: its address is not in R12's answer); else as for the token."""
+        if address == CREATION:
+            return "unidentified"
         if address == token:
             return "held"
         if address in self.lists["gateways"]:
@@ -693,14 +698,16 @@ class Classifier:
     def kind(self, address: str, token: str | None = None) -> str:
         """What an address is, for the unidentified: one of NAMED (config/destinations.yaml), a contract of the
         study's markets sent another token than its pool's (`study_collateral`: collateral posted to a Comet), the
-        zero address, a contract, an account (no code, or an EIP-7702 designator), or not known (not probed, or its
-        probe failed)."""
+        zero address, a contract (ether that created one too), an account (no code, or an EIP-7702 designator), or
+        not known (not probed, or its probe failed)."""
         if address in self.lists.get("named", {}):
             return self.lists["named"][address]
         if address in self.pool_of and self.pool_of[address][1] != token:
             return "study_collateral"
         if address == ZERO:
             return "zero_address"
+        if address == CREATION:
+            return "contracts"                 # ether that created a contract (0.11.1)
         code = (self.probe.get(address) or {}).get("code")
         return {"contract": "contracts", "none": "accounts", "designator": "accounts"}.get(code, "not_probed")
 
@@ -880,7 +887,7 @@ def _read_ether(store, wd: dict[tuple, dict], months: list[str]) -> dict[tuple[i
                 continue
             ident = (int(bn_), int(ti_))
             if ident not in amounts:
-                amounts[ident] = [int(am_) / 1e18, to_.lower()]
+                amounts[ident] = [int(am_) / 1e18, to_.lower() if to_ else CREATION]
             w["ether_t"].append(ident)
     return amounts
 
@@ -1001,7 +1008,7 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
             if c == "unidentified":
                 kind = classify.kind(to, token)
                 tallies[mk][f"unidentified_to_{kind}"][token] += v
-                if kind == "contracts":
+                if kind == "contracts" and to != CREATION:           # a new contract has no address to list
                     unknown[(mk, token, to)] += v
             elif c == "lending" and to in classify.pool_of:
                 tallies[mk]["lending_to_study_markets"][token] += v       # another of the study's pools

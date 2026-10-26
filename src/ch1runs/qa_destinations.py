@@ -153,7 +153,10 @@ def keep_worksheet(path, rows: list[dict]) -> str:
     now = [tuple(str(r.get(k) if r.get(k) is not None else "").strip() for k in WORKSHEET_KEYS) for r in rows]
     filled = Counter(_pattern(r.get("pattern")) for r in got)
     done = len(got) - filled.get("blank", 0)
-    tally = ", ".join(f"{filled[p]} {p}" for p in (*PATTERNS, "blank") if filled.get(p)) or "none"
+    odd = sorted(w for w in filled if w not in (*PATTERNS, "blank"))     # words the README does not name
+    tally = ", ".join([f"{filled[p]} {p}" for p in (*PATTERNS, "blank") if filled.get(p)]
+                      + ([f"{sum(filled[w] for w in odd)} not one of the four words: {', '.join(odd)}"] if odd
+                         else [])) or "none"
     need = math.ceil(PASS_SHARE * len(got) - 1e-9)
     verdict = ("the pass rule is met" if filled.get("deposit", 0) >= need
                else "the pass rule cannot be met" if done - filled.get("deposit", 0) > len(got) - need

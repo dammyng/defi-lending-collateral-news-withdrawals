@@ -117,17 +117,21 @@ def _scene(world):
 
 
 def test_the_owner_s_payments_of_ether_within_the_hour(world):
-    _scene(world)
+    t = _scene(world)
+    world.pay(t + 900, OWNER, None, 7_000)                # created a contract: no recipient
     world.run()
     fake = FakeEther(world)
     out = E.build_ether(world.settings, world.store, fake, world.hour_index, [OCT, NOV])
     assert fake.runs == [OCT] and out["months_to_scan"] == 2                 # November has no window
     (w,) = world.read(E.R12_ETHER_WINDOWS, OCT)
-    assert (w["owner"], w["receiver"], w["payments"], w["capped"], w["carried"]) == (OWNER, GATEWAY, 3, False, False)
+    assert (w["owner"], w["receiver"], w["payments"], w["capped"], w["carried"]) == (OWNER, GATEWAY, 4, False, False)
     assert w["transaction_index"] == 3
     pays = world.read(E.R12_ETHER_PAYMENTS, OCT)
-    assert [(p["to_address"], int(p["amount"])) for p in pays] == [(HOT, 1_000), (HOT, 2_000), (WALLET, 4_000)]
-    assert [p["seconds_after"] for p in pays] == [0, 600, 3600]
+    assert [(p["to_address"], int(p["amount"])) for p in pays] == [(HOT, 1_000), (HOT, 2_000), (None, 7_000),
+                                                                    (WALLET, 4_000)]
+    assert [p["seconds_after"] for p in pays] == [0, 600, 900, 3600]
+    manifest = world.store.manifest(world.store.partition(E.R12_ETHER_PAYMENTS, month=OCT))
+    assert manifest["params"]["contract_creations"] == 1
     again = E.build_ether(world.settings, world.store, fake, world.hour_index, [OCT, NOV])
     assert fake.runs == [OCT] and again["built"] == "all months already complete"
 

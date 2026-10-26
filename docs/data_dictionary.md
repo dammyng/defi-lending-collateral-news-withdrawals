@@ -1606,12 +1606,13 @@ One row per payment and candidate, filed under the month of the payment · key `
 | Column | Type | Description |
 | --- | --- | --- |
 | `market`, `withdrawal_block`, `withdrawal_transaction_hash`, `withdrawal_log_index`, `withdrawal_part`, `owner` | | The withdrawal |
-| `block_number`, `block_timestamp`, `transaction_index`, `to_address` | | The payment: a transaction the owner sent, that succeeded, with value |
+| `block_number`, `block_timestamp`, `transaction_index`, `to_address` | | The payment: a transaction the owner sent, that succeeded, with value. `to_address` is empty where the transaction created a contract (from 0.11.1; the answer does not carry the new contract's address) |
 | `amount` | decimal128(38, 0) | Wei |
 | `seconds_after` | int32 | After the withdrawal's block (empty where its time is not exact) |
 
 Manifest `params` (both tables): `month`, `rules`, `plan_sha256`, `answer_sha256`, `candidates`, `carried`,
-`windows`, `with_a_payment`, `capped`, `payments`, `index_unknown`, `amounts_too_large`. The answers are stored in
+`windows`, `with_a_payment`, `capped`, `payments`, `index_unknown`, `amounts_too_large`, `contract_creations`
+(0.11.1; months built before have none). The answers are stored in
 `source/bigquery_transfers/hop=3/month=…/` with the query's key, as hops 1 and 2.
 
 ### `derived/D6_deposit_addresses.parquet`
@@ -1666,7 +1667,8 @@ one before and the next), the three tables above, `config/destinations.yaml` and
 `tokens_paid_to_another_address`, `tokens_paid_as_ether` and the like; what is `unidentified`, by kind
 (from 0.10.1): `unidentified_to_bots`, `_bridges`, `_sky`, `_flash_lenders` (named in the config, 0.10.2),
 `_study_collateral` (a token sent to one of the study's contracts that is not its pool's: collateral posted to
-a Comet), `_contracts`, `_accounts` (no code, or an EIP-7702 designator), `_zero_address` (burns) and
+a Comet), `_contracts` (with ether paid to create a contract, from 0.11.1, which `unidentified_contracts` does
+not list: it has no address), `_accounts` (no code, or an EIP-7702 designator), `_zero_address` (burns) and
 `_not_probed`. Rules 3 from 0.10.2 (`same_pool`; the named kinds), 2 from 0.10.1; `unidentified_contracts` (the 20 contracts not recognised that received the
 most of each token, with the tokens).
 
