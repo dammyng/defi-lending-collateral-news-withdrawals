@@ -3,6 +3,23 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.11.0, 26 Oct 2026
+
+Decision 1a of 26 October: WETH paid out as ether is followed.
+
+- `ch1runs transfers --ether`: R12's third scan, of BigQuery's `transactions` with `receipts`: for each withdrawal
+  of WETH paid to an address that sent no WETH on in the transaction, the owner's own transactions that carried
+  ether and succeeded, within the hour after it (R12_ether_windows, R12_ether_payments; the answers stored in
+  `source/bigquery_transfers/hop=3/`, with the guards of hops 1 and 2: a free dry run, the budget, a job cap,
+  recovered jobs). About 6 GiB a month expected.
+- `ch1runs destinations` follows that ether for owners that send transactions themselves (R15's plain and EIP-7702
+  accounts), first in, first out as for tokens: ether wrapped back into WETH is held, ether supplied through a
+  gateway is lending (or `same_pool` for the withdrawal's own market); a contract's ether stays unobserved. The
+  recipients of ether join the destinations `destination-probes` reads. Rules 4.
+- `qa destinations`: R12's ether scan covers every month or none yet; from the endpoint, on a sample of 100
+  withdrawals paid out by a gateway, the call names the owner as the ether's recipient (95% of those that can be
+  read); `qa destinations` now opens the endpoint when `ETH_RPC_URL` is set. 279 tests (the query also on DuckDB).
+
 ## 0.10.2, 26 Oct 2026
 
 Decisions 2a and 3a of 26 October (docs/decisions.md, second table).

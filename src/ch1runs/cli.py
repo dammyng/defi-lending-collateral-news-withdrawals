@@ -635,8 +635,14 @@ def cmd_transfers(settings: Settings, args) -> int:
     store = _store(settings)
     hour_index = HourIndex.from_store(store)
     _require_index_from(hour_index, settings.state_start, "extraction.state_start")
-    registry, comets = _lending_registries(settings, store)
     months = transfer_months(settings, args.start_month, args.end_month)
+    if args.ether:   # the third scan (chunk 10): the owners' own payments of ether after WETH paid out as ether
+        from ch1runs.ether import build_ether
+
+        _print(build_ether(settings, store, LazyRunner(settings), hour_index, months, force=args.force,
+                           requery=args.requery, dry_run=args.dry_run, max_usd=args.max_usd, max_gib=args.max_gib))
+        return 0
+    registry, comets = _lending_registries(settings, store)
     _print(build_transfers(settings, store, LazyRunner(settings), hour_index, registry, comets, months,
                            force=args.force, requery=args.requery, dry_run=args.dry_run, max_usd=args.max_usd,
                            max_gib=args.max_gib))
@@ -991,7 +997,12 @@ def cmd_qa(settings: Settings, args) -> int:
         if args.which == "all" and not store.files(D6_DESTINATIONS):
             print("chunk 10 (where withdrawn funds go) not run yet: its checks are skipped")
         else:
-            ok &= qa_destinations(settings, store, HourIndex.from_store(store))
+            client = _client(settings) if settings.rpc.url else None
+            try:
+                ok &= qa_destinations(settings, store, HourIndex.from_store(store), client)
+            finally:
+                if client is not None:
+                    client.close()
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -1161,6 +1172,9 @@ def build_parser() -> argparse.ArgumentParser:
                         "project or another")
     s.add_argument("--force", action="store_true", help="rebuild R12 from the stored answers (no query, free)")
     s.add_argument("--requery", action="store_true", help="scan again even months answered (billed)")
+    s.add_argument("--ether", action="store_true",
+                   help="chunk 10: the third scan instead, the owners' own payments of ether within the hour after "
+                        "WETH was paid out to them as ether (transactions with receipts; after R12's transfers)")
     s.set_defaults(func=cmd_transfers)
 
     s = sub.add_parser("ledger", help="chunk 7: the ledger of balance changes D1, from R02, R03, R06, R07 and R13 "

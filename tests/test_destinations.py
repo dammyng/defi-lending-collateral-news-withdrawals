@@ -119,11 +119,18 @@ def test_each_transfer_counts_once_first_in_first_out(settings):
     assert (DW.USDC, DW.RT, "pure") not in r                            # the round trip withdrew nothing
 
 
-def test_weth_paid_out_as_ether_is_unobserved_and_cut_windows_are_marked(settings):
+def test_ether_paid_out_is_followed_through_the_owner_s_own_payments(settings):
     _win, store, _hidx, _ws = DW.build(settings)
     r = _rows(store)
-    assert _classes(r[(DW.WETH, DW.X + 20 * H, "levered")]) == _want(unobserved=1.0)     # the gateway
-    assert _classes(r[(DW.WETH, DW.X + 30 * H, "levered")]) == _want(unobserved=0.5)     # the router it went through
+    assert _classes(r[(DW.WETH, DW.X + 20 * H, "levered")]) == _want(exchange=0.6, same_pool=0.1, held=0.3)
+    assert _classes(r[(DW.WETH, DW.X + 30 * H, "levered")]) == _want(held=0.5)          # kept for the hour
+    assert _classes(r[(DW.WETH, DW.X + 40 * H, "pure")]) == _want(unobserved=0.2)       # a vault's: not followed
+    assert (DW.WETH, DW.X + 40 * H, "pure_direct") not in r
+
+
+def test_cut_windows_are_marked(settings):
+    _win, store, _hidx, _ws = DW.build(settings)
+    r = _rows(store)
     tm = r[(DW.USDC, DW.TM, "pure")]
     assert _classes(tm) == _want(unidentified=100) and tm["windows_cut_short"] == pytest.approx(100)
 
@@ -131,12 +138,14 @@ def test_weth_paid_out_as_ether_is_unobserved_and_cut_windows_are_marked(setting
 def test_the_month_s_manifest_counts_what_the_rows_do_not_show(settings):
     _win, store, _hidx, _ws = DW.build(settings)
     params = store.manifest(store.partition(D.D6_DESTINATIONS, market="aave_core", month="2023-10"))["params"]
-    assert params["stats"] == {"withdrawals": 9, "paid_to_the_owner": 5, "routed": 1, "paid_to_another_address": 1,
-                               "paid_as_ether": 2}
+    assert params["stats"] == {"withdrawals": 10, "paid_to_the_owner": 5, "routed": 1, "paid_to_another_address": 1,
+                               "paid_as_ether_followed": 2, "paid_as_ether": 1}
+    assert params["tokens_paid_as_ether_followed"] == {DW.WETH: pytest.approx(1.5)}
+    assert params["month_stats"]["ether_payments_read"] == 4
     assert params["unidentified_contracts"] == {DW.USDC: [[DW.MYSTERY, 60.0], [DW.ROUTER, 50.0]]}
     assert "lending_back_to_the_same_pool" not in params and params.get("lending_to_study_markets", {}) == {}
     assert params["unidentified_to_bots"] == {DW.USDC: pytest.approx(20)}
-    assert params["tokens_paid_as_ether"] == {DW.WETH: 1.5} and params["ungrouped_tokens"] == {}
+    assert params["tokens_paid_as_ether"] == {DW.WETH: pytest.approx(0.2)} and params["ungrouped_tokens"] == {}
     assert params["month_stats"]["destinations_not_probed"] == 0              # the zero address is no stranger
     assert params["unidentified_to_accounts"] == {DW.USDC: pytest.approx(40 + 100 + 70 + 20)}
     assert params["unidentified_to_contracts"] == {DW.USDC: pytest.approx(60 + 50)}
@@ -162,19 +171,27 @@ def test_a_month_is_rebuilt_only_when_an_input_changes(settings):
 def test_the_destination_checks_pass_and_the_worksheet_is_kept(settings):
     import ch1runs.qa_destinations as Q
 
-    win, store, hidx, _ws = DW.build(settings)
-    assert Q.qa_destinations(win, store, hidx)
+    win, store, hidx, ws = DW.build(settings)
+    endpoint = DW.TxClient(ws)
+    assert Q.qa_destinations(win, store, hidx, endpoint)
     report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
     assert all(c["pass"] for c in report["checks"])
+    assert sorted(endpoint.asked) == sorted([ws["W7"].tx, ws["W10"].tx])
+    (gw,) = [c for c in report["checks"] if c["check"].startswith("the ether a gateway paid out")]
+    assert gw["detail"] == "2 sampled, 1 read (the rest called through another contract): 1 paid the owner, 0 another address"
+    (eth,) = [c for c in report["checks"] if c["check"].startswith("R12's ether scan")]
+    assert eth["detail"].startswith("1 months; ")
     (part,) = [c for c in report["checks"] if c["check"].startswith("the groups partition")]
     assert part["detail"].startswith("0 of 2 pool-months differ")
     (followed,) = [c for c in report["checks"] if c["check"].startswith("every withdrawal R12")]
-    assert followed["detail"].startswith("9 withdrawals: paid to the owner 5, routed 1, paid to another address 1, "
-                                         "paid as ether 2, receiver not searched 0, without window 0")
+    assert followed["detail"].startswith("10 withdrawals: paid to the owner 5, routed 1, paid to another address 1, "
+                                         "paid as ether followed 2, paid as ether 1, receiver not searched 0, "
+                                         "without window 0")
     tables = report["tables"]
     (by_year,) = [v for k, v in tables.items() if k.startswith("Where pure suppliers")]
-    assert by_year[0]["market"] == "aave_core" and by_year[0]["withdrawn_usd_m"] == pytest.approx(0.00148)
-    assert by_year[0]["exchange"] == f"{(250 + 600 + 100 + 60) / 1480:.1%}"
+    assert by_year[0]["market"] == "aave_core" and by_year[0]["withdrawn_usd_m"] == pytest.approx(0.00188)
+    assert by_year[0]["exchange"] == f"{(250 + 600 + 100 + 60) / 1880:.1%}"     # with the vault's 0.2 WETH ($400)
+    assert by_year[0]["unobserved"] == f"{400 / 1880:.1%}"
     (unknown,) = [v for k, v in tables.items() if k.startswith("Contracts not recognised")]
     assert [u["contract"] for u in unknown] == [DW.MYSTERY, DW.ROUTER]
     (kinds,) = [v for k, v in tables.items() if k.startswith("What the unidentified went to")]
@@ -194,7 +211,7 @@ def test_the_destination_checks_pass_and_the_worksheet_is_kept(settings):
         w = csv.DictWriter(fh, fieldnames=list(rows[0]))
         w.writeheader()
         w.writerows(rows)
-    assert Q.qa_destinations(win, store, hidx)
+    assert Q.qa_destinations(win, store, hidx, endpoint)
     report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
     (ws,) = [c for c in report["checks"] if c["check"].startswith("the hand check's worksheet")]
     assert ws["detail"] == "kept; 2 of 2 checked (1 deposit, 1 wallet): the pass rule cannot be met"
@@ -214,7 +231,7 @@ def test_the_checks_fail_where_a_window_is_missing(settings):
     store.write(t.filter(pc.not_equal(t["transaction_hash"], "0xa7")), p, name="R12_withdrawal_windows", params={})
     D.build_destinations(win, store, hidx)
     assert _classes(_rows(store)[(DW.USDC, DW.TM, "pure")]) == _want(unobserved=100)
-    assert not Q.qa_destinations(win, store, hidx)
+    assert not Q.qa_destinations(win, store, hidx, DW.TxClient(_ws))
     report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
     (followed,) = [c for c in report["checks"] if c["check"].startswith("every withdrawal R12")]
     assert not followed["pass"] and followed["detail"].endswith("without window 1; 0 transfers to addresses not probed")
@@ -226,14 +243,14 @@ def test_a_market_not_yet_live_has_nothing_to_compare(settings, monkeypatch):
     import ch1runs.qa_destinations as Q
     import ch1runs.shocks as K
 
-    win, store, hidx, _ws = DW.build(settings)
+    win, store, hidx, ws = DW.build(settings)
     # Aave Prime with a pool but nothing yet (as before its launch): empty months of D6_destinations, no D6_state
     late = dataclasses.replace(win, markets={**win.markets, "aave_prime": settings.markets["aave_prime"]})
     pools = K.pools_of(win, store)
     monkeypatch.setattr(K, "pools_of", lambda _s, _st: {**pools, "aave_prime": {DW.USDC: "USDC"}})
     D.build_destinations(late, store, hidx)
     assert store.read(store.partition(D.D6_DESTINATIONS, market="aave_prime", month="2023-10")).num_rows == 0
-    assert Q.qa_destinations(late, store, hidx)
+    assert Q.qa_destinations(late, store, hidx, DW.TxClient(ws))
     report = json.loads((win.reports_dir / "qa" / "chunk10_destinations.json").read_text())
     (part,) = [c for c in report["checks"] if c["check"].startswith("the groups partition")]
     assert part["detail"].endswith("; 1 empty market-months before the market's first in D6_state")

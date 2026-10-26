@@ -21,8 +21,13 @@ The withdrawals (net of round trips; panel_world's, and those added here), and w
   Binance's wallet and 20 to the friend: W5 takes 50 of the 100, W6 the other 50 and the 20 (first in, first out);
 * W9a and W9b, P1 80 USDC on 30 September at 23:29:48 and 60 on 1 October at 00:04:48: W9a's 80 went to the friend
   at 23:39:48, so the 60 sent to Binance's wallet at 00:09:48 are W9b's (the month before is read);
-* W7, B 1 WETH at X + 20 h, paid to Aave's WETH gateway, and W8, B 0.5 WETH at X + 30 h, paid to ROUTER2 (the
-  contract it was routed through), neither sending anything on: unobserved (ether).
+* W7, B 1 WETH at X + 20 h, paid to Aave's WETH gateway, which sent nothing on: paid out as ether to B, a plain
+  account, which then pays 0.6 ether to Binance's wallet, wraps 0.2 back into WETH and supplies 0.1 through the
+  gateway again (R12's third scan): exchange 0.6, same_pool 0.1 (the gateway's market is Aave Core), held 0.3;
+* W8, B 0.5 WETH at X + 30 h, paid to ROUTER2 (the contract it was routed through), which sent nothing on: ether
+  B kept for the hour, held 0.5;
+* W10, V (a vault, a contract) 0.2 WETH at X + 40 h through the gateway: what a contract does with ether is no
+  transaction of its own, so its payment of 0.2 to Binance's wallet in the scan is not followed: unobserved 0.2.
 """
 
 from __future__ import annotations
@@ -43,6 +48,9 @@ from eth_utils import to_checksum_address
 from status_world import B, blk
 
 from ch1runs.abi import selector
+from ch1runs.ether import PAYMENTS_SCHEMA as ETHER_PAYMENTS_SCHEMA
+from ch1runs.ether import R12_ETHER_PAYMENTS, R12_ETHER_WINDOWS
+from ch1runs.ether import WINDOWS_SCHEMA as ETHER_WINDOWS_SCHEMA
 from ch1runs.ledger import D1, D1_SCHEMA
 from ch1runs.transfers import (
     FORWARDS_SCHEMA,
@@ -267,7 +275,8 @@ def write_r12(store, logs: dict[str, int]) -> dict[str, Wd]:
           "W9a": Wd(SEP_LAST, 150, "0x90", logs["0x90"], P1, USDC),
           "W9b": Wd(OCT, 25, "0x91", logs["0x91"], P1, USDC),
           "W7": Wd(X + 20 * HOUR, 10, "0xaa", logs["0xaa"], Bw, WETH),
-          "W8": Wd(X + 30 * HOUR, 10, "0xab", logs["0xab"], Bw, WETH)}
+          "W8": Wd(X + 30 * HOUR, 10, "0xab", logs["0xab"], Bw, WETH),
+          "W10": Wd(X + 40 * HOUR, 10, "0xac", logs["0xac"], W.V, WETH)}
     windows = [
         {**_window(ws["W1"]), "_month": "2023-10"},
         {**_window(ws["W2"], receiver=ROUTER, routed=ROUTER, receiver_transfers=2, receiver_capped=False),
@@ -282,6 +291,8 @@ def write_r12(store, logs: dict[str, int]) -> dict[str, Wd]:
         {**_window(ws["W7"], receiver=GATEWAY, routed=GATEWAY, receiver_transfers=0, receiver_capped=False),
          "_month": "2023-10"},
         {**_window(ws["W8"], receiver=ROUTER2, routed=ROUTER2, receiver_transfers=0, receiver_capped=False),
+         "_month": "2023-10"},
+        {**_window(ws["W10"], receiver=GATEWAY, routed=GATEWAY, receiver_transfers=0, receiver_capped=False),
          "_month": "2023-10"},
     ]
     _write_months(store, R12_WINDOWS, windows, WINDOWS_SCHEMA, "month")
@@ -310,6 +321,56 @@ def write_r12(store, logs: dict[str, int]) -> dict[str, Wd]:
           _forward(BIN_HOT, USDC, X, 300, BYBIT_HOT, 150 * U6)]                 # an exchange's own wallet
     _write_months(store, R12_FORWARDS, fw, FORWARDS_SCHEMA, "block_timestamp")
     return ws
+
+
+def write_ether(store, ws: dict[str, Wd]) -> None:
+    """R12's third scan for October, as `ch1runs transfers --ether` would build it: the windows of the three WETH
+    withdrawals paid to an address that sent nothing on, and the owners' payments of ether."""
+    def window(w, receiver, payments):
+        return {"market": "aave_core", "block_number": w.block, "transaction_hash": w.tx, "transaction_index": 1,
+                "log_index": w.log, "part": 0, "owner": w.owner, "receiver": receiver,
+                "withdrawal_time": _t(w.ts), "time_exact": True, "window_end": _t(w.ts + HOUR),
+                "searched_from": _t(w.ts), "searched_to": _t(w.ts + HOUR), "carried": False, "payments": payments,
+                "capped": False, "beyond_extraction": False}
+
+    def pay(w, j, to, ether):
+        return {"market": "aave_core", "withdrawal_block": w.block, "withdrawal_transaction_hash": w.tx,
+                "withdrawal_log_index": w.log, "withdrawal_part": 0, "owner": w.owner, "block_number": blk(w.t, j),
+                "block_timestamp": _t(_at(w.t, j)), "transaction_index": 1, "to_address": to,
+                "amount": Decimal(round(ether * 10**18)), "seconds_after": _at(w.t, j) - w.ts}
+
+    w7, w8, w10 = ws["W7"], ws["W8"], ws["W10"]
+    windows = [window(w7, GATEWAY, 3), window(w8, ROUTER2, 0), window(w10, GATEWAY, 1)]
+    payments = [pay(w7, 20, BIN_HOT, 0.6), pay(w7, 30, WETH, 0.2), pay(w7, 40, GATEWAY, 0.1),
+                pay(w10, 20, BIN_HOT, 0.2)]
+    store.write(pa.Table.from_pylist(windows, schema=ETHER_WINDOWS_SCHEMA),
+                store.partition(R12_ETHER_WINDOWS, month="2023-10"), name="R12_ether_windows", params={})
+    store.write(pa.Table.from_pylist(payments, schema=ETHER_PAYMENTS_SCHEMA),
+                store.partition(R12_ETHER_PAYMENTS, month="2023-10"), name="R12_ether_payments", params={})
+
+
+class TxClient:
+    """The endpoint's transactions, for `qa destinations`' sample of withdrawals paid out by a gateway: W7 called
+    the gateway itself, naming B; W10 was called through the vault."""
+
+    def __init__(self, ws: dict[str, Wd]):
+        from ch1runs.qa_destinations import WITHDRAW_ETH
+
+        call = WITHDRAW_ETH + encode(["address", "uint256", "address"], [W.addr("pool-aave_core"), 10**18, Bw])
+        self.txs = {ws["W7"].tx: {"to": GATEWAY, "input": "0x" + call.hex()},
+                    ws["W10"].tx: {"to": W.V, "input": "0x1234"}}
+        self.asked: list[str] = []
+
+    def batch(self, requests, *, allow_null=False):
+        out = []
+        for method, params in requests:
+            assert method == "eth_getTransactionByHash"
+            self.asked.append(params[0])
+            out.append(self.txs.get(params[0]))
+        return out
+
+    def close(self):
+        pass
 
 
 # ---------------------------------------------------------------------------- the chain the probes read
@@ -352,8 +413,10 @@ def build(settings, *, destinations: bool = True):
                                           (X + 10 * HOUR, 10, "0xa8", P2, USDC, 50 * U6),
                                           (X + 10 * HOUR, 100, "0xa9", P2, USDC, 70 * U6),
                                           (X + 20 * HOUR, 10, "0xaa", Bw, WETH, U18),
-                                          (X + 30 * HOUR, 10, "0xab", Bw, WETH, U18 // 2)])
+                                          (X + 30 * HOUR, 10, "0xab", Bw, WETH, U18 // 2),
+                                          (X + 40 * HOUR, 10, "0xac", W.V, WETH, U18 // 5)])
     ws = write_r12(store, logs)
+    write_ether(store, ws)
     write_reference(win)
     build_panel(win, store, hidx)
     build_exchange_wallets(win, store)

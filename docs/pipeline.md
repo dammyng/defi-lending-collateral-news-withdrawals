@@ -1191,6 +1191,22 @@ withdrawn net of round trips, 8.6% is unobserved, all of it WETH paid out as eth
 pure suppliers' WETH), and 39% of what went to lending venues went back into the same pool: two open questions
 (docs/decisions.md). No withdrawal lacked its window.
 
+**Ether (0.11.0; decided 26 October, 1a).** WETH that Aave's gateways and Compound's bulker paid out as ether
+is followed through the owner's own payments of ether within the hour: R12's third scan, of BigQuery's
+`transactions` with `receipts` (`ch1runs transfers --ether`; ether.py). Its candidates are the withdrawals of WETH
+paid to an address that sent no WETH on in the transaction; D6_destinations follows the payments of owners that
+send transactions themselves (R15's plain and EIP-7702 accounts) and leaves a contract's ether unobserved. `qa
+destinations` checks, from the endpoint, that the gateways paid the owners on a sample of 100 withdrawals. Expected
+at about 6 GiB a month, 210 GiB for the 36 months, inside a free TiB: dry-run first (free), scan after 1 November:
+
+```bash
+ch1runs transfers --ether --dry-run          # free: what the scan would read, month by month
+ch1runs transfers --ether --max-gib 900      # from 1 November: oldest months first, up to 900 GiB this run
+ch1runs destination-probes                   # reads the recipients of ether that no token reached
+ch1runs destinations                         # every month again (offline)
+ch1runs qa destinations                      # with the endpoint: the sample of gateway calls
+```
+
 **Commands**, in order:
 
 1. `ch1runs exchange-wallets` (offline; again whenever a file in `<data>/reference/` changes);
@@ -1226,7 +1242,7 @@ questions).
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.10.0)
+## Module map (version 0.11.0)
 
 | Module | Role |
 | --- | --- |
@@ -1280,5 +1296,6 @@ questions).
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
+| `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `cli.py` | The `ch1runs` command |

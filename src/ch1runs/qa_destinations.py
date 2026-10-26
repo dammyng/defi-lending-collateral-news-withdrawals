@@ -35,6 +35,10 @@ from collections import Counter, defaultdict
 from typing import Any
 
 import numpy as np
+import pyarrow as pa
+import pyarrow.compute as pc
+from eth_abi import decode as abi_decode
+from eth_utils import keccak
 
 from ch1runs import destinations as D
 from ch1runs import panel as P
@@ -54,8 +58,14 @@ PASS_SHARE = 0.9              # of the sample read `deposit` (45 of 50): the han
 LISTED = 25
 ETHERSCAN = "https://etherscan.io/address/"
 UNIDENTIFIED_KINDS = (*D.NAMED, "study_collateral", "contracts", "accounts", "zero_address", "not_probed")
-HOWS = ("paid_to_the_owner", "routed", "paid_to_another_address", "paid_as_ether", "receiver_not_searched",
-        "without_window")
+HOWS = ("paid_to_the_owner", "routed", "paid_to_another_address", "paid_as_ether_followed", "paid_as_ether",
+        "receiver_not_searched", "without_window")
+GATEWAY_SAMPLE = 100          # withdrawals paid out as ether by a gateway, read from the endpoint
+GATEWAY_SHARE = 0.95          # of those whose call can be read, at least this share must pay the owner
+WITHDRAW_ETH = keccak(text="withdrawETH(address,uint256,address)")[:4]
+WITHDRAW_ETH_PERMIT = keccak(text="withdrawETHWithPermit(address,uint256,address,uint256,uint8,bytes32,bytes32)")[:4]
+BULKER_INVOKE = keccak(text="invoke(bytes32[],bytes[])")[:4]
+ACTION_WITHDRAW_NATIVE = b"ACTION_WITHDRAW_NATIVE_TOKEN".ljust(32, b"\0")
 _ADDRESS = re.compile(r"0x[0-9a-f]{40}")
 
 
@@ -158,6 +168,92 @@ def keep_worksheet(path, rows: list[dict]) -> str:
     return out
 
 
+# ---------------------------------------------------------------------------- ether paid out (R12's third scan)
+
+def ether_recipient(tx: dict) -> str | None:
+    """Whom a gateway's `withdrawETH` (or `withdrawETHWithPermit`) or the bulker's `invoke` paid the ether to,
+    from the transaction's input; None if the call cannot be read so (made through another contract)."""
+    data = bytes.fromhex((tx.get("input") or "0x")[2:])
+    sel, args = data[:4], data[4:]
+    try:
+        if sel in (WITHDRAW_ETH, WITHDRAW_ETH_PERMIT):
+            return abi_decode(["address", "uint256", "address"], args[:96])[2].lower()
+        if sel == BULKER_INVOKE:
+            actions, datas = abi_decode(["bytes32[]", "bytes[]"], args)
+            for a, d in zip(actions, datas, strict=False):
+                if a == ACTION_WITHDRAW_NATIVE:
+                    return abi_decode(["address", "address", "uint256"], d)[1].lower()
+    except Exception:             # any input that is not such a call
+        return None
+    return None
+
+
+def _gateway_sample(store, gateways: set[str]) -> list[dict]:
+    """A seeded sample of withdrawals paid to a gateway (which pays out WETH only) that sent nothing on:
+    transaction, owner, gateway."""
+    from ch1runs.transfers import R12_WINDOWS
+
+    rows = []
+    vs = pa.array(sorted(gateways), pa.string())
+    for f in store.files(R12_WINDOWS):
+        t = store.read(f, columns=["transaction_hash", "owner", "receiver", "receiver_transfers"])
+        t = t.filter(pc.and_(pc.is_in(pc.utf8_lower(t["receiver"]), value_set=vs),
+                             pc.equal(t["receiver_transfers"], 0)))
+        rows += [{"tx": h, "owner": o.lower(), "gateway": r.lower()} for h, o, r in zip(
+            t["transaction_hash"].to_pylist(), t["owner"].to_pylist(), t["receiver"].to_pylist(), strict=True)]
+    rows = sorted({r["tx"]: r for r in rows}.values(), key=lambda r: r["tx"])
+    return random.Random(SAMPLE_SEED).sample(rows, min(GATEWAY_SAMPLE, len(rows)))
+
+
+def _ether_checks(settings, store, client, lists, checks: list[dict]) -> None:
+    from ch1runs.ether import R12_ETHER_WINDOWS, ether_months
+    from ch1runs.transfers import R12_WINDOWS
+
+    built = ether_months(store)
+    study = set(iter_months(settings.state_start, settings.extraction_end))
+    r12 = {p.parent.name.split("=", 1)[1] for p in store.files(R12_WINDOWS)} & study
+    check = ("R12's ether scan (the payments of ether the owners made within the hour) covers every month R12 does, "
+             "or none yet")
+    if not built:
+        checks.append({"check": check, "pass": True,
+                       "detail": "not built: WETH paid out as ether is unobserved (`ch1runs transfers --ether`)"})
+        return
+    missing = sorted(r12 - built)
+    stats = Counter()
+    for p in store.files(R12_ETHER_WINDOWS):
+        for k, v in store.manifest(p).get("params", {}).items():
+            if k in ("candidates", "with_a_payment", "payments", "capped", "index_unknown"):
+                stats[k] += v
+    checks.append({"check": check, "pass": not missing,
+                   "detail": (f"missing for {', '.join(missing[:5])}; " if missing else f"{len(built)} months; ")
+                             + f"{stats['candidates']:,} candidates, {stats['with_a_payment']:,} with a payment "
+                               f"within the hour, {stats['payments']:,} payments, {stats['capped']:,} windows cut "
+                               f"short, {stats['index_unknown']:,} without their transaction's index"})
+    check = (f"the ether a gateway paid out went to the owner: in a sample of {GATEWAY_SAMPLE} withdrawals read from "
+             f"the endpoint, at least {GATEWAY_SHARE:.0%} of the calls that can be read name the owner")
+    if client is None:
+        checks.append({"check": check, "pass": False, "detail": "no endpoint (set ETH_RPC_URL)"})
+        return
+    sample = _gateway_sample(store, set(lists["gateways"]))
+    txs = client.batch([("eth_getTransactionByHash", [r["tx"]]) for r in sample]) if sample else []
+    read = owner = 0
+    other: list[str] = []
+    for r, tx in zip(sample, txs, strict=True):
+        to = ether_recipient(tx or {}) if tx and (tx.get("to") or "").lower() == r["gateway"] else None
+        if to is None:
+            continue
+        read += 1
+        if to == r["owner"]:
+            owner += 1
+        else:
+            other.append(r["tx"])
+    ok = bool(sample) and read >= len(sample) / 2 and owner >= GATEWAY_SHARE * read
+    checks.append({"check": check, "pass": ok,
+                   "detail": f"{len(sample)} sampled, {read} read (the rest called through another contract): "
+                             f"{owner} paid the owner, {len(other)} another address"
+                             + (f" (e.g. {other[0]})" if other else "")})
+
+
 # ---------------------------------------------------------------------------- the checks
 
 def _inputs(settings, store, hour_index, checks: list[dict], tables: dict[str, list[dict]]) -> None:
@@ -236,7 +332,7 @@ def _inputs(settings, store, hour_index, checks: list[dict], tables: dict[str, l
         checks.append({"check": check, "pass": False, "detail": "not built: run `ch1runs destinations`"})
 
 
-def qa_destinations(settings, store, hour_index) -> bool:
+def qa_destinations(settings, store, hour_index, client=None) -> bool:
     from ch1runs.shocks import pools_of
 
     checks: list[dict[str, Any]] = []
@@ -244,6 +340,7 @@ def qa_destinations(settings, store, hour_index) -> bool:
     pools = pools_of(settings, store)
     symbol = {r: s for m in pools.values() for r, s in m.items()}
     _inputs(settings, store, hour_index, checks, tables)
+    _ether_checks(settings, store, client, D.load_lists(settings), checks)
     markets = [m for m in list(settings.markets) + list(settings.comets) if pools.get(m)]
     shock_tables = _shock_tables()
     missing, stale, no_state, shock_inputs = [], [], [], []

@@ -24,7 +24,11 @@ transaction), and classed by where they went:
   withdrawal paid that is none of the above. Contracts the config names as MEV bots, bridges, Sky's own or flash
   lenders stay here (26 October, 3a), counted by kind in each month's manifest with the rest by kind of address;
 * `unobserved`: WETH paid out as ether by a gateway, one named in the config or the contract the withdrawal was
-  routed through when it sent nothing on in the transaction (decided 25 October): ether is not in R12; and the
+  routed through when it sent nothing on in the transaction (decided 25 October), where the ether cannot be
+  followed: an owner that is a contract (its payments are no transactions of its own), or a month R12's ether scan
+  has not reached (from 0.11.0, decided 26 October, 1a: an account's own payments of ether within the hour are
+  followed, R12_ether_payments, and classed as the tokens are; ether wrapped back into WETH is held, and ether
+  supplied through a gateway lending, or `same_pool` for the withdrawal's own market); and the
   few withdrawals R12 did not follow (no window; paid elsewhere in a transaction whose index R12 lacked), counted in
   each month's manifest and failed by `qa destinations` when there are any of the first kind.
 
@@ -75,6 +79,7 @@ import yaml
 from eth_utils import keccak
 
 from ch1runs import panel as P
+from ch1runs.ether import R12_ETHER_PAYMENTS, R12_ETHER_WINDOWS
 from ch1runs.transfers import R12_FORWARDS, R12_TRANSFERS, R12_WINDOWS
 from ch1runs.util import iter_months, month_key, month_start, next_month_start, to_unix
 
@@ -86,7 +91,8 @@ DEPOSITS_FILE = ("derived", "D6_deposit_addresses.parquet")
 D6_DESTINATIONS = "derived/D6_destinations"
 LISTS = "destinations.yaml"            # in the config folder
 REFERENCE = "reference"                # in the data folder: the exchanges' files
-RULES = 3   # 2 (0.10.1): the unidentified split by kind of address; 3 (0.10.2): `same_pool`, the named kinds
+RULES = 4   # 2 (0.10.1): the unidentified by kind of address; 3 (0.10.2): `same_pool`, the named kinds; 4 (0.11.0):
+            # ether followed
 CLASSES = ("lending", "same_pool", "exchange", "swap", "held", "unidentified", "unobserved")
 NAMED = ("bots", "bridges", "sky", "flash_lenders")   # recognised, yet none of the classes: within unidentified
 UNKNOWN_LISTED = 20                    # contracts not recognised, listed per token in each month's manifest
@@ -472,6 +478,9 @@ def destination_addresses(store) -> list[str]:
         t = store.read(f, columns=["owner", "receiver"])
         t = t.filter(pc.and_(pc.is_valid(t["receiver"]), pc.not_equal(t["receiver"], t["owner"])))
         found.update(x.lower() for x in pc.unique(t["receiver"]).to_pylist())
+    for f in store.files(R12_ETHER_PAYMENTS):            # where owners paid the ether out (R12's third scan)
+        t = store.read(f, columns=["to_address"])
+        found.update(x.lower() for x in pc.unique(t["to_address"]).to_pylist())
     found.discard(ZERO)
     return sorted(found)
 
@@ -634,6 +643,7 @@ class Classifier:
             for r in store.read(store.file(*MARKETS_FILE), columns=["market", "comet", "base_token"]).to_pylist():
                 self.pool_of[r["comet"].lower()] = (r["market"], r["base_token"].lower())
         self.lists = lists
+        self.gateway_market = _gateway_markets(store, set(lists.get("gateways", {})))
         self.exchange = wallets(store)
         self.deposit = deposits(store)
         self.probe = probes(store)
@@ -667,6 +677,16 @@ class Classifier:
             self.counts["not_probed"] += 1
         return "unidentified"
 
+    def ether(self, address: str, market: str, token: str) -> str:
+        """The class of ether that the owner of a withdrawal of WETH (`token`) from `market` paid to `address`
+        (R12's third scan): wrapped back into WETH, still the owner's (`held`); supplied as ether through a gateway,
+        to the gateway's market (`same_pool` if it is the withdrawal's); else as for the token."""
+        if address == token:
+            return "held"
+        if address in self.lists["gateways"]:
+            return "same_pool" if self.gateway_market.get(address) == market else "lending"
+        return self(address, token, market)
+
     def is_contract(self, address: str) -> bool:
         return (self.probe.get(address) or {}).get("code") == "contract"
 
@@ -695,6 +715,21 @@ class Classifier:
         return False
 
 
+def _gateway_markets(store, gateways: set[str]) -> dict[str, str]:
+    """The market whose WETH withdrawals each gateway paid out most often (R12's windows): where ether supplied
+    through it goes."""
+    if not gateways:
+        return {}
+    seen: dict[str, Counter] = defaultdict(Counter)
+    vs = pa.array(sorted(gateways), pa.string())
+    for f in store.files(R12_WINDOWS):
+        t = store.read(f, columns=["market", "receiver"])
+        t = t.filter(pc.is_in(pc.utf8_lower(t["receiver"]), value_set=vs))
+        for m, r in zip(t["market"].to_pylist(), t["receiver"].to_pylist(), strict=True):
+            seen[r.lower()][m] += 1
+    return {g: c.most_common(1)[0][0] for g, c in seen.items()}
+
+
 # ---------------------------------------------------------------------------- one month, every market
 
 def _months_around(month: str) -> tuple[str, str]:
@@ -714,9 +749,10 @@ def month_inputs(settings, store, month: str) -> list[Path]:
         paths += [store.partition(D1, market=mk, month=m) for m in (prev, month)]
         if mk in settings.comets:
             paths += [store.partition(COMET_DEBT, market=mk, month=m) for m in (prev, month)]
-    paths += [store.partition(D3, month=m) for m in (month, nxt)]
+    paths += [store.partition(D3, month=m) for m in (prev, month, nxt)]
     paths += [store.partition(R12_WINDOWS, month=m) for m in (prev, month, nxt)]
     paths += [store.partition(R12_TRANSFERS, month=m) for m in (prev, month, nxt)]
+    paths += [store.partition(t, month=m) for t in (R12_ETHER_WINDOWS, R12_ETHER_PAYMENTS) for m in (prev, month, nxt)]
     paths += [store.file(*WALLETS_FILE), store.file(*DEPOSITS_FILE), store.file(*PROBES_FILE),
               store.file("registry", "reserves.parquet"), store.file("registry", "comet_markets.parquet")]
     return [p for p in dict.fromkeys(paths) if p.is_file()]
@@ -764,7 +800,8 @@ def _withdrawals(settings, store, markets: list[str], pools: dict, frame, ids: d
                 "weth": pool == WETH or pools[mk].get(pool) == "WETH",
                 "owner": ev.owner[i], "block": int(ev.block[i]), "dec": decimals[pool],
                 "this_month": bool(ev.hour[i] >= 0), "window": False, "receiver": None, "routed": None,
-                "receiver_searched": False, "cut": False, "owner_t": [], "receiver_t": []}
+                "receiver_searched": False, "cut": False, "owner_t": [], "receiver_t": [],
+                "ether_window": False, "ether_cut": False, "ether_t": [], "eoa": False}
     return wd
 
 
@@ -813,6 +850,41 @@ def _read_transfers(store, wd: dict[tuple, dict], months: list[str]) -> dict[tup
     return amounts
 
 
+def _read_ether(store, wd: dict[tuple, dict], months: list[str]) -> dict[tuple[int, int], list]:
+    """R12's ether windows and payments of the withdrawals (the third scan): each payment once, (block,
+    transaction index) -> [ether not yet taken, to]; each withdrawal's own."""
+    for m in months:
+        p = store.partition(R12_ETHER_WINDOWS, month=m)
+        if not p.is_file():
+            continue
+        cols = ["market", "transaction_hash", "log_index", "part", "capped"]
+        t = store.read(p, columns=cols)
+        for mk_, h_, li_, pt_, cap_ in zip(*(t.column(c).to_pylist() for c in cols), strict=True):
+            w = wd.get((mk_, h_, li_, pt_))
+            if w is not None:
+                w["ether_window"] = True
+                w["ether_cut"] |= bool(cap_)
+    amounts: dict[tuple[int, int], list] = {}
+    wanted = pa.array(sorted({k[1] for k, w in wd.items() if w["ether_window"]}), pa.string())
+    cols = ["market", "withdrawal_transaction_hash", "withdrawal_log_index", "withdrawal_part", "block_number",
+            "transaction_index", "to_address", "amount"]
+    for m in months:
+        p = store.partition(R12_ETHER_PAYMENTS, month=m)
+        if not p.is_file() or not len(wanted):
+            continue
+        t = store.read(p, columns=cols)
+        t = t.filter(pc.is_in(t["withdrawal_transaction_hash"], value_set=wanted))
+        for mk_, wh_, wl_, wp_, bn_, ti_, to_, am_ in zip(*(t.column(c).to_pylist() for c in cols), strict=True):
+            w = wd.get((mk_, wh_, wl_, wp_))
+            if w is None or am_ is None:
+                continue
+            ident = (int(bn_), int(ti_))
+            if ident not in amounts:
+                amounts[ident] = [int(am_) / 1e18, to_.lower()]
+            w["ether_t"].append(ident)
+    return amounts
+
+
 def _take(amounts: dict[tuple[int, int], list], idents: list, need: float, *, skip: str | None = None,
           after: tuple[int, int] | None = None) -> tuple[list[tuple[str, float, tuple[int, int]]], float]:
     """Take up to `need` tokens from the transfers `idents`, in the chain's order (those to `skip` and those not
@@ -831,9 +903,11 @@ def _take(amounts: dict[tuple[int, int], list], idents: list, need: float, *, sk
     return got, max(0.0, need)
 
 
-def follow(w: dict, amounts: dict[tuple[int, int], list], classify: Classifier
-           ) -> tuple[dict[str, float], float, float, str]:
-    """Where one withdrawal's funds went (the module's head): ({address: tokens}, held, unobserved, how)."""
+def follow(w: dict, amounts: dict[tuple[int, int], list], classify: Classifier,
+           ether: dict[tuple[int, int], list] | None = None) -> tuple[dict[str, float], float, float, str]:
+    """Where one withdrawal's funds went (the module's head): ({address: tokens}, held, unobserved, how). WETH paid
+    out as ether is followed through the owner's own payments of ether (`ether`, R12's third scan) when the owner is
+    an account that sends transactions; else it is unobserved."""
     tokens, owner, rcv = w["tokens"], w["owner"], w["receiver"]
     parts: dict[str, float] = defaultdict(float)
     if not w["window"]:
@@ -843,6 +917,11 @@ def follow(w: dict, amounts: dict[tuple[int, int], list], classify: Classifier
         return parts, 0.0, tokens, "receiver_not_searched"         # its transaction's index was unknown to R12
     if elsewhere and not w["receiver_t"]:
         if w["weth"] and classify.paid_as_ether(rcv, w["routed"], w["pool"]):
+            if ether is not None and w["ether_window"] and w["eoa"]:
+                got, held = _take(ether, w["ether_t"], tokens, skip=owner)
+                for to, x, _ident in got:
+                    parts[to] += x
+                return parts, held, 0.0, "paid_as_ether_followed"
             return parts, 0.0, tokens, "paid_as_ether"
         parts[rcv] += tokens
         return parts, 0.0, 0.0, "paid_to_another_address"          # which sent nothing on in the transaction
@@ -882,7 +961,18 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
     wd = _withdrawals(settings, store, markets, pools, frame, ids, [prev, month])
     _read_windows(store, wd, [prev, month, nxt])
     amounts = _read_transfers(store, wd, [prev, month, nxt])
+    ether = _read_ether(store, wd, [prev, month, nxt])
     status = P.Status(store, [month, nxt], ids, frame.T0)
+    # whose ether can be followed: owners that send transactions themselves (R15's plain and EIP-7702 accounts)
+    paid = [k for k, w in wd.items() if w["ether_window"]]
+    if paid:
+        types = P.Status(store, [prev, month, nxt], ids, frame.T0)
+        run = types.at(np.array([wd[k]["wid"] for k in paid], dtype=np.int64),
+                       np.array([wd[k]["hour"] for k in paid], dtype=np.int64))
+        typ = np.where(run >= 0, types.type[np.maximum(run, 0)], 0) if len(types.type) else np.zeros(len(paid))
+        for k, e in zip(paid, np.isin(typ, [P.TYPE_CODES["plain"], P.TYPE_CODES["eip7702_delegated"]]).tolist(),
+                        strict=True):
+            wd[k]["eoa"] = bool(e)
     keys = sorted((k for k, w in wd.items() if w["this_month"]), key=lambda k: (wd[k]["block"], k[2], k[3], k[0]))
     groups = status.groups(status.at(np.array([wd[k]["wid"] for k in keys], dtype=np.int64),
                                      np.array([wd[k]["hour"] for k in keys], dtype=np.int64))) if keys else {}
@@ -895,7 +985,7 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
     # every withdrawal in the chain's order, the month before's too: each takes from the transfers it holds
     for k in sorted(wd, key=lambda k: (wd[k]["block"], k[2], k[3], k[0])):
         w = wd[k]
-        parts, held, unobserved, how = follow(w, amounts, classify)
+        parts, held, unobserved, how = follow(w, amounts, classify, ether)
         if not w["this_month"]:
             continue
         mk, token, tokens = k[0], w["pool"], w["tokens"]
@@ -904,8 +994,9 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
         st[how] += 1
         amounts_c = dict.fromkeys(CLASSES, 0.0)
         amounts_c["held"], amounts_c["unobserved"] = held, unobserved
+        in_ether = how == "paid_as_ether_followed"
         for to, v in parts.items():
-            c = classify(to, token, mk)
+            c = classify.ether(to, mk, token) if in_ether else classify(to, token, mk)
             amounts_c[c] += v
             if c == "unidentified":
                 kind = classify.kind(to, token)
@@ -928,12 +1019,12 @@ def build_month(settings, store, hour_index, month: str, pools: dict[str, dict[s
             row["withdrawn"] += tokens
             for c in CLASSES:
                 row[c] += amounts_c[c]
-            row["windows_cut_short"] += tokens if w["cut"] else 0.0
+            row["windows_cut_short"] += tokens if w["cut"] or (in_ether and w["ether_cut"]) else 0.0
             row["withdrawals"] += 1
         if not in_group:
             tallies[mk]["ungrouped_tokens"][token] += tokens
     stats_all = {"destinations_not_probed": classify.counts["not_probed"] - not_probed,
-                 "transfers_read": len(amounts)}
+                 "transfers_read": len(amounts), "ether_payments_read": len(ether)}
     done = []
     for mk in markets:
         mine = sorted((k, v) for k, v in rows.items() if k[0] == mk)

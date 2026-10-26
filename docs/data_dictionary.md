@@ -1580,6 +1580,40 @@ boundary); new addresses are read when R12 grows.
 Manifest `params`: `rules`, `block`, `mode` (the probe's), `rpc_host`, `probe_calls`, `addresses`, `code`
 (counts), `vaults`, `markets`, `pools`.
 
+### `raw/R12_ether_windows/month=YYYY-MM/part-0.parquet` (0.11.0)
+
+R12's third scan (decided 26 October 2026, 1a; `ch1runs transfers --ether`, BigQuery's `transactions` with
+`receipts`): one row per candidate and month searched. A candidate is a withdrawal of WETH paid to another address
+that sent no WETH on in the transaction (R12_withdrawal_windows' `receiver_transfers` 0), so that its funds may
+have been paid out as ether; the window is the owner's own transactions with value that succeeded, after the
+withdrawal's transaction (block and index) and within the hour of its block's time · key `transaction_hash`,
+`log_index`, `part`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `market`, `block_number`, `transaction_hash`, `transaction_index`, `log_index`, `part` | | The withdrawal (the transaction's index from R13; empty where R13 lacks it, and then the rest of its block is not searched) |
+| `owner`, `receiver` | string | The owner (whose payments are searched) and the address the withdrawal paid (a gateway, the bulker, a router) |
+| `withdrawal_time`, `time_exact`, `window_end`, `searched_from`, `searched_to` | timestamp[s, UTC], bool | As R12_withdrawal_windows |
+| `carried` | bool | A withdrawal of the month before whose window runs into this month |
+| `payments`, `capped` | int32, bool | The payments found in this month's scan, and whether the window was cut short (100 a withdrawal, 20,000 a merged window) |
+| `beyond_extraction` | bool | The window runs past the extraction's end |
+
+### `raw/R12_ether_payments/month=YYYY-MM/part-0.parquet` (0.11.0)
+
+One row per payment and candidate, filed under the month of the payment · key `withdrawal_transaction_hash`,
+`withdrawal_log_index`, `withdrawal_part`, `block_number`, `transaction_index`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `market`, `withdrawal_block`, `withdrawal_transaction_hash`, `withdrawal_log_index`, `withdrawal_part`, `owner` | | The withdrawal |
+| `block_number`, `block_timestamp`, `transaction_index`, `to_address` | | The payment: a transaction the owner sent, that succeeded, with value |
+| `amount` | decimal128(38, 0) | Wei |
+| `seconds_after` | int32 | After the withdrawal's block (empty where its time is not exact) |
+
+Manifest `params` (both tables): `month`, `rules`, `plan_sha256`, `answer_sha256`, `candidates`, `carried`,
+`windows`, `with_a_payment`, `capped`, `payments`, `index_unknown`, `amounts_too_large`. The answers are stored in
+`source/bigquery_transfers/hop=3/month=…/` with the query's key, as hops 1 and 2.
+
 ### `derived/D6_deposit_addresses.parquet`
 
 One row per address and token · key `address`, `token`. The addresses that forwarded withdrawn funds to an
@@ -1610,7 +1644,7 @@ hour, as D6_outcomes' groups) · key `reserve`, `hour_utc`, `group` · tokens.
 | `swap` | float64 | Exchanged for another asset: a DEX pool of the token (`token0`/`token1` with a factory; Curve's or DODO's tokens), or a router, aggregator, executor, settlement contract, converter at par (Spark's USDS–USDC PSM, Sky's DAI–USDS converter) or redemption queue (Lido's, Kelp's) in `config/destinations.yaml` (converters and queues from 0.10.2, 3a) |
 | `held` | float64 | Reached the owner's wallet and was not sent on within the hour |
 | `unidentified` | float64 | To any other address, or kept by an address the withdrawal paid that is none of the above; the contracts `config/destinations.yaml` names as MEV bots, bridges, Sky's own or flash lenders among them, counted by kind in the manifest (0.10.2, 3a) |
-| `unobserved` | float64 | WETH paid out as ether (a gateway in `config/destinations.yaml`, or the contract the withdrawal was routed through, recognised as nothing, that sent nothing on: ether is not in R12), and withdrawals R12 did not follow |
+| `unobserved` | float64 | WETH paid out as ether (a gateway in `config/destinations.yaml`, or the contract the withdrawal was routed through, recognised as nothing, that sent nothing on) where the ether cannot be followed: the owner is a contract, whose ether moves in no transaction of its own, or R12's ether scan has not reached the month; and withdrawals R12 did not follow. From 0.11.0 an account's ether (R15's `plain`, or an EIP-7702 delegated account) is followed through its own payments within the hour (R12_ether_payments) and classed as the tokens are: wrapped back into WETH is `held`, supplied through a gateway is `lending` (`same_pool` for the withdrawal's own market, the gateway's market being where it paid out most often) |
 | `windows_cut_short` | float64 | The part of `withdrawn` whose window R12 cut short (its transfers beyond the cap are missing, so `held` is overstated there) |
 | `withdrawals` | int64 | |
 
@@ -1625,8 +1659,9 @@ first, each up to its amount; the month before is read so that its withdrawals t
 Built from D1 and D1_comet_debt (the month and the one before), D3, R12's windows and transfers (the month, the
 one before and the next), the three tables above, `config/destinations.yaml` and the registries. Manifest
 `params`: `market`, `month`, `digest`, `rules`, `rows`; `stats` (withdrawals, and how each was followed:
-`paid_to_the_owner`, `routed`, `paid_to_another_address`, `paid_as_ether`, `receiver_not_searched`,
-`without_window`); `month_stats` (`destinations_not_probed`, `transfers_read`); by token: `ungrouped_tokens`
+`paid_to_the_owner`, `routed`, `paid_to_another_address`, `paid_as_ether_followed` (0.11.0), `paid_as_ether`,
+`receiver_not_searched`, `without_window`); `month_stats` (`destinations_not_probed`, `transfers_read`,
+`ether_payments_read`); by token: `ungrouped_tokens`
 (withdrawals of wallets of unknown status, in no group), `lending`, `lending_to_study_markets`,
 `tokens_paid_to_another_address`, `tokens_paid_as_ether` and the like; what is `unidentified`, by kind
 (from 0.10.1): `unidentified_to_bots`, `_bridges`, `_sky`, `_flash_lenders` (named in the config, 0.10.2),
