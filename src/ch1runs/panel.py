@@ -444,8 +444,8 @@ class Events:
     """The market's ledger rows for the months read: withdrawals, deposits, borrowing, repayments, liquidations
     and deficits, as arrays (hour index from the frame's first hour, wallet id, pool, tokens, dollars)."""
 
-    COLS = ("block_number", "hour_utc", "transaction_hash", "reserve", "token_type", "owner", "channel",
-            "scaled_change", "index")
+    COLS = ("block_number", "hour_utc", "transaction_hash", "log_index", "part", "reserve", "token_type", "owner",
+            "channel", "scaled_change", "index")
     CHANNELS = ("withdrawal", "deposit", "borrow", "repay", "liquidation", "deficit")
 
     def __init__(self, store, market: str, months: list[str], frame: Frame, ids: dict[str, int], pools: list[str],
@@ -457,12 +457,15 @@ class Events:
         t = pa.concat_tables(tabs) if tabs else None
         self.n = 0 if t is None else t.num_rows
         if not self.n:
-            for k in ("hour", "wid", "pool", "tokens", "usd", "block", "txid"):
+            for k in ("hour", "wid", "pool", "tokens", "usd", "block", "txid", "log_index", "part"):
                 setattr(self, k, np.zeros(0, dtype=float if k in ("tokens", "usd") else np.int64))
-            self.channel = self.ttype = self.tx = np.zeros(0, dtype=object)
+            self.channel = self.ttype = self.tx = self.owner = self.reserve = np.zeros(0, dtype=object)
             self.supply = self.debt = np.zeros(0, dtype=bool)
             return
         self.block = np.asarray(t.column("block_number").to_numpy(zero_copy_only=False), dtype=np.int64)
+        self.log_index = np.asarray(t.column("log_index").to_numpy(zero_copy_only=False), dtype=np.int64)
+        self.part = np.asarray(t.column("part").to_numpy(zero_copy_only=False), dtype=np.int64)
+        self.owner = np.asarray([o.lower() for o in t.column("owner").to_pylist()], dtype=object)
         self.txid = np.asarray(pc.dictionary_encode(t.column("transaction_hash").combine_chunks()).indices
                                .to_numpy(zero_copy_only=False), dtype=np.int64)  # one code per transaction
         self.hour = frame.index(unix_seconds(t.column("hour_utc")))

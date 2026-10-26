@@ -25,7 +25,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
-| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | In progress: 0.9.0 nets round trips out of the outcomes and adds the 5-minute timing |
+| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | In progress: 0.9.0 nets round trips out of the outcomes and adds the 5-minute timing; 0.10.0 adds where withdrawn funds go (D6_destinations) |
 | 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
@@ -1152,13 +1152,61 @@ each. No withdrawal lacked a block time.
 **Commands.** `ch1runs panel` (every month again, as the rules changed; D6_pools after it), then
 `ch1runs qa panel`. D6_shocks does not change.
 
+## Chunk 10, continued: where withdrawn funds go (D6_destinations; 0.10.0)
+
+The design's secondary outcome: where withdrawn funds go within an hour. Each withdrawal of D1 from
+`state_start`, net of same-transaction round trips, is followed through R12's transfers and its funds classed as
+`lending`, `exchange`, `swap`, `held`, `unidentified` or `unobserved` (docs/decisions.md, 24 to 26 October 2026;
+the classes and the counting in docs/data_dictionary.md). D6_destinations has one row per pool, hour and group with
+withdrawals; it is an outcome table and reads no shock.
+
+**What is recognised, and from what.**
+
+* Exchanges: the wallets they publish (R12_exchange_wallets), read from files kept in `<data>/reference/` with
+  their SHA-256 and the time they were saved: the DefiLlama-Adapters repository (GitHub, DefiLlama/
+  DefiLlama-Adapters, Code → Download ZIP; its CEX adapters, `cex/` and the projects that use its CEX helper,
+  list each exchange's Ethereum wallets), and the two lists its adapters fetch when they run rather than list:
+  Binance's proof-of-reserves addresses (`binance_por_address.json`, the JSON its adapter reads from
+  binance.com's `bapi/apex/v1/public/apex/market/por/address`) and Bybit's monthly proof-of-reserves file
+  (`bybit_por_<YYYYMM>.csv`, the CSV its adapter reads from api2.bybit.com). Exchanges that publish no list,
+  Coinbase among them, stay unidentified. Their deposit addresses: an address that forwarded withdrawn funds to
+  such a wallet within a day (R12's second hop; D6_deposit_addresses), checked by hand on 50
+  (tools/hand_checks/README.md).
+* Lending venues, vaults and DEX pools: by what each contract answers when asked once at the extraction's last
+  block (R12_destination_probes: an ERC-4626 vault's `asset()`, an aToken's underlying, a cToken's underlying and
+  comptroller, a Comet's base token, a pool's two tokens and factory, Curve's and DODO's tokens), with the study's
+  own markets from the registries. Routers, aggregators, settlement contracts, Morpho Blue and the WETH gateways,
+  which no answer reveals, are named in `config/destinations.yaml`, each with the page it was checked against.
+  `qa destinations` lists the contracts not recognised that received the most, to add there.
+
+**Read on 26 October** (the files in `~/ch1-data/reference/`): DefiLlama's adapters list 1,643 Ethereum addresses of
+83 exchanges (OKX 238, Bitget 83, KuCoin 61, Kraken 15 among them; addresses in commented-out lines, 110 of OSL's,
+are left out; Binance, Bybit and Bitstamp fetch theirs when run), Binance's list 38 (its hot wallets 14 to 18
+included) and Bybit's 135: 1,816 addresses of 85 exchanges. Of R12's 1.64 million forwards, 67,950 went to these
+wallets from 24,041 other addresses: D6_deposit_addresses.
+
+**Tried** on the Mac's data on 26 October, before the probes (every contract counted as unrecognised): the 36
+months of Aave Core, Aave Prime and SparkLend in about two minutes, at most 2.8 GB (May 2026). Of the $649bn
+withdrawn net of round trips, 8.6% is unobserved, all of it WETH paid out as ether (37% of WETH withdrawn, 67% of
+pure suppliers' WETH), and 39% of what went to lending venues went back into the same pool: two open questions
+(docs/decisions.md). No withdrawal lacked its window.
+
+**Commands**, in order:
+
+1. `ch1runs exchange-wallets` (offline; again whenever a file in `<data>/reference/` changes);
+2. `ch1runs destination-probes` (endpoint calls: one code probe for every address that first received withdrawn
+   funds, some 250,000, and the questions above for the contracts among them; a few thousand `eth_call`s, about
+   ten minutes; again only for the new addresses when R12 grows);
+3. `ch1runs destinations` (offline: D6_deposit_addresses, then every month of D6_destinations; `--month` to limit);
+4. `ch1runs qa destinations`, which writes `reports/qa/chunk10_destinations.md` and, once,
+   `reports/hand_checks/d6_deposit_addresses.csv`.
+
 ## Chunks 10 to 12 (planned)
 
-* **10. The rest of D6, and the freeze (G1).** Where withdrawn funds go (exchanges recognised by the wallet
-  lists they publish, their deposit addresses by forwarding to them, other lending venues by their contracts;
-  docs/decisions.md, 24 and 25 October) and the design's 5-minute timing; the data report; `ch1runs checksums`
-  and a git tag (nothing is deposited before the replication package). The design's index, spare-cash and
-  published-figure checks were brought forward to chunk 9's `qa panel`.
+* **10. The rest of D6, and the freeze (G1).** Built: the round trips and the 5-minute timing (0.9.0) and where
+  withdrawn funds go (0.10.0). To come: the data report; `ch1runs checksums` and a git tag (nothing is deposited
+  before the replication package). The design's index, spare-cash and published-figure checks were brought
+  forward to chunk 9's `qa panel`.
 * **11. Confirmatory analysis.** The pilot with S1 blinded and the power simulation; the code and the
   pilot-based numbers frozen (G2); equation (1) once, falsification tests, randomisation inference,
   robustness with failed withdrawals (R14), replications; decision recorded (G3).
@@ -1167,11 +1215,11 @@ each. No withdrawal lacked a block time.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.9.0)
+## Module map (version 0.10.0)
 
 | Module | Role |
 | --- | --- |
-| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml`, `config/labels.yaml` and `.env` into frozen settings |
+| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml`, `config/labels.yaml` and `.env` into frozen settings (`config/destinations.yaml` is read by `destinations.py`) |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
 | `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call); an endpoint whose allowance is used up (HTTP 402) stops the command with exit status 75, never recorded as a failed read |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
@@ -1220,4 +1268,6 @@ each. No withdrawal lacked a block time.
 | `panel.py` | D6_state, D6_outcomes and D6_pools: the pool × hour state, suppliers by group, flows, outcomes and the pool list (chunk 9) |
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
+| `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
+| `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `cli.py` | The `ch1runs` command |

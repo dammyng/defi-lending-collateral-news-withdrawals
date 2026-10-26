@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.9.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
-256 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.10.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
+271 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -28,7 +28,10 @@ Tried on the Mac's data on 25 October 2026, every check passes, the design's spa
 published-figure checks among them (Aave Core's available liquidity of $9.77bn and $5.75bn on 18 and 19 April
 2026 matched within 0.3%); 0.8.1 applies the decisions taken on those results (S2 the design's band, the pool
 rules). 0.9.0 begins chunk 10: withdrawals net of same-transaction round trips (flash loans run through the
-pools) in every outcome, and the design's 5-minute timing outcome. Chunks 10 to 12 are planned in
+pools) in every outcome, and the design's 5-minute timing outcome. 0.10.0 adds where withdrawn funds go within
+the hour (D6_destinations: another lending venue, an exchange, a swap, held, unidentified or unobserved), with the
+exchanges' published wallets, a reading of every contract that received withdrawn funds, and a hand check of
+the exchanges' deposit addresses. The rest of chunk 10 and chunks 11 and 12 are planned in
 [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
@@ -42,7 +45,8 @@ pools) in every outcome, and the design's 5-minute timing outcome. Chunks 10 to 
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
-| 10 to 12 | Data report and freeze, analysis | R14, R16, R17, D7 to D9 | Planned |
+| 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | In progress: round trips and the 5-minute timing (0.9.0), destinations (0.10.0) built |
+| 11 to 12 | Analysis | R14, R16, R17, D7 to D9 | Planned |
 
 ## Contents
 
@@ -401,6 +405,22 @@ again (their inputs now include R06's configuration table and R07's collateral t
 skipped), then `ch1runs qa ledger`, `ch1runs ledger-audit` (it keeps the random sample and adds the top-up by
 router) and `ch1runs qa prices` (the rule on fees).
 
+### Where withdrawn funds go (chunk 10, 0.10.0)
+
+Put the exchanges' files in `<data>/reference/` first (`docs/pipeline.md`, chunk 10, says where each comes
+from): the DefiLlama-Adapters repository's zip, `binance_por_address.json` and `bybit_por_<YYYYMM>.csv`. Then:
+
+```bash
+ch1runs exchange-wallets     # R12_exchange_wallets, from the files (offline)
+ch1runs destination-probes   # R12_destination_probes: one reading of each address that received withdrawn funds
+ch1runs destinations         # D6_deposit_addresses, then D6_destinations (offline)
+ch1runs qa destinations      # writes reports/hand_checks/d6_deposit_addresses.csv once
+```
+
+`qa destinations` lists the contracts not recognised that received the most; a venue added to
+`config/destinations.yaml` (with its source) rebuilds every month. The deposit addresses are checked by hand on
+50 (`tools/hand_checks/README.md`).
+
 ### Asset returns, exposure shares and the panel (chunk 9, 0.8.0)
 
 Chunk 9 reads what chunks 2 to 8 stored and calls no endpoint. In order:
@@ -595,9 +615,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|all`
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|all`
 reads the data, never changes it, and writes `reports/qa/<check>.md` (to read) and `.json` (for scripts). The
-command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 9 until they have data.
+command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 10 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -618,6 +638,7 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 | 9, D5 | every month current and complete; the episodes current; a month built alone equal to one built with its neighbours; the material assets priced; no halving or doubling outside episodes; the 5-minute bars adding up to the hour's return in 99.9% of hours |
 | 9, D4 | every month current; shares summing to one per pool-day; each pool's debt equal to the protocol's total to 10^-9; the hourly zones shares; the largest collateral of the main pools on five dates listed for the hand check |
 | 9, D6 | (`qa panel`) every month current, one row per pool and hour (and group); supply less borrows within 0.01% of the cash or virtual balance; stored indexes and rates equal to the last ReserveDataUpdated log (sample months); the published figures of February and April 2026 within 1%; balances adding up to supply, groups partitioning them; utilisation in range; the outcomes shares, growing with the horizon, empty exactly where their window runs out; withdrawals net of same-transaction round trips, recomputed from D1 in sample months; the 5-minute timing outcome consistent with the 24-hour outflow. (`qa shocks`) every month current and complete; S1 recomputed apart from the build; the shocks in range and missing together; the 5-minute bar where founded |
+| 10, D6_destinations | the exchanges' wallets built from the reference files as they are now; every address that received withdrawn funds probed at the extraction's last block (at most 1% of reads failed); the deposit addresses current; every month current; each row's classes adding up to its withdrawals, none below zero; the groups' withdrawals adding up to D6_state's, pool by pool and month by month; every withdrawal with its R12 window; no shock or exposure table among the inputs; 50 deposit addresses drawn for the hand check |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check

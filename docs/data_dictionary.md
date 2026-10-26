@@ -1536,6 +1536,99 @@ D6_outcomes `market`, `month`, `digest`, `rules` (3 from 0.9.0: round trips nett
 `placebo_min_suppliers`, `robust_min_suppliers`, `min_borrow_cap_usd`, `pools`, `classes`. D6_shocks is at rules
 3 from 0.8.1 (S2 the design's band).
 
+## D6_destinations: where withdrawn funds go (chunk 10, 0.10.0)
+
+The design's secondary outcome, "where withdrawn funds go within an hour (another lending venue, an exchange, or
+held)", with the three classes added on 26 October 2026 (docs/decisions.md). Built by `ch1runs exchange-wallets`
+(offline), `ch1runs destination-probes` (endpoint calls) and `ch1runs destinations` (offline), in that order;
+checked by `ch1runs qa destinations`. An outcome table: nothing here reads a shock.
+
+### `raw/R12_exchange_wallets.parquet`
+
+One row per address and exchange (and list) · key `address`, `exchange`, `source`. The wallets exchanges publish as
+their own, from the files in `<data>/reference/`: the DefiLlama-Adapters repository (its zip or a clone; the
+Ethereum `owners` its CEX adapters list statically: `cex/index.js`, `cex/<name>.js` and the projects that use its
+CEX helper), Binance's proof-of-reserves address list (`binance_por_address*.json`, network `ETH`) and Bybit's
+monthly proof-of-reserves file (`bybit_por_<YYYYMM>.csv`, rows `<coin>-Ethereum`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `address` | string | Lowercase |
+| `exchange` | string | The adapter's name (`okex`, `kraken`, `bitget`, …), or `binance`, `bybit` |
+| `source` | string | The file in the repository (`DefiLlama-Adapters cex/index.js`), or the exchange's list |
+| `file`, `file_sha256` | string | The file in `<data>/reference/` and its SHA-256 |
+
+Manifest `params`: `rules`, `files` (name → SHA-256: the table is rebuilt when a file changes), `exchanges`,
+`addresses`, `by_exchange`.
+
+### `raw/R12_destination_probes.parquet`
+
+One row per address that first received withdrawn funds (R12's transfers' recipients, and the addresses
+withdrawals were paid to) · key `address`. Read once at the extraction's last block (B of the hour index's last
+boundary); new addresses are read when R12 grows.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `address`, `block` | string, int64 | |
+| `code`, `code_hash` | string | `none`, `designator` (EIP-7702), `contract` or `failed` (R15's probe); EXTCODEHASH |
+| `asset` | string | ERC-4626 `asset()`, where `totalAssets()` answers too: a vault of that token |
+| `underlying`, `underlying_kind` | string | An aToken's `UNDERLYING_ASSET_ADDRESS()` (`atoken`), or a cToken's `underlying()` with `comptroller()` (`ctoken`) |
+| `base_token` | string | A Comet's `baseToken()` |
+| `token0`, `token1`, `factory` | string | A pool's two tokens and the factory that made it (Uniswap-type) |
+| `pool_tokens` | list<string> | Curve's `coins(i)` (asked only of contracts that answered none of the above), or DODO's `_BASE_TOKEN_()` and `_QUOTE_TOKEN_()` |
+
+Manifest `params`: `rules`, `block`, `mode` (the probe's), `rpc_host`, `probe_calls`, `addresses`, `code`
+(counts), `vaults`, `markets`, `pools`.
+
+### `derived/D6_deposit_addresses.parquet`
+
+One row per address and token · key `address`, `token`. The addresses that forwarded withdrawn funds to an
+exchange's wallet within a day of receiving them (R12's forwards; decided 24 October 2026), not themselves an
+exchange's wallet: that exchange's deposit addresses. Checked by hand on a sample of 50
+(`reports/hand_checks/d6_deposit_addresses.csv`).
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `address`, `exchange`, `token` | string | |
+| `forwards` | int64 | Its forwards of the token to exchanges' wallets |
+| `first_block`, `wallet` | int64, string | The block of its first such forward, and the exchange's wallet it went to |
+
+Manifest `params`: `digest` (of R12_exchange_wallets and R12's forwards), `rules`, `addresses`, `by_exchange`.
+
+### `derived/D6_destinations/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per pool, hour and group with withdrawals in it (the withdrawer's group at the start of the withdrawal's
+hour, as D6_outcomes' groups) · key `reserve`, `hour_utc`, `group` · tokens.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `market`, `reserve`, `hour_utc`, `group` | string, timestamp[s, UTC] | |
+| `withdrawn` | float64 | The group's withdrawals in the hour, net of same-transaction round trips (as D6_state) |
+| `lending` | float64 | Sent within the hour to another lending venue or a savings rate: a contract of the study's markets (an aToken or a Comet), an aToken, cToken or Comet of the token outside them, a vault of the token (ERC-4626), or a venue in `config/destinations.yaml` (Morpho Blue and its optimizers) |
+| `exchange` | float64 | To an exchange's wallet (R12_exchange_wallets) or a deposit address of one (D6_deposit_addresses) |
+| `swap` | float64 | To a DEX pool of the token (`token0`/`token1` with a factory; Curve's or DODO's tokens) or a router, aggregator or settlement contract in `config/destinations.yaml` |
+| `held` | float64 | Reached the owner's wallet and was not sent on within the hour |
+| `unidentified` | float64 | To any other address, or kept by an address the withdrawal paid that is none of the above |
+| `unobserved` | float64 | WETH paid out as ether (a gateway in `config/destinations.yaml`, or the contract the withdrawal was routed through, recognised as nothing, that sent nothing on: ether is not in R12), and withdrawals R12 did not follow |
+| `windows_cut_short` | float64 | The part of `withdrawn` whose window R12 cut short (its transfers beyond the cap are missing, so `held` is overstated there) |
+| `withdrawals` | int64 | |
+
+The classes add up to `withdrawn`. Following a withdrawal (26 October 2026): paid to the owner, its funds are
+followed through the owner's transfers in the hour; paid to another address, through that address's transfers
+later in the transaction first (what it sent the owner is then followed through the owner's transfers after
+that; what it kept is classed by its address; when it sent nothing on, the withdrawal is classed by it). Each
+transfer counts once: withdrawals take from the transfers their windows hold in the chain's order, the earliest
+first, each up to its amount; the month before is read so that its withdrawals take their own first.
+
+Built from D1 and D1_comet_debt (the month and the one before), D3, R12's windows and transfers (the month, the
+one before and the next), the three tables above, `config/destinations.yaml` and the registries. Manifest
+`params`: `market`, `month`, `digest`, `rules`, `rows`; `stats` (withdrawals, and how each was followed:
+`paid_to_the_owner`, `routed`, `paid_to_another_address`, `paid_as_ether`, `receiver_not_searched`,
+`without_window`); `month_stats` (`destinations_not_probed`, `transfers_read`); by token: `ungrouped_tokens`
+(withdrawals of wallets of unknown status, in no group), `lending`, `lending_to_study_markets`,
+`lending_back_to_the_same_pool`, `tokens_paid_to_another_address`, `tokens_paid_as_ether` and the like;
+`unidentified_contracts` (the 20 contracts not recognised that received the most of each token, with the tokens).
+
 ## Manifests
 
 Every `x.parquet` has `x.parquet.json`:
@@ -1560,10 +1653,15 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 `chunk4_comet.md|json`, `chunk4_sky.md|json`, `chunk5_prices.md|json`, `chunk6_tx_meta.md|json`,
 `chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
 `chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`, `chunk8_positions.md|json` (0.7.0),
-`chunk9_returns.md|json`, `chunk9_exposure.md|json`, `chunk9_panel.md|json` and `chunk9_shocks.md|json` (0.8.0):
-checks with pass or fail and summary tables. `reports/hand_checks/d4_largest_collateral.csv` (0.8.0): the
-largest collateral of the main pools on the design's five dates, with empty `matches_dashboard` and
-`dashboard_and_date_read` for the hand check against public risk dashboards.
+`chunk9_returns.md|json`, `chunk9_exposure.md|json`, `chunk9_panel.md|json` and `chunk9_shocks.md|json` (0.8.0),
+`chunk10_destinations.md|json` (0.10.0): checks with pass or fail and summary tables.
+`reports/hand_checks/d4_largest_collateral.csv` (0.8.0): the largest collateral of the main pools on the design's
+five dates, with empty `matches_dashboard` and `dashboard_and_date_read` for the hand check against public risk
+dashboards. `reports/hand_checks/d6_deposit_addresses.csv` (0.10.0): 50 deposit addresses drawn with a fixed seed
+(20261026) from D6_deposit_addresses, each with its exchange, token, forwards, first forward's block and hour,
+the exchange's wallet and two Etherscan links, and empty `pattern`, `label_seen` and `checked` for the hand
+check of the forwarding rule (tools/hand_checks/README.md). Both worksheets are written once and never
+overwritten.
 `reports/ledger/attribution_audit.csv` and `.md`: the 100 routed withdrawals drawn for the hand audit, with
 the instructions; the checker fills in `correct` (`yes` or `no`) and `note`. Columns: `n`, `market`,
 `reserve` (symbol), `hour_utc`, `block_number`, `transaction_hash`, `etherscan` (link), `owner`,

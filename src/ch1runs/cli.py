@@ -804,6 +804,36 @@ def cmd_shocks(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_exchange_wallets(settings: Settings, args) -> int:
+    """Chunk 10: the exchanges' published wallets (R12_exchange_wallets), from the files in <data>/reference/."""
+    from ch1runs.destinations import build_exchange_wallets
+
+    _print(build_exchange_wallets(settings, _store(settings), force=args.force))
+    return 0
+
+
+def cmd_destination_probes(settings: Settings, args) -> int:
+    """Chunk 10: one reading of every address that first received withdrawn funds (R12_destination_probes)."""
+    from ch1runs.destinations import build_destination_probes
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    with _client(settings) as client:
+        _print(build_destination_probes(settings, client, store, HourIndex.from_store(store), force=args.force))
+    return 0
+
+
+def cmd_destinations(settings: Settings, args) -> int:
+    """Chunk 10: where withdrawn funds go (D6_deposit_addresses, then D6_destinations)."""
+    from ch1runs.destinations import build_destinations
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    out = build_destinations(settings, store, HourIndex.from_store(store), months=args.month, force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or {"status": "every month complete"})
+    return 0
+
+
 def cmd_ledger_audit(settings: Settings, args) -> int:
     from ch1runs.qa_ledger import write_audit_sample
 
@@ -954,6 +984,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 9 (the shocks) not run yet: its checks are skipped")
         else:
             ok &= qa_shocks(settings, store, HourIndex.from_store(store))
+    if args.which in ("destinations", "all"):
+        from ch1runs.destinations import D6_DESTINATIONS
+        from ch1runs.qa_destinations import qa_destinations
+
+        if args.which == "all" and not store.files(D6_DESTINATIONS):
+            print("chunk 10 (where withdrawn funds go) not run yet: its checks are skipped")
+        else:
+            ok &= qa_destinations(settings, store, HourIndex.from_store(store))
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -1161,6 +1199,22 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
         s.set_defaults(func=func)
 
+    s = sub.add_parser("exchange-wallets", help="chunk 10: the exchanges' published wallets R12_exchange_wallets (from "
+                                                "the DefiLlama-Adapters zip and the proof-of-reserves files in "
+                                                "<data>/reference/); offline")
+    s.add_argument("--force", action="store_true", help="rebuild even if complete")
+    s.set_defaults(func=cmd_exchange_wallets)
+    s = sub.add_parser("destination-probes", help="chunk 10: read once every address that first received "
+                                                  "withdrawn funds (code; vault, market and pool answers), "
+                                                  "R12_destination_probes")
+    s.add_argument("--force", action="store_true", help="read every address again")
+    s.set_defaults(func=cmd_destination_probes)
+    s = sub.add_parser("destinations", help="chunk 10: where withdrawn funds go, D6_destinations (from D1, D3, R12 and "
+                                            "the two tables above); offline")
+    s.add_argument("--month", action="append", help="limit to a month, YYYY-MM (repeatable)")
+    s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
+    s.set_defaults(func=cmd_destinations)
+
     s = sub.add_parser("ledger-audit", help="chunk 7: write the sample of routed withdrawals for the hand audit "
                                             "(once; a sample already there is kept)")
     s.set_defaults(func=cmd_ledger_audit)
@@ -1168,7 +1222,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
                                      "governance", "ledger", "labels", "transfers", "positions", "returns",
-                                     "exposure", "panel", "shocks", "all"])
+                                     "exposure", "panel", "shocks", "destinations", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")

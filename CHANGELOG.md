@@ -3,6 +3,28 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.10.0, 26 Oct 2026
+
+Chunk 10 continues: where withdrawn funds go within the hour (the design's secondary outcome), decided on 24 to 26
+October 2026 (docs/decisions.md, second table).
+
+- `ch1runs exchange-wallets`: R12_exchange_wallets, the wallets exchanges publish, from the files in
+  `<data>/reference/` (DefiLlama-Adapters' CEX adapters, read statically, Bitget's loop over EVM chains included;
+  Binance's and Bybit's proof-of-reserves files), each with its file's SHA-256 and the time it was saved.
+- `ch1runs destination-probes`: R12_destination_probes, one reading of every address that first received withdrawn
+  funds (its code; a vault's, aToken's, cToken's, Comet's or pool's answers).
+- `ch1runs destinations`: D6_deposit_addresses (an address that forwarded withdrawn funds to an exchange's wallet
+  within a day) and D6_destinations, one row per pool, hour and group: what was withdrawn, net of round trips, and
+  the parts that went to another lending venue, an exchange, a swap, stayed held, went elsewhere (unidentified) or
+  were paid out as ether (unobserved). A withdrawal paid to a router is followed through the router first; each
+  transfer counts once, the earliest withdrawal first, each up to its amount, the rest left for the next.
+- `config/destinations.yaml`: the venues, routers and gateways no contract's answers reveal, each with its source.
+- `ch1runs qa destinations` (reports/qa/chunk10_destinations.md): its inputs current, the classes adding up, the
+  groups adding up to D6_state's withdrawals, every withdrawal followed, the blinding; tables in dollars by market
+  and year and by group, the contracts not recognised that received the most, what went back to the study's own
+  markets; and the hand-check worksheet `reports/hand_checks/d6_deposit_addresses.csv` (50 addresses, seeded,
+  written once). 271 tests.
+
 ## 0.9.0, 26 Oct 2026
 
 Chunk 10 begins: two changes to D6's outcomes, decided on 26 October 2026 (docs/decisions.md, second table).

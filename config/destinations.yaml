@@ -1,0 +1,48 @@
+# Where withdrawn funds go (D6_destinations, chunk 10; docs/decisions.md, 24 to 26 October 2026).
+#
+# Most destinations are recognised by what they are, not by a list: the study's own markets (the registries), the
+# exchanges' published wallets and their deposit addresses (R12_exchange_wallets, D6_deposit_addresses), and, from
+# each contract's own answers (R12_destination_probes), vaults of the token (ERC-4626), aTokens, cTokens and Comets of
+# the token, and DEX pools that hold it (Uniswap-type pools, Curve and DODO pools). This file names the venues,
+# routers and gateways that those answers do not reveal, each with the page it was checked against (read
+# 26 October 2026). `qa destinations` lists the contracts that received the most and are not recognised, to add here.
+
+# Lending venues that are not a vault, an aToken, a cToken or a Comet of the token.
+lending:
+  - {address: "0xbbbbbbbbbb9cc5e90e3b3af64bdaf62c37eeffcb", name: "Morpho (Morpho Blue)", source: "https://docs.morpho.org/get-started/resources/addresses/"}
+  - {address: "0x33333aea097c193e66081e930c33020272b33333", name: "Morpho: AAVE v3 ETH Optimizer", source: "Etherscan address page: https://etherscan.io/address/0x33333aea097c193e66081e930c33020272b33333"}
+  - {address: "0x777777c9898d384f785ee44acfe945efdff5f3e0", name: "Morpho-AaveV2 Proxy (optimizer)", source: "Etherscan address page: https://etherscan.io/address/0x777777c9898d384f785ee44acfe945efdff5f3e0"}
+  - {address: "0x8888882f8f843896699869179fb6e4f7e3b58888", name: "Morpho: Compound v2 proxy (optimizer)", source: "Etherscan address page: https://etherscan.io/address/0x8888882f8f843896699869179fb6e4f7e3b58888"}
+
+# DEX routers, aggregators and settlement contracts (pools are recognised by their answers).
+swap:
+  - {address: "0x9008d19f58aabd9ed0d60971565aa8510560ab41", name: "CoW Protocol: GPv2Settlement", source: "Etherscan label page: https://urtrk.etherscan.com/accounts/label/cow-protocol"}
+  - {address: "0xdef171fe48cf0115b1d80b88dc8eab59176fee57", name: "Velora (ParaSwap) v5: Augustus Swapper", source: "Etherscan address page: https://etherscan.io/address/0xdef171fe48cf0115b1d80b88dc8eab59176fee57"}
+  - {address: "0x6a000f20005980200259b80c5102003040001068", name: "Velora (ParaSwap): Augustus V6.2", source: "Etherscan address page: https://etherscan.io/address/0x6a000f20005980200259b80c5102003040001068"}
+  - {address: "0x1111111254fb6c44bac0bed2854e76f90643097d", name: "1inch: Aggregation Router V4", source: "Etherscan address page: https://etherscan.io/address/0x1111111254fb6c44bac0bed2854e76f90643097d"}
+  - {address: "0x1111111254eeb25477b68fb85ed929f73a960582", name: "1inch: Aggregation Router V5", source: "Etherscan address page: https://etherscan.io/address/0x1111111254eeb25477b68fb85ed929f73a960582"}
+  - {address: "0x111111125421ca6dc452d289314280a0f8842a65", name: "1inch: Aggregation Router V6", source: "Etherscan address page: https://etherscan.io/address/0x111111125421ca6dc452d289314280a0f8842a65"}
+  - {address: "0x5141b82f5ffda4c6fe1e372978f1c5427640a190", name: "1inch: Aggregation Executor 4", source: "Etherscan address page: https://etherscan.io/address/0x5141b82f5ffda4c6fe1e372978f1c5427640a190"}
+  - {address: "0xdef1c0ded9bec7f1a1670819833240f027b25eff", name: "0x: Exchange Proxy", source: "Etherscan address page: https://etherscan.io/address/0xdef1c0ded9bec7f1a1670819833240f027b25eff"}
+  - {address: "0x7a250d5630b4cf539739df2c5dacb4c659f2488d", name: "Uniswap V2: Router 2", source: "Etherscan address page: https://etherscan.io/address/0x7a250d5630b4cf539739df2c5dacb4c659f2488d"}
+  - {address: "0xe592427a0aece92de3edee1f18e0157c05861564", name: "Uniswap V3: SwapRouter", source: "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments"}
+  - {address: "0x68b3465833fb72a70ecdf485e0e4c7bd8665fc45", name: "Uniswap V3: SwapRouter02", source: "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments"}
+  - {address: "0xef1c6e67703c7bd7107eed8303fbe6ec2554bf6b", name: "Uniswap: Universal Router 2", source: "Etherscan address page: https://etherscan.io/address/0xef1c6e67703c7bd7107eed8303fbe6ec2554bf6b"}
+  - {address: "0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad", name: "Uniswap: Universal Router v1.2", source: "Etherscan address page: https://etherscan.io/address/0x3fc91a3afd70395cd496c647d5a6cc9d4b2b7fad"}
+  - {address: "0x66a9893cc07d91d95644aedd05d03f95e1dba8af", name: "Uniswap: Universal Router v2", source: "https://developers.uniswap.org/docs/protocols/v3/deployments/v3-ethereum-deployments"}
+  - {address: "0x000000000004444c5dc75cb358380d2e3de08a90", name: "Uniswap V4: Pool Manager", source: "Etherscan address page: https://etherscan.io/address/0x000000000004444c5dc75cb358380d2e3de08a90"}
+  - {address: "0xba12222222228d8ba445958a75a0704d566bf2c8", name: "Balancer: Vault", source: "Etherscan address page: https://etherscan.io/address/0xba12222222228d8ba445958a75a0704d566bf2c8"}
+  - {address: "0xba1333333333a1ba1108e8412f11850a5c319ba9", name: "Balancer V3: Vault", source: "Etherscan address page: https://etherscan.io/address/0xba1333333333a1ba1108e8412f11850a5c319ba9"}
+  - {address: "0xcf5540fffcdc3d510b18bfca6d2b9987b0772559", name: "Odos: Router V2", source: "Etherscan address page: https://etherscan.io/address/0xcf5540fffcdc3d510b18bfca6d2b9987b0772559"}
+  - {address: "0x6131b5fae19ea4f9d964eac0408e4408b66337b5", name: "KyberSwap: Meta Aggregation Router v2", source: "Etherscan address page: https://etherscan.io/address/0x6131b5fae19ea4f9d964eac0408e4408b66337b5"}
+
+# Contracts that pay withdrawn WETH out as ether: what they pay is unobserved (ether is not in R12).
+gateways:
+  - {address: "0xd01607c3c5ecaba394d8be377a08590149325722", name: "Aave: ETH Staking Contract (WrappedTokenGatewayV3, Core)", source: "Etherscan address page: https://etherscan.io/address/0xd01607c3c5ecaba394d8be377a08590149325722"}
+  - {address: "0x893411580e590d62ddbca8a703d61cc4a8c7b2b9", name: "WrappedTokenGatewayV3 (Core; created by Aave: Deployer 31)", source: "Etherscan address page: https://etherscan.io/address/0x893411580e590d62ddbca8a703d61cc4a8c7b2b9"}
+  - {address: "0xa434d495249abe33e031fe71a969b81f3c07950d", name: "Aave: Wrapped Token Gateway 1 (WrappedTokenGatewayV3)", source: "Etherscan address page: https://etherscan.io/address/0xa434d495249abe33e031fe71a969b81f3c07950d"}
+  - {address: "0xd322a49006fc828f9b5b37ab215f99b4e5cab19c", name: "Aave: Wrapped Token Gateway V3", source: "Etherscan address page: https://etherscan.io/address/0xd322a49006fc828f9b5b37ab215f99b4e5cab19c"}
+  - {address: "0x3167c452fa3fa1e5c16bb83bc0fde4519c464299", name: "Aave: Prime Market Wrapped Token Gateway V3", source: "Etherscan address page: https://etherscan.io/address/0x3167c452fa3fa1e5c16bb83bc0fde4519c464299"}
+  - {address: "0x0b8c700917a6991fea7198ddfc80bc8962b5055d", name: "Aave: Wrapped Token Gateway 2 (WrappedTokenGatewayV3)", source: "Etherscan address page: https://etherscan.io/address/0x0b8c700917a6991fea7198ddfc80bc8962b5055d"}
+  - {address: "0xbd7d6a9ad7865463de44b05f04559f65e3b11704", name: "Spark Protocol: WrappedTokenGatewayV3", source: "Etherscan address page: https://etherscan.io/address/0xbd7d6a9ad7865463de44b05f04559f65e3b11704"}
+  - {address: "0xa397a8c2086c554b531c02e29f3291c9704b00c7", name: "Compound: WETH Bulker (MainnetBulker)", source: "Etherscan address page: https://etherscan.io/address/0xa397a8c2086c554b531c02e29f3291c9704b00c7"}

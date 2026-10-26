@@ -1,7 +1,8 @@
 # Hand checks
 
-Two of the design's checks are made by hand: the 500 largest suppliers (R15; the manual part of chunk 8) and the
-largest collateral of the main pools on five dates (D4; chunk 9).
+Three checks are made by hand: the design's checks of the 500 largest suppliers (R15; the manual part of chunk 8)
+and of the largest collateral of the main pools on five dates (D4; chunk 9), and the check of the rule that
+recognises exchanges' deposit addresses (chunk 10; decided 24 and 25 October 2026).
 
 ## The 500 largest suppliers (24 and 25 October 2026)
 
@@ -91,3 +92,41 @@ supports each protocol's way of building D4: Aave Core, SparkLend and Compound v
 (the borrowers behind the share that day) before G1. The filled CSV stays in `reports/hand_checks/` for the data
 package. `qa exposure` writes it once and never overwrites it; if D4's figures ever change, the new ones go to
 `d4_largest_collateral_current.csv` beside it, and the report says how many rows differ.
+
+## Exchanges' deposit addresses (chunk 10)
+
+The rule (docs/decisions.md, 24 October 2026): an address that received withdrawn funds and forwarded the token
+to a wallet an exchange publishes as its own within a day is that exchange's deposit address, and what was sent
+to it counts as gone to the exchange. `ch1runs qa destinations` writes the worksheet
+`reports/hand_checks/d6_deposit_addresses.csv`: 50 of the deposit addresses found (D6_deposit_addresses), drawn
+with a fixed seed, each with its exchange, the token, how many forwards it made, the block and hour of its first
+forward, the exchange's wallet it went to, and links to both on Etherscan. To be done before the data freeze
+(G1).
+
+**What is checked.** Whether the address behaves as a deposit address: an account the exchange gave one customer,
+which passes on what it receives to the exchange's own wallets. Open the address's page (`address_page`, the
+token transfers tab) and look at its transfers over its life, not only the one forward:
+
+* `deposit`: it receives tokens from one or a few senders and passes each receipt on, about whole, to the
+  exchange's wallets (the one in `exchange_wallet` or others of the same exchange) within hours, and sends
+  nowhere else; it rarely holds a balance for long;
+* `wallet`: an ordinary wallet that also sent to the exchange: it sends to DEXes, lending venues or other
+  wallets too, keeps balances for days, or receives from the exchange's wallets (withdrawals from the exchange);
+* `other`: a contract or a service (a bridge, a payment processor, a market maker's or another exchange's
+  wallet): say which;
+* `unclear`: say why.
+
+Fill in, in the CSV or in a copy opened in Excel or Numbers and saved as CSV:
+
+* `pattern`: one of the four words above;
+* `label_seen`: any public label of the address (Etherscan's name tag, or another explorer's), with the site, or
+  `none`; a label is supporting evidence only: the pattern decides;
+* `checked`: the date and your initials.
+
+**When it is done.** The check passes if at least 45 of the 50 (90%) read `deposit`; an `unclear` counts against.
+If it fails, the rule is tightened before G1 (for example, an address must pass on what it receives whole, or
+send to nothing but exchanges' wallets within the day) and a new sample is drawn under the tightened rule. The
+report counts what has been filled in each time it runs and says whether the rule is met. The filled CSV stays in
+`reports/hand_checks/` for the data package. `qa destinations` writes it once and never overwrites it; if the
+deposit addresses change (R12 or the exchanges' lists rebuilt), the new sample goes to
+`d6_deposit_addresses_current.csv` beside it, and the report says how many rows differ.
