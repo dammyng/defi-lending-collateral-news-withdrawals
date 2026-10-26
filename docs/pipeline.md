@@ -12,7 +12,7 @@ run on 25 October); and chunk 7, the ledger D1, with 0.5.0 and 0.5.1 (22 October
 debt, the position spells D2 and the wallet status D3, was run on 25 October and passes its checks, the samples
 read from the endpoint included; its manual part, the hand checks of the 500 largest suppliers, is done
 (`tools/hand_checks/`). Chunk 9 (0.8.0), the asset returns D5, the exposure shares D4 and the panel D6, was run on
-25 October and passes its checks; 0.8.1 applies the decisions taken on its results. The rest are planned and will be added in order.
+25 October and passes its checks; 0.8.1 applies the decisions taken on its results. Chunk 10 (0.9.0 to 0.13.0) completed D6 and ended with the freeze of data v2.0 (G1) on 26 October 2026, git tag `data-v2.0`. Chunk 11 began with 0.14.0: notebooks to explore the frozen data, the blinding's secret and the blinded panel. The rest will be added in order.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -25,8 +25,8 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 7 | Ledger of balance changes with the attribution rules; supply reconciliation; attribution audit | D1 | W6 | Run (0.5.1), checks pass, hand audit done |
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
-| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | In progress: 0.9.0 nets round trips out of the outcomes and adds the 5-minute timing; 0.10.0 adds where withdrawn funds go (D6_destinations) |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Planned |
+| 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0): notebooks, the blinding and the blinded panel |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1296,21 +1296,52 @@ git tag -a data-v2.0 -m "Data v2.0 (G1): CHECKSUMS.sha256 <hash>, data_report.md
 
 The tag ties the code to the data: the checksums name every file, and the report the checks they passed.
 
-## Chunks 10 to 12 (planned)
+## Chunk 11, begun: notebooks, the blinding and the blinded panel (0.14.0)
 
-* **10. The rest of D6, and the freeze (G1).** Built: the round trips and the 5-minute timing (0.9.0) and where
-  withdrawn funds go (0.10.0). To come: the data report; `ch1runs checksums` and a git tag (nothing is deposited
-  before the replication package). The design's index, spare-cash and published-figure checks were brought
-  forward to chunk 9's `qa panel`.
-* **11. Confirmatory analysis.** The pilot with S1 blinded and the power simulation; the code and the
-  pilot-based numbers frozen (G2); equation (1) once, falsification tests, randomisation inference,
+The analysis is written as notebooks (`notebooks/`, run in VS Code; `notebooks/README.md` says how to set them up),
+each cell doing one job, on a small package that holds the code they share (`src/ch1runs/analysis/`). Its
+packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart from the pipeline's
+(`requirements-analysis.txt`); the pipeline and its tests do not need them.
+
+* **Exploration** (`01_explore.ipynb`, `analysis/data.py`, `analysis/style.py`). DuckDB views over the frozen
+  Parquet files (the pools, the panel's state and outcomes, the destinations, the bots' wallets, the episodes, the
+  wallet status, the ledger, the wallet labels, the tokens), read where they are. The notebook looks at the pools,
+  their size, utilisation, spare cash and rates, who supplies them, the flows, who withdraws (the largest wallets
+  from the ledger, net of same-transaction round trips, with the share they put back within 24 hours), the
+  outcome, the shocks, the episodes, where withdrawn money goes and the wallets. The shocks are not among the
+  views: `data.shocks_alone()` reads them on their own, and the notebook never joins them with the outcomes.
+* **The blinding** (`analysis/blinding.py`, `ch1runs blind` or `02_blinding_and_panel.ipynb`; decided on 26
+  October 2026, (b)). One secret whole number of days, drawn once, uniformly between 30 and 153, by which every
+  column of D6_shocks is moved forward, for all pools together, circularly within the analysis window, until G2.
+  The number and a salt are kept in `<data>/blinding/s1_shift.json`; their SHA-256 goes into
+  `docs/blinding_fingerprint.txt`, committed and e-mailed to the supervisors the day it is drawn. `ch1runs blind
+  --check` (or the notebook) checks that the secret still matches it.
+* **The blinded panel** (`analysis/panel.py`, `load_panel`). The only code that puts outcomes and shocks side by
+  side: one row per pool and hour of a window (pilot, confirmatory or prospective) for a class of pools or a list
+  of them and a group of suppliers, with the variables of equation (1) (`y`, `s`, `u10`, `s_u`, `s2`, `s2_u`,
+  `s_prev24`, `s_prev24_u`, `y_prev24`, `y_prev168`, `log_balance`, `own_depeg`, `net_issuance_24h`), the fixed
+  effects' keys (`hour_utc`, `pool_month`), the exclusion of A6 (`excluded`: from a freeze, pause or governance
+  action to 24 hours after it) and two flags (`u_above_99`, `before_entry`). It moves the shocks by the secret
+  number of days, stops if the secret no longer matches the fingerprint, and unblinds only once the repository
+  has the tag `code-g2`.
+
+Run on the Mac's data on 26 October 2026 (Python 3.11, the pinned packages): notebook 01 runs in about 20
+seconds, and notebook 02 builds the pilot panel of Aave Core's lending pools (17,568 pool-hours, 17,188 kept;
+the pools enter the sample on 1 April 2024, so the entry rule does not apply to the pilot), its secret drawn in a
+scratch copy of the data folder, not the real one. To come in chunk 11: the pilot regression (03), the power
+simulation (04), the code frozen at G2, then equation (1) once.
+
+## Chunks 11 and 12 (to come)
+
+* **11. Confirmatory analysis.** Begun (above). To come: the pilot with S1 blinded and the power simulation; the
+  code and the pilot-based numbers frozen (G2); equation (1) once, falsification tests, randomisation inference,
   robustness with failed withdrawals (R14), replications; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.13.0)
+## Module map (version 0.14.0)
 
 | Module | Role |
 | --- | --- |
@@ -1368,4 +1399,8 @@ The tag ties the code to the data: the checksums name every file, and the report
 | `bots.py` | D6_bot_links: the wallets linked to the named MEV bots (the bots, their creators, and wallets that paid one in the block of their withdrawal), for D6's group `pure_no_bots` (chunk 10, 0.12.0) |
 | `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
+| `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
+| `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
+| `analysis/blinding.py` | The blinding's secret, drawn once, its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
+| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the variables of equation (1), the exclusions and flags (chunk 11) |
 | `cli.py` | The `ch1runs` command |

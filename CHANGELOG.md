@@ -3,6 +3,31 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.14.0, 26 Oct 2026
+
+Chunk 11 begins: notebooks to explore the frozen data, the blinding, and the blinded analysis panel.
+
+- `notebooks/` (run in VS Code; `notebooks/README.md` says how): `01_explore.ipynb` looks at data v2.0 section by
+  section (the pools, the market's size, utilisation, spare cash, rates, who supplies, the flows, who withdraws,
+  the outcome, the shocks on their own, the episodes, where withdrawn money goes, the wallets), each chart with a
+  note on how to read it and most with the table under it; a settings cell picks the pool, the window and the
+  group. Who withdraws: the largest wallets from the ledger, net of same-transaction round trips, with the share
+  they put back within 24 hours, the hour they withdraw at and their status, and the same for every lending pool.
+  `02_blinding_and_panel.ipynb` draws the blinding's secret and builds the blinded panel of the pilot.
+- `ch1runs.analysis` (`src/ch1runs/analysis/`): `data.py` (DuckDB views over the Parquet files, read in place;
+  never the shocks, which `shocks_alone()` reads on their own), `style.py` (the charts' look and number formats),
+  `blinding.py` (decision (b) of 26 October: a secret whole number of days, 30 to 153, drawn once and kept in
+  `<data>/blinding/s1_shift.json`, its fingerprint in `docs/blinding_fingerprint.txt`; unblinding needs the tag
+  `code-g2`) and `panel.py` (`load_panel`: the variables of equation (1), the fixed effects' keys, the exclusion
+  of A6 and two flags, the shocks moved by the secret).
+- `ch1runs blind` draws the secret (once) and `ch1runs blind --check` checks it against the fingerprint; neither
+  needs the analysis packages.
+- `requirements-analysis.txt`: the notebooks' packages (exact versions; python-dateutil as in the BigQuery
+  client's lock, so the two share `.venv`), installed with `.venv/bin/pip install -r requirements-analysis.txt`;
+  `.venv/bin/nbstripout --install` sets the git filter that keeps the notebooks' outputs out of git.
+- Docs: decisions.md (the blinding, (b)), pipeline.md (chunk 11 and the module map), the data dictionary (the
+  blinding's files), the README. 297 tests (the 7 of the analysis skip without its packages).
+
 ## 0.13.0, 26 Oct 2026
 
 The data report for the freeze (G1).

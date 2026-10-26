@@ -1697,6 +1697,23 @@ not list: it has no address), `_accounts` (no code, or an EIP-7702 designator), 
 `_not_probed`. Rules 5 from 0.12.0 (rows for the group `pure_no_bots`), 4 from 0.11.0 (ether followed), 3 from 0.10.2 (`same_pool`; the named kinds), 2 from 0.10.1; `unidentified_contracts` (the 20 contracts not recognised that received the
 most of each token, with the tokens).
 
+## The blinding (chunk 11, 0.14.0)
+
+### `<data>/blinding/s1_shift.json`
+
+The blinding's secret, written once by `ch1runs blind` or notebook 02 (`ch1runs.analysis.blinding.draw`), readable
+by its owner only (mode 600). It is not a Parquet file, so `CHECKSUMS.sha256` does not list it. Keys:
+`shift_days` (the whole number of days by which every column of D6_shocks is moved forward, circularly within
+the analysis window, until G2; uniform among 30 to 153), `salt` (32 hexadecimal characters, random),
+`drawn_utc` and `rule` (the rule in words). Nothing in the code prints it.
+
+### `docs/blinding_fingerprint.txt` (in the repository)
+
+Written with the secret, and committed the day it is drawn. First line: `sha256 <64 hexadecimal characters>`,
+the SHA-256 of the text `ch1runs-blinding|<salt>|<shift_days>`; then `drawn <time>`, the rule, and how to check
+it at unblinding. The blinded loader (`ch1runs.analysis.panel.load_panel`) stops when the secret no longer
+matches it.
+
 ## Manifests
 
 Every `x.parquet` has `x.parquet.json`:

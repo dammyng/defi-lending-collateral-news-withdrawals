@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.13.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
-290 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.14.0 (26 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 297 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -31,8 +31,11 @@ rules). 0.9.0 begins chunk 10: withdrawals net of same-transaction round trips (
 pools) in every outcome, and the design's 5-minute timing outcome. 0.10.0 adds where withdrawn funds go within
 the hour (D6_destinations: another lending venue, an exchange, a swap, held, unidentified or unobserved), with the
 exchanges' published wallets, a reading of every contract that received withdrawn funds, and a hand check of
-the exchanges' deposit addresses. The rest of chunk 10 and chunks 11 and 12 are planned in
-[docs/pipeline.md](docs/pipeline.md).
+the exchanges' deposit addresses. 0.11.0 to 0.13.0 follow ether paid out for WETH, add the MEV bots' wallets (a
+falsification group) and write the data report; the data were frozen as data v2.0 (G1) on 26 October 2026, git
+tag `data-v2.0`. 0.14.0 begins chunk 11 with notebooks (`notebooks/`, run in VS Code): one to explore the frozen
+data, and one that draws the blinding's secret and builds the blinded analysis panel. The rest of chunk 11 and
+chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -45,8 +48,9 @@ the exchanges' deposit addresses. The rest of chunk 10 and chunks 11 and 12 are 
 | 7 | Ledger of balance changes D1 with the attribution rules; supply and debt reconciliation; the hand audit | D1 | Run (0.5.1, 22 Oct 2026), checks pass, hand audit done |
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
-| 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | In progress: round trips and the 5-minute timing (0.9.0), destinations (0.10.0) built |
-| 11 to 12 | Analysis | R14, R16, R17, D7 to D9 | Planned |
+| 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
+| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0): exploration, the blinding and the blinded panel |
+| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
 
 ## Contents
 
@@ -67,7 +71,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 187 offline tests, about a minute, no network (one skipped without the BigQuery client)
+make test         # 297 offline tests, about a minute, no network (the analysis's 7 skip without its packages)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -77,6 +81,8 @@ make chunk2
 make chunk3
 make chunk4
 make chunk5
+.venv/bin/pip install -r requirements-analysis.txt   # the notebooks' packages (notebooks/README.md)
+.venv/bin/nbstripout --install                       # and the notebooks' outputs kept out of git
 ```
 
 Chunk 6 (R13) also needs Google BigQuery: see [BigQuery](#bigquery-chunk-6) below.
@@ -107,6 +113,7 @@ ch1-liquidity-runs/
 ├── requirements.lock.txt   exact package versions used to test the code
 ├── requirements-bigquery.lock.txt  the BigQuery client for chunk 6 (exact versions)
 ├── requirements-dev.txt    test and lint tools
+├── requirements-analysis.txt  the notebooks' packages: pandas, matplotlib, DuckDB, the kernel (exact versions)
 ├── Makefile                setup, test, smoke, trial, chunk1-5, qa, checksums
 ├── .env.example            template for the endpoint and paths (.env itself is never committed)
 ├── config/
@@ -119,6 +126,8 @@ ch1-liquidity-runs/
 │   ├── incidents.yaml      hand-coded incidents, each with its sources (R18)
 │   └── labels.yaml         the registries and lists that name contract wallets (R15)
 ├── src/ch1runs/            the package (one module per step; see docs/pipeline.md)
+│   └── analysis/           what the notebooks share: reading the tables, the charts' look, the blinding, the panel
+├── notebooks/              the analysis, run in VS Code (see notebooks/README.md)
 ├── tests/                  offline tests: fake chain, fake RPC, simulated markets (tests/worlds.py)
 ├── tools/hand_checks/      the scripts of the hand checks of the 500 largest suppliers, kept as run
 ├── docs/
@@ -671,10 +680,13 @@ checksums` and a git tag freeze them (docs/pipeline.md, the freeze).
 * **Pinned environment.** `requirements.lock.txt` fixes every runtime package version,
   `requirements-bigquery.lock.txt` the BigQuery client's, and `requirements-dev.txt` the test and lint tools.
 * **Blinding.** No command relates withdrawals to shocks. The panel's shocks (D6_shocks) and outcomes
-  (D6_outcomes) are separate tables, which only the analysis loader joins, shifting S1 by a secret number of
-  days until gate G2, and no check reads both. Confirmatory outcomes stay unexamined until the analysis code is
-  frozen at G2 (a tagged release; nothing is registered while the work is under way); the trial uses the pilot
-  window.
+  (D6_outcomes) are separate tables, which only the analysis loader (`ch1runs.analysis.panel`) joins, and no
+  check reads both. Until gate G2 the loader moves every shock column by a secret whole number of days (30 to
+  153), drawn once by `ch1runs blind` or notebook 02 and kept in the data folder; its SHA-256 fingerprint is
+  committed (`docs/blinding_fingerprint.txt`) and e-mailed to the supervisors, so that at unblinding anyone can
+  check that it was never drawn again. Unblinding needs the git tag of the registered code, `code-g2`.
+  Confirmatory outcomes stay unexamined until the analysis code is frozen at G2 (a tagged release; nothing is
+  registered while the work is under way); the trial uses the pilot window.
 
 Choices that differ from, or add to, the design document are explained in
 [docs/decisions.md](docs/decisions.md) and should be copied into the design's deviations log.

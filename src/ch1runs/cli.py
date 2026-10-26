@@ -1015,6 +1015,24 @@ def cmd_qa(settings: Settings, args) -> int:
     return 0 if ok else 1
 
 
+def cmd_blind(settings: Settings, args) -> int:
+    """Chunk 11: draw the blinding's secret number of days once, and write its fingerprint (never the number)."""
+    from ch1runs.analysis import blinding
+
+    if args.check:
+        ok = blinding.check(settings)
+        _print({"fingerprint": blinding.fingerprint(settings), "matches": ok,
+                "committed": str(blinding.fingerprint_path(settings))})
+        return 0 if ok else 1
+    before = blinding.secret_path(settings).is_file()
+    fp = blinding.draw(settings)
+    _print({"fingerprint": fp, "status": "drawn before: nothing drawn now" if before else "drawn now",
+            "fingerprint_file": str(blinding.fingerprint_path(settings)),
+            "next": "commit docs/blinding_fingerprint.txt and e-mail the fingerprint to the supervisors"
+            if not before else "nothing to do"})
+    return 0
+
+
 def cmd_report(settings: Settings, args) -> int:
     """The data report for the freeze (G1): reports/data_report.md, from the QA reports, the manifests and the hand
     checks; reads no table."""
@@ -1263,6 +1281,11 @@ def build_parser() -> argparse.ArgumentParser:
                                      "exposure", "panel", "shocks", "destinations", "all"])
     s.set_defaults(func=cmd_qa)
 
+    s = sub.add_parser("blind", help="chunk 11: draw the blinding's secret number of days once (the shocks are moved "
+                                     "by it until G2) and write its fingerprint to docs/blinding_fingerprint.txt; "
+                                     "the number is never shown")
+    s.add_argument("--check", action="store_true", help="check the secret against the committed fingerprint")
+    s.set_defaults(func=cmd_blind)
     s = sub.add_parser("report", help="the data report for the freeze (G1), reports/data_report.md: the design's "
                                       "eleven checks, the QA reports (and whether each is current), the hand checks, "
                                       "the tables and the open questions; reads no table; exits 1 until the data may "

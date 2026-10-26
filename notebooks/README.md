@@ -1,0 +1,57 @@
+# Notebooks (chunk 11)
+
+The analysis, as notebooks to run and read in VS Code. Each cell does one job, named in its first line, and
+most charts have the table they are drawn from just above them. The charts are static (matplotlib); a
+**settings** cell near the top of each notebook picks what they show, so change it and run the cells again.
+
+| Notebook | What it does | The blinding |
+| --- | --- | --- |
+| `01_explore.ipynb` | Looks at the frozen data (data v2.0): the pools, utilisation, spare cash, rates, who supplies, the flows, who withdraws, the outcome, the shocks, the episodes, where withdrawn money goes, the wallets | Reads the outcomes and the shocks separately and never joins them |
+| `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
+| `03` onwards (to come) | The pilot regression (fixed effects, Driscoll–Kraay errors, randomisation inference), power, then equation (1) | Blinded until G2 |
+
+The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
+Parquet files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the
+blinded panel, the only code that puts outcomes and shocks side by side.
+
+## Setting up (once)
+
+1. The pipeline's environment: `make setup` (already done if the pipeline runs).
+2. The analysis packages (`requirements-analysis.txt`: pandas, matplotlib, DuckDB, the kernel VS Code uses) into
+   `.venv`, and nbstripout's git filter for this repository, from the repository's folder:
+
+   ```bash
+   .venv/bin/pip install -r requirements-analysis.txt
+   .venv/bin/nbstripout --install
+   ```
+
+3. In VS Code, open the repository's folder (not the notebook on its own), install the Python and Jupyter
+   extensions if it asks, open a notebook, then *Select Kernel* → *Python Environments* → `.venv`.
+4. The notebooks read the same `.env` as the pipeline: `CH1RUNS_DATA_DIR` says where the data are.
+
+Then *Run All*, or Shift+Enter cell by cell. Notebook 01 takes about half a minute on the Mac's data.
+
+## The blinding, until gate G2
+
+The design blinds the shocks until the analysis code is registered (G2). Notebook 02 draws a secret whole number
+of days, between 30 and 153; until G2 every shock column is moved forward by it, circularly within the window, so
+no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 October 2026). The rules:
+
+* **Draw once.** Notebook 02's draw cell writes the secret to `<data>/blinding/s1_shift.json` and its fingerprint
+  to `docs/blinding_fingerprint.txt`; running it again draws nothing. The same day, commit
+  `docs/blinding_fingerprint.txt` and e-mail its first line (the fingerprint) to the supervisors. At unblinding
+  the number and its salt are shown, and anyone can check them against the fingerprint.
+* **Outcomes beside shocks only through `panel.load_panel`.** Notebook 01 reads them apart: no table or chart with
+  both, and no reading one against the other by date to see whether withdrawals follow the shocks.
+* **Don't look for the number.** Don't open `s1_shift.json`, and don't compare the panel's shocks with D6_shocks
+  read on their own: either would show the shift. The fingerprint proves the number was never drawn again; the
+  rest rests on your word.
+* **Unblinding** (`load_panel(..., unblind=True)`) works only once the repository has the tag `code-g2`.
+
+## Outputs and git
+
+nbstripout removes the outputs when a notebook is committed: the repository keeps the code, and the numbers stay
+with the data. The copy on disk keeps its outputs. To run a notebook from a terminal instead:
+`.venv/bin/jupyter execute --inplace notebooks/01_explore.ipynb`.
+
+The notebooks themselves are the source: edit them in VS Code and commit them like any other file.

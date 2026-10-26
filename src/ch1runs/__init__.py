@@ -11,7 +11,9 @@ actions with the incident list (R18), wallet labels (R15), and the transfers
 of withdrawn funds out of withdrawers' wallets (the rest of R12, from
 BigQuery). Chunk 7 builds the ledger of balance changes (D1), and chunk 8 the
 Compound v3 debt beside it, the position spells (D2) and the wallet status with
-the pure-supplier status (D3).
+the pure-supplier status (D3). Chunks 9 and 10 build the pool x hour panel (D4
+to D6) and freeze the data (G1); chunk 11's analysis starts in
+`ch1runs.analysis`, the code the notebooks in notebooks/ share.
 """
 
-__version__ = "0.13.0"
+__version__ = "0.14.0"
