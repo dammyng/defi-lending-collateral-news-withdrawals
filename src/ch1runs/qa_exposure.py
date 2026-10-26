@@ -10,7 +10,9 @@
   docs/decisions.md, known gaps), whose largest share is listed;
 * the hourly shares are shares: within [0, 1], and what enters a zone in an hour is no more than lay outside it;
 * the design's hand check: the largest collateral of the main pools on five dates, listed for comparison with
-  public risk dashboards (reports/hand_checks/d4_largest_collateral.csv);
+  public risk dashboards (reports/hand_checks/d4_largest_collateral.csv). The worksheet is written once and
+  never overwritten, since it is filled in by hand; if D4's figures change, the new ones go to
+  d4_largest_collateral_current.csv beside it, and the report says so;
 * for S2, how often a pool's debt crosses each line (within 5% of liquidation, into liquidation, underwater) in
   stablecoin and other pools, by market prices and by oracle prices.
 """
@@ -95,6 +97,37 @@ def _comet_totals(store, market: str, month: str, base: str, decimals: int
     return out, hidden
 
 
+WORKSHEET_KEYS = ("date", "market", "pool", "pool_debt_usd_m", "collateral_1", "collateral_2", "collateral_3")
+
+
+def _write_rows(path, rows: list[dict]) -> None:
+    with path.open("w", newline="") as fh:
+        w = csv.DictWriter(fh, fieldnames=list(rows[0]))
+        w.writeheader()
+        w.writerows(rows)
+
+
+def _keep_worksheet(path, rows: list[dict]) -> str:
+    """Write the hand check's worksheet if there is none; keep one that exists (it is filled in by hand), and
+    write D4's current figures beside it when they differ from the worksheet's."""
+    if not rows:
+        return "no main pool on the hand check's dates"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.is_file():
+        _write_rows(path, rows)
+        return "written"
+    with path.open(newline="") as fh:
+        kept = [tuple((r.get(k) or "").strip() for k in WORKSHEET_KEYS) for r in csv.DictReader(fh)]
+    now = [tuple(str(r.get(k) if r.get(k) is not None else "").strip() for k in WORKSHEET_KEYS) for r in rows]
+    side = path.with_name("d4_largest_collateral_current.csv")
+    if kept == now:
+        return "kept; its figures are D4's as built now"
+    _write_rows(side, rows)
+    differ = sum(1 for a, b in zip(kept, now, strict=False) if a != b) + abs(len(kept) - len(now))
+    return (f"kept; {differ} of its rows differ from D4 as built now, whose figures are in {side.name}: the checks "
+            "made on the worksheet refer to the figures it shows")
+
+
 def qa_exposure(settings, store, hour_index) -> bool:
     from ch1runs.positions import market_months
 
@@ -171,10 +204,10 @@ def qa_exposure(settings, store, hour_index) -> bool:
                     if sym.get(r) not in MAIN_POOLS:
                         continue
                     idx.sort(key=lambda i: -share[i])
+                    top = [f"{sym.get(col[i], col[i])} {share[i]:.1%}" for i in idx[:3]]
                     hand.append({"date": date, "market": market, "pool": sym.get(r, r),
                                  "pool_debt_usd_m": round(float(pool_debt[idx[0]]) / 1e6, 1),
-                                 **{f"collateral_{n + 1}": f"{sym.get(col[i], col[i])} {share[i]:.1%}"
-                                    for n, i in enumerate(idx[:3])},
+                                 **{f"collateral_{n + 1}": top[n] if n < len(top) else "" for n in range(3)},
                                  "matches_dashboard": "", "dashboard_and_date_read": ""})
             h = store.read(hourly)
             hres = np.asarray(h.column("reserve").to_pylist(), dtype=object)
@@ -221,12 +254,8 @@ def qa_exposure(settings, store, hour_index) -> bool:
                             "is no more than lay outside or inside it", "pass": not bad_hours,
                    "detail": "; ".join(bad_hours[:5]) or "all"})
     out = settings.reports_dir / "hand_checks" / "d4_largest_collateral.csv"
-    out.parent.mkdir(parents=True, exist_ok=True)
-    if hand:
-        with out.open("w", newline="") as fh:
-            w = csv.DictWriter(fh, fieldnames=list(hand[0]))
-            w.writeheader()
-            w.writerows(hand)
+    checks.append({"check": "the hand check's worksheet (reports/hand_checks/d4_largest_collateral.csv) is written "
+                            "once and never overwritten", "pass": True, "detail": _keep_worksheet(out, hand)})
     tables["The design's hand check: the largest collateral of the main pools (compare with public risk dashboards; "
            "reports/hand_checks/d4_largest_collateral.csv)"] = [
         {k: v for k, v in r.items() if k not in ("matches_dashboard", "dashboard_and_date_read")} for r in hand]

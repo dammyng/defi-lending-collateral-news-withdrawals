@@ -103,3 +103,29 @@ def test_the_checks_pass_and_list_the_hand_check(settings):
     assert qa_exposure(win, store, hidx)
     report = json.loads((win.reports_dir / "qa" / "chunk9_exposure.json").read_text())
     assert all(c["pass"] for c in report["checks"])
+
+
+def test_the_hand_check_worksheet_is_never_overwritten(settings, monkeypatch):
+    import csv
+
+    import ch1runs.qa_exposure as QE
+
+    monkeypatch.setattr(QE, "HAND_DATES", ("2023-10-01",))
+    monkeypatch.setattr(QE, "MAIN_POOLS", ("USDC", "WETH", "WST"))
+    win, store = X.build(settings)
+    hidx = HourIndex.from_store(store)
+    build_exposure(win, store, hidx)
+    QE.qa_exposure(win, store, hidx)
+    path = win.reports_dir / "hand_checks" / "d4_largest_collateral.csv"
+    rows = list(csv.DictReader(path.open()))
+    assert {r["pool"] for r in rows} == {"USDC", "WETH"} and all(r["matches_dashboard"] == "" for r in rows)
+    rows[0]["matches_dashboard"] = "yes"                                   # filled in by hand
+    QE._write_rows(path, rows)
+    QE.qa_exposure(win, store, hidx)
+    assert next(iter(csv.DictReader(path.open())))["matches_dashboard"] == "yes"
+    assert not (path.parent / "d4_largest_collateral_current.csv").exists()
+    rows[0]["collateral_1"] = "WETH 1.0%"                                 # figures that are not D4's
+    QE._write_rows(path, rows)
+    assert QE.qa_exposure(win, store, hidx)
+    assert next(iter(csv.DictReader(path.open())))["collateral_1"] == "WETH 1.0%"
+    assert (path.parent / "d4_largest_collateral_current.csv").is_file()

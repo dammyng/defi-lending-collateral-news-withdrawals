@@ -3,6 +3,21 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.8.2, 26 Oct 2026
+
+Housekeeping after the first hand checks of D4.
+
+- `qa exposure` writes the hand check's worksheet (`reports/hand_checks/d4_largest_collateral.csv`) once and
+  never overwrites it: it is filled in by hand. If D4's figures change, the new ones go to
+  `d4_largest_collateral_current.csv` beside it and the report says how many rows differ. A pool with fewer
+  than three collateral assets no longer breaks the CSV's columns. 253 tests.
+- `tools/hand_checks/README.md`: `close` needs a source; `consistent` for a source that names the main
+  collateral without figures; the check passes with no `no` and a row with figures for each of Aave Core,
+  SparkLend and Compound v3.
+- Nothing is registered or published while the work is under way (decided 26 October 2026): the gates are
+  internal milestones recorded by git tags and the data's checksums, and one replication package goes to OSF at
+  the end (README, "The replication package"; docs/decisions.md; docs/pipeline.md).
+
 ## 0.8.1, 25 Oct 2026
 
 The decisions taken on chunk 9's results (docs/decisions.md, second table, rows 17 and 27 to 30).

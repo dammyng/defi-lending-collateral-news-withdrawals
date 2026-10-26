@@ -73,11 +73,17 @@ as CSV:
 
 * `dashboard_and_date_read`: the source (name and URL), the date its figures describe, and the date you read
   it, for example `Chaos Labs, governance.aave.com/t/23447, figures of 20 Nov 2025, read 26 Oct 2026`;
-* `matches_dashboard`: `yes` if the source's largest collateral is our `collateral_1`; `close` if our first
-  and second are within 5 points of each other and the source has them the other way round; `no` otherwise,
-  followed by the source's largest collateral and its share (`no; wstETH 41%`); `no source` if nothing is
-  within a month.
+* `matches_dashboard`, one of:
+  * `yes`: the source's figures put our `collateral_1` first;
+  * `close`: the source's figures put our first and second the other way round, and ours are within 5 points
+    of each other (a source is needed: our own gap alone is not a check);
+  * `consistent`: the source names our `collateral_1` as the main collateral without figures ("Prime is built
+    for wstETH loops"): weak support;
+  * `no`: the source puts another asset first, followed by that asset and its share (`no; wstETH 41%`);
+  * `no source`: nothing dated within a month, or nothing about this pool.
 
-**When it is done.** The check passes if every row with a source reads `yes` or `close`. Any `no` is traced
-back to D4 (the borrowers behind the share that day) before G1. The filled CSV stays in
-`reports/hand_checks/` for the data deposit.
+**When it is done.** The check passes if no row reads `no`, and at least one row with figures (`yes` or `close`)
+supports each protocol's way of building D4: Aave Core, SparkLend and Compound v3. Any `no` is traced back to D4
+(the borrowers behind the share that day) before G1. The filled CSV stays in `reports/hand_checks/` for the data
+package. `qa exposure` writes it once and never overwrites it; if D4's figures ever change, the new ones go to
+`d4_largest_collateral_current.csv` beside it, and the report says how many rows differ.

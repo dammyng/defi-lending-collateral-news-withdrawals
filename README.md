@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.8.1 (25 October 2026).** Chunks 1 to 9 of 12 are written and pass
-252 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.8.2 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
+253 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -52,7 +52,7 @@ rules). Chunks 10 to 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 6. [Outputs](#outputs)
 7. [Quality checks](#quality-checks)
 8. [Reproducibility and blinding](#reproducibility-and-blinding)
-9. [Publishing on OSF](#publishing-on-osf)
+9. [The replication package](#the-replication-package-osf-at-the-end)
 10. [Citation, licence and contact](#citation-licence-and-contact)
 
 ## Quick start
@@ -184,7 +184,7 @@ downloaded; BigQuery's answers record the dataset, the query's SHA-256 and the j
 
 **Data deposit.** Extracted data are not in this repository: they are large and the code rebuilds them.
 At gate G1 (data freeze v2.0) the frozen tables, their manifests, `CHECKSUMS.sha256` and the QA reports
-are deposited (see [Publishing on OSF](#publishing-on-osf)). Whether the exchanges' terms allow R10 itself
+are deposited (see [The replication package](#the-replication-package-osf-at-the-end)). Whether the exchanges' terms allow R10 itself
 to be redistributed is to check before then (docs/decisions.md, Open questions); the code rebuilds it.
 
 ## Computational requirements
@@ -638,31 +638,36 @@ against BigQuery is made, log by log, with R13.
   `requirements-bigquery.lock.txt` the BigQuery client's, and `requirements-dev.txt` the test and lint tools.
 * **Blinding.** No command relates withdrawals to shocks. The panel's shocks (D6_shocks) and outcomes
   (D6_outcomes) are separate tables, which only the analysis loader joins, shifting S1 by a secret number of
-  days until gate G2, and no check reads both. Confirmatory outcomes stay unexamined until the design and code
-  are registered (gate G2); the trial uses the pilot window.
+  days until gate G2, and no check reads both. Confirmatory outcomes stay unexamined until the analysis code is
+  frozen at G2 (a tagged release; nothing is registered while the work is under way); the trial uses the pilot
+  window.
 
 Choices that differ from, or add to, the design document are explained in
 [docs/decisions.md](docs/decisions.md) and should be copied into the design's deviations log.
 
-## Publishing on OSF
+## The replication package (OSF, at the end)
 
-1. Fill in the placeholders: author names, ORCID and `repository-code` in `CITATION.cff`, the copyright
-   holder in `LICENSE`, and the contact below.
-2. Create an OSF project with three components: *Design and registration*, *Code* and *Data*.
-3. **Code.** Push this repository to GitHub and connect it to the *Code* component, or upload it as a
-   zip of a tagged release (`git tag v0.4.0`). Never upload `.env`; `.gitignore` already excludes it,
-   along with `data/` and `reports/`.
-4. **Registrations.** Gate G0 (week 1): register the design. Gate G2 (week 13): register the tagged code
-   version and the pilot-based numbers that the confirmatory run will use. An OSF registration is a
-   frozen, time-stamped copy.
-5. **Data (gate G1).** Run `ch1runs checksums` (with `--without-source` if the raw logs stay out of the
-   deposit), then deposit the frozen tables with their manifests,
-   `CHECKSUMS.sha256` and `reports/qa/`. OSF Storage caps private projects at 5 GB and public projects
-   at 50 GB, with files of at most 5 GB ([OSF Support](https://help.osf.io/article/555-add-ons-storage-api-integration-faq-s),
-   checked 7 October 2026). If the frozen data exceed the cap, deposit them in a data repository (the
-   university's or a general one) and link the deposit from the *Data* component. Raw logs in
-   `source/` can be left out: the code rebuilds them, and the manifests of the decoded tables record
-   their SHA-256.
+Nothing is registered or published while the work is under way (decided on 26 October 2026): the design's gates
+G0 to G3 are internal milestones, each recorded by a git tag and, for the data, by `CHECKSUMS.sha256`, and the
+deviations log keeps its role as the record of every change. When the chapter is done, one replication package
+goes to OSF:
+
+1. **Placeholders.** Author names, ORCID and `repository-code` in `CITATION.cff`, the copyright holder in
+   `LICENSE`, and the contact below.
+2. **Code.** A zip of the tagged release (`git archive --format=zip -o ch1runs-<version>.zip v<version>`), or
+   the repository on GitHub linked from OSF. `.env` is never included; `.gitignore` already excludes it, along
+   with `data/` and `reports/`.
+3. **Data.** Run `ch1runs checksums` (with `--without-source` if the raw logs stay out), then package the frozen
+   tables with their manifests, `CHECKSUMS.sha256`, `reports/qa/` and `reports/hand_checks/`. OSF Storage caps
+   private projects at 5 GB and public projects at 50 GB, with files of at most 5 GB
+   ([OSF Support](https://help.osf.io/article/555-add-ons-storage-api-integration-faq-s), checked 7 October
+   2026). If the data exceed the cap, deposit them in a data repository (the university's or a general one) and
+   link the deposit from OSF. Raw logs in `source/` can be left out: the code rebuilds them, and the manifests of
+   the decoded tables record their SHA-256. Whether Binance's and Coinbase's terms allow R10 itself to be
+   redistributed is to be checked first (docs/decisions.md, open questions).
+4. **Design.** The design document exported to PDF, with its deviations log, and `docs/decisions.md`.
+5. **Instructions.** This README's quick start and run order, the lock files, and the commands that rebuild each
+   table from the endpoint and BigQuery.
 
 ## Citation, licence and contact
 

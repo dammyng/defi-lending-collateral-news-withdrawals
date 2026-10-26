@@ -14,4 +14,4 @@ Compound v3 debt beside it, the position spells (D2) and the wallet status with
 the pure-supplier status (D3).
 """
 
-__version__ = "0.8.1"
+__version__ = "0.8.2"

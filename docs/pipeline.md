@@ -37,8 +37,11 @@ R06; R12's transfers need D1 and R13);
 7 needs 2, 4 and 6; 8 needs 7, and R05, R07, R15 and R19 for D3; 9 needs 3 to 8; 10 needs every earlier chunk; 11 needs 10; 12
 needs 11.
 
-Gates bind: no pilot before G1, no confirmatory run before G2. Chunk 11's analysis code is written and
-tested on the pilot window only, and registered at G2 before it touches the confirmatory window.
+Gates bind: no pilot before G1, no confirmatory run before G2. They are internal milestones (decided on 26
+October 2026): nothing is registered or published while the work is under way, each gate is recorded by a git
+tag (and, for the data, by `CHECKSUMS.sha256`), and one replication package goes to OSF at the end. Chunk 11's
+analysis code is written and tested on the pilot window only, and frozen at G2 before it touches the
+confirmatory window.
 
 ## Chunk 1: foundations and the hour index (R01)
 
@@ -1137,7 +1140,7 @@ missing on days a market had no exposure shares at all.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.8.1)
+## Module map (version 0.8.2)
 
 | Module | Role |
 | --- | --- |

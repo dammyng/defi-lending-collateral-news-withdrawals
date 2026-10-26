@@ -8,6 +8,11 @@ is written in the log's own columns for that purpose. The second table, decided 
 before and while the derived tables of chunk 9 were built, does change variable definitions and, in its fifth
 row, the model: it is for the deviations log too, and for the supervisors to confirm before gate G2.
 
+On 26 October 2026 it was decided that nothing is registered or published while the work is under way: the
+design's gates are internal milestones, recorded by git tags and the data's checksums, and one replication package
+goes to OSF at the end. The deviations log keeps its role as the dated record of every change; with no
+registration made at the time, it is the record a reader has of what was decided before the results were seen.
+
 ## For the design's deviations log
 
 | Date | Section | Change | Reason |
