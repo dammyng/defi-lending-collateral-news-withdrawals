@@ -127,6 +127,44 @@ def test_the_pool_list_classes_pools_by_the_frozen_rules(settings):
     assert math.isclose(u["borrowing_on_share"], 1.0)
 
 
+def test_the_group_without_the_bots_wallets(settings, monkeypatch):
+    """`pure_no_bots`: P2, which paid a named MEV bot in the block of its withdrawal in September, is left out in
+    October; P1, which did so in October only, stays in October (no wallet leaves for what it did in the month)."""
+    import datetime as dt
+    import json
+    from decimal import Decimal
+
+    import pyarrow as pa
+
+    import ch1runs.qa_panel as Q
+    from ch1runs.transfers import R12_TRANSFERS, TRANSFERS_SCHEMA
+
+    win, store, hidx = W.build(settings)
+    bot = "0x000000000035b5e5ad9019092c665357240f594e"         # named in config/destinations.yaml
+
+    def paid(owner, t, block):
+        return {"market": "aave_core", "withdrawal_block": block, "withdrawal_transaction_hash": "0x" + "ab" * 32,
+                "withdrawal_log_index": 1, "withdrawal_part": 0, "owner": owner, "token": W.USDC, "kind": "owner",
+                "block_number": block, "block_timestamp": dt.datetime.fromtimestamp(t, dt.UTC), "transaction_index": 2,
+                "log_index": 5, "from_address": owner, "to_address": bot, "amount": Decimal(10**6), "seconds_after": 0}
+
+    for month, owner, t in (("2023-09", W.P2, W.OCT - 20 * 86400), ("2023-10", W.P1, W.X)):
+        store.write(pa.Table.from_pylist([paid(owner, t, 18_000_000)], schema=TRANSFERS_SCHEMA),
+                    store.partition(R12_TRANSFERS, month=month), name="R12_withdrawal_transfers", params={})
+    build_panel(win, store, hidx)
+    s = _state(store)[(W.USDC, W.X - H)]
+    assert s["pure_balance"] == pytest.approx(1_800) and s["pure_no_bots_balance"] == pytest.approx(1_800 - 500)
+    o = _outcomes(store)[(W.USDC, W.X - H, "pure_no_bots")]
+    assert o["balance"] == pytest.approx(1_300) and o["outflow_24h"] == pytest.approx(1_000 / 1_300)  # P1's
+    monkeypatch.setattr(Q, "SPARE_MIN_USD", 0.0)
+    assert Q.qa_panel(win, store, hidx)
+    report = json.loads((win.reports_dir / "qa" / "chunk9_panel.json").read_text())
+    (links,) = [c for c in report["checks"] if c["check"].startswith("D6_bot_links")]
+    assert links["pass"] and "2 funders (2 in one month only); R12 read: 2023-09 to 2023-10" in links["detail"]
+    (left,) = [v for k, v in report["tables"].items() if k.startswith("The pure balance that `pure_no_bots`")]
+    assert left[0]["pool"] == "USDC" and left[-1]["pool"] == "all"
+
+
 def test_a_month_is_rebuilt_only_when_an_input_changes(settings):
     win, store, hidx = W.build(settings)
     build_panel(win, store, hidx, months=["2023-10"])

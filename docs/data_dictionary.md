@@ -1455,7 +1455,7 @@ One row per pool and hour · key `reserve`, `hour_utc`. State at the hour's star
 | `rival_supply_rate`, `rate_gap` | float64 | a year | The same asset's best supply rate in the two other protocols, and it less `supply_rate` |
 | `ssr`, `dsr`, `savings_rate_change` | float64 | a year | Sky's savings rates (R09) and their change in the hour (R08; the SSR's where it exists) |
 | `net_issuance_24h` | float64 | share | USDC and USDT: net issuance over the 24 hours before ÷ total supply (R12) |
-| `pure_balance`, `pure_strict_balance`, `pure_direct_balance`, `levered_balance`, `sky_balance`, `treasury_balance`, `all_balance` | float64 | tokens | Balances at the hour's start by group (below); `all_balance` equals `supply` |
+| `pure_balance`, `pure_strict_balance`, `pure_direct_balance`, `pure_no_bots_balance` (0.12.0), `levered_balance`, `sky_balance`, `treasury_balance`, `all_balance` | float64 | tokens | Balances at the hour's start by group (below); `all_balance` equals `supply` |
 | `pure_count`, `pure_direct_count`, `all_count` | int64 | | Wallets holding $1 or more |
 | `pure_top10`, `coverage_shortfall` | float64 | tokens, share | The ten largest pure balances, and their sum ÷ `spare_cash` (H1-S) |
 | `intermediated_share` | float64 | share | Vaults, other contracts, treasuries and Sky's accounts ÷ all supply |
@@ -1469,8 +1469,10 @@ One row per pool and hour · key `reserve`, `hour_utc`. State at the hour's star
 
 Groups, for each wallet at the hour's start (D3 and its R15 type): `sky` (Sky's direct deposit modules and the
 Spark Liquidity Layer), `treasury`; of the rest, `pure` (no debt of $1 or more in the 24 hours before: A4),
-`pure_strict` (no debt at all), `pure_direct` (pure, without vaults and other contracts) and `levered`.
-Compound v3 balances are principals at the index accrued to B(T) (total supply over its base), as `supply` is.
+`pure_strict` (no debt at all), `pure_direct` (pure, without vaults and other contracts), `pure_no_bots` (from
+0.12.0: pure, without the wallets linked to the named MEV bots in D6_bot_links, below; a funder leaves the group
+only in the months in which it is known as one from another month) and `levered`. Compound v3 balances are
+principals at the index accrued to B(T) (total supply over its base), as `supply` is.
 
 ### `derived/D6_outcomes/market=<market>/month=YYYY-MM/part-0.parquet`
 
@@ -1479,7 +1481,7 @@ One row per pool, hour and group, for the wallets in the group at the start of h
 
 | Column | Type | Unit | Description |
 | --- | --- | --- | --- |
-| `group` | string | | `pure`, `pure_strict`, `pure_direct`, `levered`, `sky`, `treasury` |
+| `group` | string | | `pure`, `pure_strict`, `pure_direct`, `pure_no_bots` (0.12.0), `levered`, `sky`, `treasury` |
 | `balance`, `count` | float64, int64 | tokens | The group's balance and wallets ($1 or more) at the hour's start, as in D6_state |
 | `outflow_1h`, `_6h`, `_24h`, `_72h`, `_168h` | float64 | share | Their withdrawals in hours t + 1 to t + h, each net of what the same wallet deposits back in the same pool and transaction and counted up to its balance at the start of hour t, ÷ their balance then (levered wallets' also net of repayments the same wallet makes in the same transaction in the same market) |
 | `outflow_24h_uncapped` | float64 | share | The 24-hour outflow without the cap |
@@ -1490,6 +1492,29 @@ One row per pool, hour and group, for the wallets in the group at the start of h
 | `outflow_24h_from_bar` | list<float64> (12) | share | The design's 5-minute timing check: element k counts the withdrawals from the k-th 5-minute bar of hour t (0 is :00 to :04) to the end of hour t + 24, each wallet's net of round trips and up to its balance at the start of hour t, ÷ the group's balance then; never rising with k, the last at least `outflow_24h`. A withdrawal is placed in its bar by its block's time (R13; bar 0 where R13 lacks the block). Empty where `outflow_24h` is. The analysis takes the bar of D6_shocks' `adverse_bar` |
 
 A window that runs past the data's last hour is empty, as is an outflow where the group held nothing.
+
+### `derived/D6_bot_links.parquet` (0.12.0)
+
+The wallets linked to the MEV bots that `config/destinations.yaml` names (`named.bots`), for the falsification
+test without them (decided 26 October 2026, (a); docs/decisions.md): the bots, the accounts that sent the
+transactions creating them (each entry's `creator`, with its source), and funders, whose withdrawal was paid to a
+named bot, or who sent the withdrawn token (or ether, for WETH paid out as ether) to one in the block of the
+withdrawal (R12's windows, transfers and ether payments; a payment in a later block, as a maker of a 1inch Fusion
+order pays the bot that fills it, does not count). Built from all of R12's months at once (`ch1runs bot-links`,
+or first by `ch1runs panel` and `ch1runs destinations`) · one row per wallet, link and bot, and for a funder per
+month · key `wallet`, `link`, `bot`, `month`.
+
+| Column | Type | Description |
+| --- | --- | --- |
+| `wallet` | string | |
+| `link` | string | `bot`, `creator` or `funder` |
+| `bot` | string | The named bot |
+| `month` | string | A funder's: the month of the withdrawals (empty for bots and creators) |
+| `payments` | int64 | Withdrawals paid to the bot, and payments to it in the withdrawal's block, that month (0 for bots and creators) |
+| `first_block` | int64 | The month's first such block |
+
+Manifest `params`: `digest` (of R12's files and the bots with their creators), `rules`, `bots`, `creators`,
+`funders`, `funders_in_one_month`, `r12_months`, `r12_month_count`, `payments_by_bot`.
 
 ### `derived/D6_shocks/market=<market>/month=YYYY-MM/part-0.parquet`
 
@@ -1528,8 +1553,8 @@ pilot for pools listed before it began, else in the first 90 days after listing.
 
 Built by `ch1runs panel` (D6_state, D6_outcomes and, for all markets and months, D6_pools) and `ch1runs
 shocks` (D6_shocks) from D1, D1_comet_debt, D2 (the month and the one before: a month's first hour is the end of
-the month before), D3, D4, D5, R04 to R09, R12, R13 (the blocks' times, from 0.9.0), R18 and the registries. Manifest `params`: D6_state and
-D6_outcomes `market`, `month`, `digest`, `rules` (3 from 0.9.0: round trips netted, the 5-minute timing; 2 from 0.8.0), `horizons`, `cover_hours`,
+the month before), D3, D4, D5, R04 to R09, R12, R13 (the blocks' times, from 0.9.0), R18, D6_bot_links (from 0.12.0; `ch1runs panel` builds it first) and the registries. Manifest `params`: D6_state and
+D6_outcomes `market`, `month`, `digest`, `rules` (4 from 0.12.0: the group `pure_no_bots`; 3 from 0.9.0: round trips netted, the 5-minute timing; 2 from 0.8.0), `horizons`, `cover_hours`,
 `count_floor_usd`, `exit_share`, `groups`, `pools`, `rows`, `outcome_rows`, `stats`; D6_shocks `market`,
 `month`, `digest`, `rules`, `unpriced_limit`, `timed_floor`, `rows`, `stats`; D6_pools `rules`,
 `min_supply_usd`, `lending_median_utilisation`, `low_p90_utilisation`, `measure_days`,
@@ -1669,7 +1694,7 @@ one before and the next), the three tables above, `config/destinations.yaml` and
 `_study_collateral` (a token sent to one of the study's contracts that is not its pool's: collateral posted to
 a Comet), `_contracts` (with ether paid to create a contract, from 0.11.1, which `unidentified_contracts` does
 not list: it has no address), `_accounts` (no code, or an EIP-7702 designator), `_zero_address` (burns) and
-`_not_probed`. Rules 3 from 0.10.2 (`same_pool`; the named kinds), 2 from 0.10.1; `unidentified_contracts` (the 20 contracts not recognised that received the
+`_not_probed`. Rules 5 from 0.12.0 (rows for the group `pure_no_bots`), 4 from 0.11.0 (ether followed), 3 from 0.10.2 (`same_pool`; the named kinds), 2 from 0.10.1; `unidentified_contracts` (the 20 contracts not recognised that received the
 most of each token, with the tokens).
 
 ## Manifests

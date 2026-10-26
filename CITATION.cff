@@ -2,7 +2,7 @@
 cff-version: 1.2.0
 message: "If you use this code or the data it builds, please cite it as below."
 title: "Liquidity buffers and run incentives in decentralised lending: data pipeline (Chapter 1)"
-version: 0.11.1
+version: 0.12.0
 date-released: 2026-10-26
 license: MIT
 authors:

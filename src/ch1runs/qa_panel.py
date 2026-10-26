@@ -28,6 +28,8 @@ their raw inputs:
   months; no flow below zero; a table of what was netted, by pool;
 * the 5-minute timing outcome: twelve shares per row, never rising from bar 0 to bar 11, the last at least the
   24-hour outflow, within [0, 1], and empty exactly where the 24-hour outflow is;
+* D6_bot_links (0.12.0) built from all of R12's months and the config as they are now; tables of the named bots'
+  funders and of the share of the pure balance the group `pure_no_bots` leaves out, pool by pool;
 * D6_pools: each pool's class under the design's frozen rules, against the design's sample table.
 
 `ch1runs qa shocks` writes reports/qa/chunk9_shocks.md (and .json), from D6_shocks with D4, D5 and D6_pools:
@@ -55,6 +57,9 @@ from ch1runs import panel as P
 from ch1runs import shocks as K
 from ch1runs.qa import _write
 from ch1runs.util import iso, iter_months, midnight_utc, month_key, month_start, to_unix, unix_seconds
+
+ETHERSCAN = "https://etherscan.io/address/"
+LISTED_BOTS = 30
 
 SPARE_TOLERANCE = 1e-4
 SPARE_MIN_USD = 1e6
@@ -310,6 +315,7 @@ def qa_panel(settings, store, hour_index) -> bool:
             "util": 0, "unknown_hours": 0}
     oc = Counter()
     index_rows = []
+    linked = defaultdict(Counter)        # (market, pool): dollar-hours of the pure and of the bots' wallets among them
     for market in list(settings.markets) + list(settings.comets):
         pools = pools_by_market.get(market)
         if pools is None:
@@ -387,8 +393,17 @@ def qa_panel(settings, store, hour_index) -> bool:
             sums["worst_groups"] = max(sums["worst_groups"], float(np.nanmax(np.where(known, d_grp, 0.0)))
                                        if known.any() else 0.0)
             sums["unknown_hours"] += int((has & unknown).sum())
-            for c in ("pure_strict_balance", "pure_direct_balance"):
+            for c in ("pure_strict_balance", "pure_direct_balance", "pure_no_bots_balance"):
                 sums["subset"] += int((_f(st.column(c)) > pure * (1 + 1e-9) + 1e-9).sum())
+            price_ = _f(st.column("price_usd"))
+            gone = np.nan_to_num((pure - _f(st.column("pure_no_bots_balance"))) * price_)
+            for r_ in np.unique(res):
+                sel = res == r_
+                c_ = linked[(market, str(sym_[sel][0]))]
+                c_["pure"] += float(np.nansum(pure[sel] * price_[sel]))
+                c_["linked"] += float(gone[sel].sum())
+                c_["hours"] += int(sel.sum())
+                c_["hours_with"] += int((gone[sel] > 0).sum())
             u = _f(st.column("utilisation"))
             top = np.inf if comet is not None else 1.05     # Compound v3 can lend its reserves: above one is real
             sums["util"] += int((has & ((u < -1e-12) | (u > top))).sum())
@@ -541,6 +556,7 @@ def qa_panel(settings, store, hour_index) -> bool:
                              f"{oc['bar_length']} not of twelve, {oc['bar_rising']} rising, {oc['bar_below']} below "
                              f"the 24-hour outflow, {oc['bar_out_of_range']} out of range, of {oc['bar_rows']:,} rows; "
                              f"{oc['bar_rows_with_more']:,} rows where withdrawals within hour t add to it"})
+    _bot_checks(settings, store, checks, tables, linked)
     pools_file = store.file(*P.POOLS_FILE)
     if pools_file.is_file():
         rows = []
@@ -564,6 +580,46 @@ def qa_panel(settings, store, hour_index) -> bool:
     else:
         checks.append({"check": "D6_pools is built", "pass": False, "detail": "run `ch1runs panel` for all markets"})
     return _write(settings, "chunk9_panel", "Chunk 9: the pool x hour panel, state and outcomes (D6)", checks, tables)
+
+
+def _bot_checks(settings, store, checks: list[dict], tables: dict, linked: dict) -> None:
+    """D6_bot_links is current, and how much of the pure balance the group `pure_no_bots` leaves out."""
+    from ch1runs import bots as BT
+
+    path = store.file(*BT.BOT_LINKS_FILE)
+    named = BT.named_bots(settings)
+    digest = BT.links_digest(store, named, BT.inputs(store))
+    params = store.manifest(path).get("params", {}) if path.is_file() else {}
+    checks.append({"check": "D6_bot_links (the wallets linked to the named MEV bots, for the group `pure_no_bots`) "
+                            "is built from all of R12's months and config/destinations.yaml as they are now",
+                   "pass": store.is_complete(path, {"digest": digest, "rules": BT.RULES}),
+                   "detail": (f"{params.get('bots')} bots, {params.get('creators')} creators, {params.get('funders')} "
+                              f"funders ({params.get('funders_in_one_month')} in one month only); R12 read: "
+                              f"{params.get('r12_months') or 'none'}") if params else "not built: `ch1runs bot-links`"})
+    if path.is_file():
+        t = store.read(path)
+        rows = []
+        for b in sorted(named):
+            f = t.filter(pc.and_(pc.equal(t["bot"], b), pc.equal(t["link"], "funder")))
+            months = Counter(f.column("wallet").to_pylist())
+            rows.append({"bot": b, "creator": named[b] or "", "funders": len(months),
+                         "funders_in_one_month": sum(1 for v in months.values() if v == 1),
+                         "payments": int(pc.sum(f["payments"]).as_py() or 0), "page": f"{ETHERSCAN}{b}"})
+        tables["The named MEV bots and the wallets linked to them (D6_bot_links): funders paid a bot in the block "
+               "of their withdrawal, or had the withdrawal paid to it"] = rows
+    tot = Counter()
+    for c in linked.values():
+        tot.update(c)
+    out = [{"market": mk, "pool": sym, "pure_usd_m": round(c["pure"] / max(c["hours"], 1) / 1e6, 3),
+            "left_out": f"{c['linked'] / c['pure']:.2%}" if c["pure"] > 0 else "",
+            "hours_with_a_linked_wallet": f"{c['hours_with'] / max(c['hours'], 1):.1%}"}
+           for (mk, sym), c in sorted(linked.items(), key=lambda kv: -kv[1]["linked"]) if c["linked"] > 0][:LISTED_BOTS]
+    if tot["pure"] > 0:
+        out.append({"market": "all", "pool": "all", "pure_usd_m": round(tot["pure"] / max(tot["hours"], 1) / 1e6, 3),
+                    "left_out": f"{tot['linked'] / tot['pure']:.2%}",
+                    "hours_with_a_linked_wallet": f"{tot['hours_with'] / max(tot['hours'], 1):.1%}"})
+    tables["The pure balance that `pure_no_bots` leaves out, by pool (dollar-hours at the hour's price; the 30 "
+           "pools where it leaves out most, then all pools)"] = out
 
 
 # ---------------------------------------------------------------------------- the shocks' checks

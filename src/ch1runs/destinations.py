@@ -80,6 +80,7 @@ import yaml
 from eth_utils import keccak
 
 from ch1runs import panel as P
+from ch1runs.bots import BOT_LINKS_FILE, build_bot_links
 from ch1runs.ether import R12_ETHER_PAYMENTS, R12_ETHER_WINDOWS
 from ch1runs.transfers import R12_FORWARDS, R12_TRANSFERS, R12_WINDOWS
 from ch1runs.util import iter_months, month_key, month_start, next_month_start, to_unix
@@ -92,8 +93,8 @@ DEPOSITS_FILE = ("derived", "D6_deposit_addresses.parquet")
 D6_DESTINATIONS = "derived/D6_destinations"
 LISTS = "destinations.yaml"            # in the config folder
 REFERENCE = "reference"                # in the data folder: the exchanges' files
-RULES = 4   # 2 (0.10.1): the unidentified by kind of address; 3 (0.10.2): `same_pool`, the named kinds; 4 (0.11.0):
-            # ether followed
+RULES = 5   # 2 (0.10.1): the unidentified by kind of address; 3 (0.10.2): `same_pool`, the named kinds; 4 (0.11.0):
+            # ether followed; 5 (0.12.0): the group `pure_no_bots`
 CLASSES = ("lending", "same_pool", "exchange", "swap", "held", "unidentified", "unobserved")
 NAMED = ("bots", "bridges", "sky", "flash_lenders")   # recognised, yet none of the classes: within unidentified
 UNKNOWN_LISTED = 20                    # contracts not recognised, listed per token in each month's manifest
@@ -761,7 +762,8 @@ def month_inputs(settings, store, month: str) -> list[Path]:
     paths += [store.partition(R12_TRANSFERS, month=m) for m in (prev, month, nxt)]
     paths += [store.partition(t, month=m) for t in (R12_ETHER_WINDOWS, R12_ETHER_PAYMENTS) for m in (prev, month, nxt)]
     paths += [store.file(*WALLETS_FILE), store.file(*DEPOSITS_FILE), store.file(*PROBES_FILE),
-              store.file("registry", "reserves.parquet"), store.file("registry", "comet_markets.parquet")]
+              store.file("registry", "reserves.parquet"), store.file("registry", "comet_markets.parquet"),
+              store.file(*BOT_LINKS_FILE)]
     return [p for p in dict.fromkeys(paths) if p.is_file()]
 
 
@@ -1061,7 +1063,7 @@ def build_destinations(settings, store, hour_index, *, months: list[str] | None 
                        force: bool = False) -> list[dict[str, Any]]:
     from ch1runs.shocks import pools_of
 
-    out = [build_deposit_addresses(settings, store, force=force)]
+    out = [build_bot_links(settings, store), build_deposit_addresses(settings, store, force=force)]
     if not store.file(*PROBES_FILE).is_file():
         raise SystemExit("run `ch1runs destination-probes` first")
     classify = Classifier(store, load_lists(settings))

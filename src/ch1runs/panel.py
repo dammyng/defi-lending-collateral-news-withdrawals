@@ -31,8 +31,10 @@ D6_state (`derived/D6_state/market=<m>/month=YYYY-MM/`), one row per pool and ho
 
 Groups (each wallet at the hour's start, D3 and its R15 type): `sky` (Sky's direct deposit modules and the
 Spark Liquidity Layer), `treasury`; of the rest, `pure` (no debt of $1 or more in the 24 hours before: A4),
-`pure_strict` (no debt at all), `pure_direct` (pure, without vaults and other contracts: the robustness check)
-and `levered` (the others).
+`pure_strict` (no debt at all), `pure_direct` (pure, without vaults and other contracts: the robustness check),
+`pure_no_bots` (pure, without the wallets linked to the named MEV bots, D6_bot_links, bots.py: the falsification
+test of 26 October, (a); a funder leaves only in the months in which it is known as one from another month) and
+`levered` (the others).
 
 D6_outcomes (`derived/D6_outcomes/market=<m>/month=YYYY-MM/`), one row per pool, hour and group, for the wallets
 in the group at the start of hour t (the decisions of 25 October):
@@ -75,6 +77,7 @@ import numpy as np
 import pyarrow as pa
 import pyarrow.compute as pc
 
+from ch1runs.bots import BOT_LINKS_FILE, BotLinks, build_bot_links
 from ch1runs.comet_debt import DEBT as COMET_DEBT
 from ch1runs.ledger import D1
 from ch1runs.positions import D2, market_months
@@ -88,8 +91,8 @@ log = logging.getLogger("ch1runs.panel")
 D6_STATE = "derived/D6_state"
 D6_OUTCOMES = "derived/D6_outcomes"
 POOLS_FILE = ("derived", "D6_pools.parquet")
-RULES = 3  # 2: the month's first hour from the previous month's D2 (25 October 2026); 3: round trips netted,
-           # the 5-minute timing (26 October 2026)
+RULES = 4  # 2: the month's first hour from the previous month's D2 (25 October 2026); 3: round trips netted,
+           # the 5-minute timing (26 October 2026); 4: the group `pure_no_bots` (26 October 2026, (a))
 HOUR = 3600
 BAR_SECONDS = 300
 BARS = HOUR // BAR_SECONDS
@@ -99,7 +102,7 @@ LOOKAHEAD = max(HORIZONS)
 COVER_HOURS = 90 * 24
 COUNT_FLOOR_USD = 1.0
 EXIT_SHARE = 0.5
-GROUPS = ("pure", "pure_strict", "pure_direct", "levered", "sky", "treasury")
+GROUPS = ("pure", "pure_strict", "pure_direct", "pure_no_bots", "levered", "sky", "treasury")
 SKY = frozenset({"d3m", "liquidity_layer"})
 TREASURY = frozenset({"treasury"})
 INDIRECT = frozenset({"vault", "contract"})
@@ -126,8 +129,8 @@ STATE_SCHEMA = pa.schema([
         "uncovered_loss_share", "rival_supply_rate", "rate_gap", "ssr", "dsr", "savings_rate_change",
         "net_issuance_24h",
         "pure_balance", "pure_top10", "coverage_shortfall", "intermediated_share", "hours_of_cover",
-        "pure_strict_balance", "pure_direct_balance", "levered_balance", "sky_balance", "treasury_balance",
-        "all_balance")],
+        "pure_strict_balance", "pure_direct_balance", "pure_no_bots_balance", "levered_balance", "sky_balance",
+        "treasury_balance", "all_balance")],
     *[pa.field(c, pa.int64()) for c in ("pure_count", "pure_direct_count", "all_count", "unknown_status_wallets")],
     *[pa.field(c, pa.float64()) for c in (
         "withdrawn", "withdrawn_round_trips", "deposited", "borrowed", "repaid", "liquidated_debt",
@@ -270,13 +273,18 @@ class Status:
     """D3's runs for the months read, looked up by wallet and hour."""
 
     def __init__(self, store, months: list[str], ids: dict[str, int], T0: int):
-        parts = [store.read(store.partition(D3, month=m), columns=[
-            "wallet", "from_utc", "to_utc", "pure", "pure_strict", "debt_24h", "wallet_type"])
-            for m in months if store.partition(D3, month=m).is_file()]
+        links = BotLinks(store)
+        self.links_present = links.present
+        parts, linked = [], []
+        for m in months:                               # D3's runs are cut at the month's ends
+            if store.partition(D3, month=m).is_file():
+                parts.append(store.read(store.partition(D3, month=m), columns=[
+                    "wallet", "from_utc", "to_utc", "pure", "pure_strict", "debt_24h", "wallet_type"]))
+                linked.append(links.linked(parts[-1].column("wallet"), m))
         t = pa.concat_tables(parts) if parts else None
         if t is None or t.num_rows == 0:
             self.key = self.wid = self.start = self.end = self.type = np.zeros(0, dtype=np.int64)
-            self.pure = self.strict = self.debt = np.zeros(0, dtype=bool)
+            self.pure = self.strict = self.debt = self.unlinked = np.zeros(0, dtype=bool)
             return
         w = np.array([ids.setdefault(x, len(ids)) for x in t.column("wallet").to_pylist()], dtype=np.int64)
         f = (unix_seconds(t.column("from_utc")) - T0) // HOUR
@@ -290,6 +298,7 @@ class Status:
         self.debt = np.asarray(t.column("debt_24h").to_numpy(zero_copy_only=False), dtype=bool)[order]
         self.type = np.array([TYPE_CODES.get(x or "", 0) for x in t.column("wallet_type").to_pylist()],
                              dtype=np.int64)[order]
+        self.unlinked = ~np.concatenate(linked)[order]     # not linked to a named bot in the run's month
 
     def at(self, wid: np.ndarray, hour: np.ndarray) -> np.ndarray:
         """Index of the run holding (wallet, hour), -1 where none does."""
@@ -309,6 +318,8 @@ class Status:
         if not len(self.key):
             none = np.zeros(len(k), dtype=bool)
             return {g: none for g in (*GROUPS, "intermediated")}
+        if not self.links_present:
+            raise SystemExit("D6_bot_links is missing: run `ch1runs bot-links` (after `ch1runs transfers`)")
         kk = np.maximum(k, 0)
         typ = np.where(has, self.type[kk], 0)
         sky = has & np.isin(typ, [TYPE_CODES[x] for x in SKY])
@@ -317,6 +328,7 @@ class Status:
         pure = rest & self.pure[kk]
         return {"pure": pure, "pure_strict": rest & self.strict[kk],
                 "pure_direct": pure & ~np.isin(typ, [TYPE_CODES[x] for x in INDIRECT]),
+                "pure_no_bots": pure & self.unlinked[kk],
                 "levered": rest & ~self.pure[kk], "sky": sky, "treasury": tre,
                 "intermediated": has & np.isin(typ, [TYPE_CODES[x] for x in INTERMEDIATED])}
 
@@ -902,6 +914,7 @@ def month_inputs(settings, store, market: str, month: str, comet: dict | None) -
     paths += [store.partition(R12_SUPPLY, month=m) for m in (prev, month)] + [store.partition(R12_TOTAL, month=prev)]
     paths.append(store.partition(R13, month=month))            # the blocks' times, for the 5-minute timing
     paths.append(store.file("registry", "reserves.parquet"))
+    paths.append(store.file(*BOT_LINKS_FILE))                   # the group `pure_no_bots`
     return [p for p in dict.fromkeys(paths) if p.is_file()]
 
 
@@ -1129,6 +1142,7 @@ def build_month(settings, store, hour_index, market: str, month: str, pools: dic
                      ("savings_rate_change", ssr_change), ("net_issuance_24h", issuance.get(r, np.full(H, np.nan))),
                      ("pure_balance", balance["pure"]), ("pure_top10", top),
                      ("pure_strict_balance", balance["pure_strict"]), ("pure_direct_balance", balance["pure_direct"]),
+                     ("pure_no_bots_balance", balance["pure_no_bots"]),
                      ("levered_balance", balance["levered"]), ("sky_balance", balance["sky"]),
                      ("treasury_balance", balance["treasury"]), ("all_balance", all_bal),
                      ("withdrawn", withdrawn), ("withdrawn_round_trips", per_hour(wd_all, events.tokens - wd_tok)),
@@ -1312,6 +1326,7 @@ def build_pools(settings, store, hour_index) -> dict[str, Any]:
 
 def build_panel(settings, store, hour_index, *, markets: list[str] | None = None, months: list[str] | None = None,
                 force: bool = False) -> list[dict[str, Any]]:
+    out = [build_bot_links(settings, store)]             # the group `pure_no_bots` reads it
     names = list(settings.markets) + list(settings.comets)
     chosen = markets or names
     comets: dict[str, dict] = {}
@@ -1323,7 +1338,6 @@ def build_panel(settings, store, hour_index, *, markets: list[str] | None = None
             comets = {m: reg.market(m) for m in settings.comets if reg.market(m) is not None}
     actions = _r18(store)
     every = iter_months(settings.state_start, settings.extraction_end)
-    out = []
     for market in chosen:
         if market in settings.markets:
             pools = borrowable(settings, store, market)

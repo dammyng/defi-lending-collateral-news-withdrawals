@@ -262,6 +262,12 @@ def test_a_word_the_worksheet_does_not_know_is_reported(tmp_path):
         w.writerows(filled)
     assert keep_worksheet(sheet, rows) == ("kept; 2 of 2 checked (1 deposit, 1 not one of the four words: contract): "
                                            "the pass rule cannot be met")
+    header = ",".join(rows[0]) + ","                       # saved with a trailing comma, a note with a bare comma
+    line = ",".join(str(v) for v in rows[0].values()).replace(",,,", ",deposit: 2 sweeps (2,977 and 698),none,") \
+        + "26 Oct 2026 KD"
+    sheet.write_text(header + "\n" + line + "\n" + ",".join(str(v) for v in filled[1].values()) + ",\n")
+    assert keep_worksheet(sheet, rows).endswith("; 1 row with cells beyond the worksheet's columns (line 2): a comma "
+                                                "inside a note? Put the note in double quotes")
 
 
 def test_the_checks_fail_where_a_window_is_missing(settings):

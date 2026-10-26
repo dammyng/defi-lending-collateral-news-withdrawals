@@ -10,8 +10,8 @@ table (D4, D5, D6_shocks; the blinding, docs/decisions.md, 25 October 2026).
 * every market-month of D6_destinations built from its current inputs;
 * each row's classes add up to its withdrawals, none below zero;
 * the groups partition the withdrawals: pure, levered, Sky's and the treasury's, with those of wallets of unknown
-  status, add up to D6_state's withdrawals, pool by pool and month by month; the strict and direct pure are parts
-  of the pure;
+  status, add up to D6_state's withdrawals, pool by pool and month by month; the strict and direct pure, and the
+  pure without the bots' wallets (`pure_no_bots`), are parts of the pure;
 * every withdrawal R12 should have followed has its window, and every address its funds reached was probed;
 * the blinding: D6_destinations' inputs include no shock or exposure table;
 * the hand check of the forwarding rule (tools/hand_checks/README.md): a seeded sample of 50 deposit addresses,
@@ -162,6 +162,12 @@ def keep_worksheet(path, rows: list[dict]) -> str:
                else "the pass rule cannot be met" if done - filled.get("deposit", 0) > len(got) - need
                else "the pass rule is not met yet")
     out = f"kept; {done} of {len(got)} checked ({tally}): {verdict}"
+    spilt = [i + 2 for i, r in enumerate(got) if r.get(None) or any((v or "").strip() for k, v in r.items()
+                                                                    if k is not None and k not in rows[0])]
+    if spilt:                                   # a comma inside an unquoted note splits it over the next cells
+        s_ = "s" if len(spilt) > 1 else ""
+        out += (f"; {len(spilt)} row{s_} with cells beyond the worksheet's columns (line{s_} "
+                f"{', '.join(map(str, spilt[:5]))}): a comma inside a note? Put the note in double quotes")
     if kept != now:
         side = path.with_name(path.stem + "_current.csv")
         _write_rows(side, rows)
@@ -399,7 +405,7 @@ def qa_destinations(settings, store, hour_index, client=None) -> bool:
             hrs = unix_seconds(t.column("hour_utc"))
             # the subsets of the pure, hour by hour
             mp = grp == "pure"
-            for g in ("pure_strict", "pure_direct"):
+            for g in ("pure_strict", "pure_direct", "pure_no_bots"):
                 m = grp == g
                 j, ok = _join(res[m], hrs[m], res[mp], hrs[mp])
                 cap = np.where(ok, wdr[mp][j] if mp.any() else 0.0, 0.0)
@@ -470,8 +476,9 @@ def qa_destinations(settings, store, hour_index, client=None) -> bool:
                              f"{rc['empty']} without a withdrawal, of {rc['rows']:,} rows"})
     checks.append({"check": "the groups partition the withdrawals: pure, levered, Sky's and the treasury's, with "
                             "those of wallets of unknown status, add up to D6_state's withdrawals pool by pool and "
-                            f"month by month (to {PARTITION_TOLERANCE:.0e}); the strict and direct pure no more "
-                            "than the pure", "pass": not part_bad and not no_state and rc["subset"] == 0,
+                            f"month by month (to {PARTITION_TOLERANCE:.0e}); the strict and direct pure, and the "
+                            "pure without the bots' wallets, no more than the pure",
+                   "pass": not part_bad and not no_state and rc["subset"] == 0,
                    "detail": f"{len(part_bad)} of {part_n:,} pool-months differ"
                              + (f" (first: {part_bad[0]['market']} {part_bad[0]['pool']} {part_bad[0]['month']}, "
                                 f"{part_bad[0]['D6_destinations']} against {part_bad[0]['D6_state']})" if part_bad

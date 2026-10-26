@@ -1076,7 +1076,8 @@ ch1runs qa returns        # and qa exposure, qa panel, qa shocks; qa positions a
 ```
 
 Each step skips the months already built from the same inputs, so a run cut short resumes where it stopped.
-Chunk 9 calls no endpoint.
+Chunk 9 calls no endpoint. From 0.12.0 `ch1runs panel` also reads R12 (for the group `pure_no_bots`, below), so it
+runs after `ch1runs transfers`.
 
 **Checks.** `qa returns` (`reports/qa/chunk9_returns.md`): every month current and complete, the episodes
 current, a month built alone equal to one built with its neighbours, the material assets priced, no halving
@@ -1228,6 +1229,33 @@ contracts, six labelled so on Etherscan), Sky's AllocatorBuffer ($11.5bn), venue
 (named in the config from 0.10.1), converters at par, redemption queues, bridges and flash lenders (open
 questions).
 
+**Run with the ether** on the Mac on 26 October (0.11.1): R12's ether scan covered the 36 months (148,287
+candidates, 102,362 with a payment of ether within the hour, 176,379 payments; about 5.4 GiB a month), and in the
+sample of gateway calls all 98 that could be read paid the owner. Of pure suppliers' $222.5bn withdrawn, net of
+round trips: 9.2% to other lending venues, 2.5% back into the same pool, 19.2% to exchanges, 7.8% swapped, 15.0%
+held, 44.5% unidentified and 1.9% unobserved (8.1% before the ether was followed). Of all that was unidentified
+($266bn, every group), the named MEV bots took 17.2%, contracts not recognised 23.4%, accounts 43.9% and burns
+7.9%. The hand check of the deposit addresses: 50 of 50 read `deposit` (the pass rule: 45); every check passed.
+
+**The bots' wallets (0.12.0; decided 26 October, (a)).** The confirmatory sample stays the pure suppliers; the
+falsification test for G2 estimates β without the wallets linked to the MEV bots that `config/destinations.yaml`
+names (bots.py). D6_bot_links lists the bots, the accounts that sent the transactions creating them (each bot's
+`creator`, from Blockscout, with the transaction), and funders: wallets whose withdrawal was paid to a named bot,
+or that sent the withdrawn token or ether to one in the block of the withdrawal. A payment in a later block does
+not count: 1,448 of the 1,641 wallets that sent withdrawn funds to the bots paid one that also fills 1inch Fusion
+orders, most of them once or twice, while the 103 that paid a bot in the withdrawal's block carried 98.8% of the
+dollars. D6's group `pure_no_bots` (D6_state's `pure_no_bots_balance`, D6_outcomes' and D6_destinations' rows)
+leaves out the bots and creators, and a funder in the months in which it is known as one from another month; `qa
+panel` checks that D6_bot_links is current and lists, pool by pool, the share of the pure balance it leaves out.
+`ch1runs panel` and `ch1runs destinations` build D6_bot_links first; both rebuild every month (rules 4 and 5):
+
+```bash
+ch1runs bot-links                            # D6_bot_links, offline, in seconds (panel builds it too)
+ch1runs panel                                # every month again: the group pure_no_bots
+ch1runs destinations                         # every month again
+ch1runs qa panel                             # and qa destinations
+```
+
 ## Chunks 10 to 12 (planned)
 
 * **10. The rest of D6, and the freeze (G1).** Built: the round trips and the 5-minute timing (0.9.0) and where
@@ -1242,11 +1270,11 @@ questions).
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.11.1)
+## Module map (version 0.12.0)
 
 | Module | Role |
 | --- | --- |
-| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml`, `config/labels.yaml` and `.env` into frozen settings (`config/destinations.yaml` is read by `destinations.py`) |
+| `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml`, `config/labels.yaml` and `.env` into frozen settings (`config/destinations.yaml` is read by `destinations.py` and `bots.py`) |
 | `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
 | `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call); an endpoint whose allowance is used up (HTTP 402) stops the command with exit status 75, never recorded as a failed read |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
@@ -1296,6 +1324,7 @@ questions).
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
+| `bots.py` | D6_bot_links: the wallets linked to the named MEV bots (the bots, their creators, and wallets that paid one in the block of their withdrawal), for D6's group `pure_no_bots` (chunk 10, 0.12.0) |
 | `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `cli.py` | The `ch1runs` command |

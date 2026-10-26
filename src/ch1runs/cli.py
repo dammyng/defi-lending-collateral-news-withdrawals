@@ -810,6 +810,14 @@ def cmd_shocks(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_bot_links(settings: Settings, args) -> int:
+    """Chunk 10: the wallets linked to the named MEV bots (D6_bot_links), for the group `pure_no_bots`."""
+    from ch1runs.bots import build_bot_links
+
+    _print(build_bot_links(settings, _store(settings), force=args.force))
+    return 0
+
+
 def cmd_exchange_wallets(settings: Settings, args) -> int:
     """Chunk 10: the exchanges' published wallets (R12_exchange_wallets), from the files in <data>/reference/."""
     from ch1runs.destinations import build_exchange_wallets
@@ -1204,7 +1212,8 @@ def build_parser() -> argparse.ArgumentParser:
 
     for name, func, helptext in (
             ("panel", cmd_panel, "chunk 9: the pool x hour panel's state and outcomes, D6_state and D6_outcomes (from "
-                                 "D1 to D3, R04 to R09, R12, R18), then the pool list D6_pools; offline"),
+                                 "D1 to D3, R04 to R09, R12, R18 and D6_bot_links, built first), then the pool list "
+                                 "D6_pools; offline"),
             ("shocks", cmd_shocks, "chunk 9: the panel's shocks D6_shocks (from D4 and D5), kept apart from the "
                                    "outcomes for the blinding; offline")):
         s = sub.add_parser(name, help=helptext)
@@ -1213,6 +1222,11 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
         s.set_defaults(func=func)
 
+    s = sub.add_parser("bot-links", help="chunk 10: the wallets linked to the MEV bots config/destinations.yaml names "
+                                         "(the bots, their creators, and wallets that paid one in the block of their "
+                                         "withdrawal), D6_bot_links, for the group pure_no_bots (from R12); offline")
+    s.add_argument("--force", action="store_true", help="rebuild even if complete")
+    s.set_defaults(func=cmd_bot_links)
     s = sub.add_parser("exchange-wallets", help="chunk 10: the exchanges' published wallets R12_exchange_wallets (from "
                                                 "the DefiLlama-Adapters zip and the proof-of-reserves files in "
                                                 "<data>/reference/); offline")

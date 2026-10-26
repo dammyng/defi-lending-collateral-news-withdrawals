@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.11.1 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
-281 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.12.0 (26 October 2026).** Chunks 1 to 9 of 12 are written and pass
+285 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -421,7 +421,9 @@ ch1runs qa destinations      # writes reports/hand_checks/d6_deposit_addresses.c
 `config/destinations.yaml` (with its source) rebuilds every month. The deposit addresses are checked by hand on
 50 (`tools/hand_checks/README.md`). WETH paid out as ether is followed through the owners' own payments of ether
 (0.11.0): `ch1runs transfers --ether` (BigQuery; `--dry-run` first, free), then `destination-probes`,
-`destinations` and `qa destinations` again (docs/pipeline.md, chunk 10).
+`destinations` and `qa destinations` again (docs/pipeline.md, chunk 10). The wallets linked to the named MEV bots
+(0.12.0; `ch1runs bot-links`, which `panel` and `destinations` run first) give the panel's group `pure_no_bots`,
+for the falsification test without them; the panel therefore runs after `ch1runs transfers`.
 
 ### Asset returns, exposure shares and the panel (chunk 9, 0.8.0)
 

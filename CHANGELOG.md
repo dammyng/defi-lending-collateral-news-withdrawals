@@ -3,6 +3,27 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.12.0, 26 Oct 2026
+
+Decision (a) of 26 October on the MEV bots: the confirmatory sample stays the pure suppliers, and a falsification
+test leaves out the wallets linked to the bots.
+
+- `ch1runs bot-links` (bots.py): D6_bot_links, the wallets linked to the MEV bots `config/destinations.yaml` names:
+  the bots, the accounts that sent the transactions creating them (each bot's new `creator`, from Blockscout,
+  with the transaction), and funders, whose withdrawal was paid to a named bot or who sent the withdrawn token
+  (or ether) to one in the block of the withdrawal (R12's windows, transfers and ether payments). A payment in a
+  later block does not count: that is how makers of 1inch Fusion orders pay the bot that fills them (1,448 of the
+  1,641 wallets that paid the bots, most once or twice), while the 103 wallets that paid one in the withdrawal's
+  block carried 98.8% of the dollars sent to them.
+- D6's group `pure_no_bots`: the pure suppliers without the bots and creators, and without each funder in the
+  months in which it is known as one from another month (D6_state's `pure_no_bots_balance`; rows in D6_outcomes
+  and D6_destinations). `ch1runs panel` and `ch1runs destinations` build D6_bot_links first and rebuild every
+  month (panel rules 4, destinations rules 5); the panel now runs after `ch1runs transfers`.
+- `qa panel` checks that D6_bot_links is current and reports the share of the pure balance the group leaves out,
+  pool by pool, and the funders of each bot; `qa panel` and `qa destinations` check that the group is a part of
+  the pure. `qa destinations` names hand-check rows with cells beyond the last column (a comma in an unquoted
+  note). 285 tests.
+
 ## 0.11.1, 26 Oct 2026
 
 - `ch1runs transfers --ether` stopped on March 2025 at a payment of ether that created a contract (a transaction
