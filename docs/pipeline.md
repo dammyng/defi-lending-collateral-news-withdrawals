@@ -1361,7 +1361,9 @@ git tag -a data-v2.1 -m "Data v2.1: D6_outcomes with outflow_24h_kept_out; CHECK
   code and the pilot-based numbers frozen (G2); equation (1) once, falsification tests, randomisation inference,
   robustness with failed withdrawals (R14), replications; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
-  (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); in week 26 the frozen
+  (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
+  cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
+  October 2026 (docs/decisions.md); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
