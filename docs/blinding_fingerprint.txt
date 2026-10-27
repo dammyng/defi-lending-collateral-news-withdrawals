@@ -1,4 +1,5 @@
-sha256 9055318b215bed66ccc90e84e8ddd966a7a88c992f8496df555638a27cf44951
-drawn 2026-10-26T21:33:10Z
-rule: every column of D6_shocks moved by a secret whole number of days, uniform among 30 to 153, for all pools together, circularly within the analysis window (docs/decisions.md, 26 October 2026)
+sha256 9f224c4829a5a616fee8e5a152d0b045c38434a6a024c441b97a41175e3982f9
+drawn 2026-10-27T13:42:34Z
+rule: every column of D6_shocks moved by a secret whole number of days, uniform among 30 to 153, for all pools together, circularly within the hours in which each pool has its shocks, its gaps staying where they are (docs/decisions.md, 26 and 27 October 2026)
 check at unblinding: sha256 of "ch1runs-blinding|<salt>|<shift_days>", both from <data>/blinding/s1_shift.json
+replaces sha256 9055318b215bed66ccc90e84e8ddd966a7a88c992f8496df555638a27cf44951: the first number was exposed on 27 October 2026, before any result was seen: a gap moved with the shocks showed it (fixed in 0.17.1; docs/decisions.md, 27 October 2026)
