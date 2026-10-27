@@ -1322,8 +1322,10 @@ packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart f
   `s_prev24`, `s_prev24_u`, `y_prev24`, `y_prev168`, `log_balance`, `own_depeg`, `net_issuance_24h`), the fixed
   effects' keys (`hour_utc`, `pool_month`), the exclusion of A6 (`excluded`: from a freeze, pause or governance
   action to 24 hours after it) and two flags (`u_above_99`, `before_entry`). It moves the shocks by the secret
-  number of days, stops if the secret no longer matches the fingerprint, and unblinds only once the repository
-  has the tag `code-g2`.
+  number of days within the hours in which each pool has them, its gaps staying where the data have them
+  (`blind_shocks`, 0.17.1: a gap moved with the shocks would show the number), computes S1's 24-hour sum and
+  the 24-hour volatility again from the moved S1, stops if the secret no longer matches the fingerprint, and
+  unblinds only once the repository has the tag `code-g2`.
 
 Run on the Mac's data on 26 October 2026 (Python 3.11, the pinned packages): notebook 01 runs in about 20
 seconds, and notebook 02 builds the pilot panel of Aave Core's lending pools (17,568 pool-hours, 17,188 kept;
@@ -1393,7 +1395,7 @@ both are open questions before G2 (docs/decisions.md). The notebook runs in abou
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.17.0)
+## Module map (version 0.17.1)
 
 | Module | Role |
 | --- | --- |
@@ -1453,8 +1455,8 @@ both are open questions before G2 (docs/decisions.md). The notebook runs in abou
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
-| `analysis/blinding.py` | The blinding's secret, drawn once, its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
-| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the variables of equation (1), the exclusions and flags (chunk 11) |
+| `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
+| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place (`blind_shocks`), the variables of equation (1), the exclusions and flags (chunk 11) |
 | `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret; the p-value and the critical value (chunk 11, 0.16.0) |
 | `analysis/estimation.py` | Equation (1)'s estimator: the sample rule, the fixed effects taken out exactly, least squares, Driscoll–Kraay errors; the code to be registered at G2 (chunk 11, 0.17.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from (chunk 11, 0.17.0) |

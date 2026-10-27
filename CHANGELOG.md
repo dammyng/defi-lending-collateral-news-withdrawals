@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.17.1, 27 Oct 2026
+
+A flaw in the blinding, found and closed before any result was seen (docs/decisions.md, 27 October 2026).
+
+- `panel.blind_shocks`: the shocks are moved within the hours in which each pool has them, its gaps staying where
+  the data have them. Before, a gap moved with the shift, and its new place showed the secret number: a check of
+  the pilot's dropped rows showed it on 27 October 2026. Where a pool has every shock in every hour, as most do,
+  nothing changes. S1's 24-hour sum and the 24-hour volatility are computed again from the moved S1, so that no
+  seam shows where the hours wrap round.
+- `blinding.draw`: where the repository has a fingerprint but the data folder no secret, it stops instead of
+  drawing a new number; a new number needs a reason (`redraw=`, `ch1runs blind --redraw REASON`), written beside
+  the fingerprint it replaces.
+- Tests: the blinded panel's gaps against the data's, and the guard on a new number. 314 tests.
+
 ## 0.17.0, 27 Oct 2026
 
 The design's power simulation (notebook 03, part 4), on equation (1)'s estimator as a module.

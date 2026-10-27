@@ -1025,7 +1025,7 @@ def cmd_blind(settings: Settings, args) -> int:
                 "committed": str(blinding.fingerprint_path(settings))})
         return 0 if ok else 1
     before = blinding.secret_path(settings).is_file()
-    fp = blinding.draw(settings)
+    fp = blinding.draw(settings, redraw=getattr(args, "redraw", None))
     _print({"fingerprint": fp, "status": "drawn before: nothing drawn now" if before else "drawn now",
             "fingerprint_file": str(blinding.fingerprint_path(settings)),
             "next": "commit docs/blinding_fingerprint.txt and e-mail the fingerprint to the supervisors"
@@ -1285,6 +1285,10 @@ def build_parser() -> argparse.ArgumentParser:
                                      "by it until G2) and write its fingerprint to docs/blinding_fingerprint.txt; "
                                      "the number is never shown")
     s.add_argument("--check", action="store_true", help="check the secret against the committed fingerprint")
+    s.add_argument("--redraw", metavar="REASON", help="draw a new number where the data folder has no secret but "
+                                                      "the repository has a fingerprint (the old secret moved "
+                                                      "away first); the reason is written beside the new "
+                                                      "fingerprint")
     s.set_defaults(func=cmd_blind)
     s = sub.add_parser("report", help="the data report for the freeze (G1), reports/data_report.md: the design's "
                                       "eleven checks, the QA reports (and whether each is current), the hand checks, "

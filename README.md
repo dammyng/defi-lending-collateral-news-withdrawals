@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.17.0 (27 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
-the code passes 312 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.17.1 (27 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 314 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -40,7 +40,8 @@ outcome, the 24-hour outflow without what each wallet puts back into the pool wi
 pilot: equation (1) with its fixed effects taken out by hand, the Driscoll–Kraay errors with fixed-b critical
 values, and randomisation inference, S1 shifted by whole days (`ch1runs.analysis.randomisation`). 0.17.0 adds the
 design's power simulation (`power`), on the estimator as a module (`estimation`): power at the smallest effect of
-interest is 100%, so the widening rule leaves the sample as it is. The rest of chunk 11 and chunk 12 are planned
+interest is 100%, so the widening rule leaves the sample as it is. 0.17.1 closes a flaw in the blinding: a gap
+in the data moved with the shocks, and its new place showed the secret number. The rest of chunk 11 and chunk 12 are planned
 in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |

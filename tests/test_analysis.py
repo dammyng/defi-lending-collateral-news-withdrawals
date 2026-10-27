@@ -31,9 +31,12 @@ def _write(store, table, df, month_col=True):
                     store.partition(table, market=mk, month=mo), name=table.split("/")[1])
 
 
-def _world(store, kept=True):
+def _world(store, kept=True, listed=0, gap=(), w7_gap=()):
     """Two lending pools of Aave Core over the pilot window (and the week before, for the lags): S1 equal to the
-    hours since the window's start, the outflow to that over 1,000 (kept out: over 4,000), utilisation 0.5."""
+    hours since the window's start, the outflow to that over 1,000 (kept out: over 4,000), utilisation 0.5.
+    `listed`: the hours of the window before Core WETH has any row (a pool listed late); `gap`: the hours in which
+    its S1 has no market price (S1, the favourable move and S2 empty, the other shock columns not); `w7_gap`: the
+    hours in which its S1 with the shares of seven days before is empty (S1 not)."""
     pools = pd.DataFrame({"market": ["aave_core", "aave_core"], "reserve": [USDC, WETH], "symbol": ["USDC", "WETH"],
                           "class": ["lending", "lending"],
                           "enters_utc": [START, START + pd.Timedelta(days=31)]})
@@ -45,7 +48,7 @@ def _world(store, kept=True):
         f["n"] = (f["hour_utc"] - START) / pd.Timedelta(hours=1)
         rows.append(f)
     base = pd.concat(rows, ignore_index=True)
-    state = base[base["hour_utc"] >= START].copy()
+    state = base[(base["hour_utc"] >= START) & ((base["reserve"] != WETH) | (base["n"] >= listed))].copy()
     for c in panel.STATE:
         state[c] = 0.0
     state["utilisation"] = 0.5 + 0.495 * (state["n"] == 7)              # one hour above 99%
@@ -72,6 +75,10 @@ def _world(store, kept=True):
         shocks[c] = 0.0
     shocks["s1"] = ((shocks["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(float)
     shocks["own_depeg"] = [0.001 if r == USDC else float("nan") for r in shocks["reserve"]]
+    unpriced = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in gap])
+    no_w7 = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in w7_gap])
+    shocks.loc[unpriced, ["s1", "favourable", "s2"]] = np.nan
+    shocks.loc[no_w7, "s1_w7"] = np.nan
     _write(store, "derived/D6_shocks", shocks)
 
 
@@ -93,6 +100,18 @@ def test_the_blinding_is_drawn_once_and_checked(settings):
         blinding.shift_days(settings)
 
 
+def test_a_new_number_needs_a_reason(settings):
+    fp = blinding.draw(settings)
+    path = blinding.secret_path(settings)
+    path.rename(path.with_name("archived.json"))                          # the secret moved away, or another folder
+    with pytest.raises(SystemExit, match="no secret"):
+        blinding.draw(settings)
+    new = blinding.draw(settings, redraw="the first was exposed")
+    text = blinding.fingerprint_path(settings).read_text()
+    assert new != fp and text.startswith(f"sha256 {new}\n") and blinding.check(settings)
+    assert f"replaces sha256 {fp}: the first was exposed" in text
+
+
 def test_the_panel_moves_the_shocks_and_nothing_else(settings, store):
     _world(store)
     blinding.draw(settings)
@@ -111,6 +130,44 @@ def test_the_panel_moves_the_shocks_and_nothing_else(settings, store):
     assert usdc["pool_month"].iloc[0] == "Core USDC 2023-10"
     levered = panel.load_panel(settings, window="pilot", pools=["Core USDC"], group="levered")
     assert (levered["y"] == n / 1000 + 0.5).all()
+
+
+def test_the_blinded_gaps_stay_where_the_data_have_them(settings, store, monkeypatch):
+    """A pool listed late, a gap in its S1 and one in its S1 with last week's shares: in the blinded panel its hours
+    without a shock are exactly the data's gaps, whatever the number, and hold no shock; every other S1 is there
+    once, moved; S1's 24-hour sum and the volatility are those of the moved S1, the pool's hours wrapping round, so
+    that no seam shows."""
+    listed, gap = 40 * 24 + 5, range(2000, 2300)
+    w7_gap = range(listed, listed + 168)                                 # the first week after listing
+    _world(store, listed=listed, gap=gap, w7_gap=w7_gap)
+    blinding.draw(settings)
+    days = blinding.shift_days(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    weth = df[df["pool"] == "Core WETH"].reset_index(drop=True)
+    n = ((weth["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(int).to_numpy()
+    assert n.min() == listed and len(weth) == HOURS - listed
+    empty = np.isin(n, gap) | np.isin(n, w7_gap)
+    assert (weth["s"].isna().to_numpy() == empty).all()                 # the gaps stay where the data have them
+    assert weth.loc[empty, panel.SHOCKS].isna().all().all()             # and hold no shock
+    assert (weth["s1_w7"].isna() == weth["s"].isna()).all()
+    s = weth["s"].to_numpy()
+    assert sorted(s[~empty]) == sorted(n[~empty].astype(float))          # every S1 once
+    assert (s[~empty] != n[~empty]).mean() > 0.99                        # moved
+    m = len(weth)                                                        # the pool's hours, consecutive here
+    before = [s[[(i - k) % m for k in range(1, 25)]] for i in range(m)]
+    prev = np.array([np.nansum(b) if np.isfinite(b).any() else np.nan for b in before])
+    vol = np.sqrt(np.array([np.nansum(s[[(i - k) % m for k in range(24)]] ** 2) for i in range(m)]))
+    assert np.isnan(prev[~empty]).any()                                  # the hours just after the gap see no S1
+    assert np.allclose(weth["s_prev24"].to_numpy()[~empty], prev[~empty], equal_nan=True)
+    assert np.allclose(weth["vol24"].to_numpy()[~empty], vol[~empty])
+    usdc = df[df["pool"] == "Core USDC"]                                 # every hour has S1: the circular shift
+    k = ((usdc["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(int)
+    assert (usdc["s"] == (k - 24 * days) % HOURS).all()
+    monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
+    truth = panel.load_panel(settings, window="pilot", pools="lending", unblind=True)
+    week = (truth["pool"] == "Core WETH") & np.isin((truth["hour_utc"] - START) // pd.Timedelta(hours=1), w7_gap)
+    for c in ("s", "s2", "s_u", "s2_u"):                 # the data's empty cells, and the variant's gap: no number
+        assert (df[c].isna() == (truth[c].isna() | week)).all(), c
 
 
 def test_the_exclusions_and_flags(settings, store):

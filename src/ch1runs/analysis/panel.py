@@ -1,7 +1,8 @@
 """The blinded analysis panel (chunk 11): one row per pool and hour of an analysis window, with the pool's state at
 the hour's start (D6_state), what a group of suppliers withdrew after it (D6_outcomes) and the hour's shocks
-(D6_shocks), the shocks moved by the secret number of days until gate G2 (blinding.py). It is the only code that
-puts the outcomes and the shocks side by side.
+(D6_shocks), the shocks moved by the secret number of days until gate G2 (blinding.py; `blind_shocks`, which
+leaves the gaps in S1 where the data have them). It is the only code that puts the outcomes and the shocks side by
+side.
 
 The variables of equation (1) (Experimental design v2, "Estimating equations"), as columns:
 
@@ -73,6 +74,67 @@ def shift_circular(hours: pd.Series, start: pd.Timestamp, end: pd.Timestamp, day
     return start + offset % (end - start)
 
 
+def _circular_sum(values: np.ndarray, present: np.ndarray, first: int, last: int) -> tuple[np.ndarray, np.ndarray]:
+    """For each point of an hourly series, the sum of `values` (where `present`) over the points first to last
+    hours before it (0 is the point itself), the series' start wrapping round to its end; and how many of those
+    points are present."""
+    n = len(values)
+    copies = 2 + -(-first // n)                            # enough copies before the last to look back `first`
+    v = np.tile(np.where(present, values, 0.0), copies)
+    c = np.tile(present.astype(np.int64), copies)
+    cv = np.concatenate([[0.0], np.cumsum(v)])
+    cc = np.concatenate([[0], np.cumsum(c)])
+    i = np.arange(n) + n * (copies - 1)                    # the last copy, with room to look back across the start
+    lo, hi = i - first, i - last + 1                       # the points i - first .. i - last
+    return cv[hi] - cv[lo], cc[hi] - cc[lo]
+
+
+BY_VALUE = ("adverse_bar", "adverse_bar_move", "timed_share")    # empty in hours without an adverse move
+RECOMPUTED = ("s1_prev24", "vol24")                            # computed again from the moved S1
+
+
+def blind_shocks(sh: pd.DataFrame, days: int) -> pd.DataFrame:
+    """The shocks blinded, pool by pool. The hours that have S1, and every other shock column the pool has at all,
+    pass their shocks forward `days` days, counted in those hours, the last wrapping round to the first; every
+    column moves with its hour, so that an hour's S1, S2 and depeg stay together. An hour without one of them (no
+    market price, S1 with the shares of seven days before not yet possible, no oracle, a pool not yet listed) keeps
+    no shock at all. The gaps therefore stay where the data have them, whatever the number: a gap moved with the
+    shift would show it (decided on 27 October 2026, after a moved gap had shown it). The 5-minute bar's columns
+    are empty in hours without an adverse move, so they move with their hour's S1 and are not asked for. Where a
+    pool has every column in every hour, as most do, this is the circular shift of `shift_circular`. S1's 24-hour
+    sum and the 24-hour volatility are then computed again from the moved S1, as D6_shocks computes them, so that
+    no seam shows where the hours wrap round."""
+    cols = [c for c in sh.columns if c not in ("market", "reserve", "hour_utc")]
+    out = []
+    for _, g in sh.groupby(["market", "reserve"], sort=False):
+        g = g.sort_values("hour_utc").reset_index(drop=True)
+        vals = g[cols].astype("float64").to_numpy()
+        present = ~np.isnan(vals)
+        need = [cols.index("s1")] + [cols.index(c) for c in cols if c not in ("s1", *BY_VALUE, *RECOMPUTED)
+                                     and present[:, cols.index(c)].any()]
+        has = present[:, need].all(axis=1)
+        idx = np.flatnonzero(has)
+        moved = np.full_like(vals, np.nan)
+        if len(idx):
+            moved[idx] = vals[np.roll(idx, (24 * days) % len(idx))]   # hour idx[i] takes the shocks of idx[i - k]
+            pos = ((g["hour_utc"] - g["hour_utc"].iloc[0]) // HOUR).to_numpy()
+            s1 = np.full(int(pos[-1]) + 1, np.nan)
+            s1[pos] = moved[:, cols.index("s1")]
+            on = ~np.isnan(s1)
+            if "s1_prev24" in cols:                                     # the 24 hours before, as D6_shocks
+                total, seen = _circular_sum(s1, on, 24, 1)
+                moved[:, cols.index("s1_prev24")] = np.where(has, np.where(seen > 0, total, np.nan)[pos], np.nan)
+            if "vol24" in cols and "favourable" in cols:                # the hour and the 23 before
+                fav = np.zeros_like(s1)
+                fav[pos] = np.nan_to_num(moved[:, cols.index("favourable")])
+                total, seen = _circular_sum(s1**2 + fav**2, on, 23, 0)
+                moved[:, cols.index("vol24")] = np.where(has, np.where(seen > 0, np.sqrt(total), np.nan)[pos], np.nan)
+        res = g[["market", "reserve", "hour_utc"]].copy()
+        res[cols] = moved
+        out.append(res)
+    return pd.concat(out, ignore_index=True) if out else sh
+
+
 def shock_terms(df: pd.DataFrame) -> pd.DataFrame:
     """Equation (1)'s shock terms from the panel's columns, in place: S1 in per cent (`s`), utilisation in units of
     10 percentage points (`u10`), and the products with it of S1, S2 and S1's 24-hour sum. Run again whenever a
@@ -140,7 +202,7 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
         sh = _read(settings, "derived/D6_shocks", SHOCKS, start, end, keys)
         days = 0 if unblind else blinding.shift_days(settings)
         if days:
-            sh["hour_utc"] = shift_circular(sh["hour_utc"], start, end, days)
+            sh = blind_shocks(sh, days)
         df = df.merge(sh, on=["market", "reserve", "hour_utc"], how="left")
     # the variables of equation (1)
     df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")
