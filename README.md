@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.16.0 (27 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
-the code passes 305 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.17.0 (27 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 312 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -38,8 +38,10 @@ data, and one that draws the blinding's secret and builds the blinded analysis p
 outcome, the 24-hour outflow without what each wallet puts back into the pool within a day (decided on 26 October
 2026), rebuilding D6_outcomes alone: data v2.1. 0.16.0 adds the pilot regression (notebook 03) on the blinded
 pilot: equation (1) with its fixed effects taken out by hand, the Driscoll–Kraay errors with fixed-b critical
-values, and randomisation inference, S1 shifted by whole days (`ch1runs.analysis.randomisation`). The rest of
-chunk 11 and chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+values, and randomisation inference, S1 shifted by whole days (`ch1runs.analysis.randomisation`). 0.17.0 adds the
+design's power simulation (`power`), on the estimator as a module (`estimation`): power at the smallest effect of
+interest is 100%, so the widening rule leaves the sample as it is. The rest of chunk 11 and chunk 12 are planned
+in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -131,7 +133,7 @@ ch1-liquidity-runs/
 │   └── labels.yaml         the registries and lists that name contract wallets (R15)
 ├── src/ch1runs/            the package (one module per step; see docs/pipeline.md)
 │   └── analysis/           what the notebooks share: reading the tables, the charts' look, the blinding, the panel,
-│                           randomisation inference
+│                           the estimator, randomisation inference, the power simulation
 ├── notebooks/              the analysis, run in VS Code (see notebooks/README.md)
 ├── tests/                  offline tests: fake chain, fake RPC, simulated markets (tests/worlds.py)
 ├── tools/hand_checks/      the scripts of the hand checks of the 500 largest suppliers, kept as run

@@ -13,7 +13,7 @@ pytest.importorskip("duckdb")
 import numpy as np  # noqa: E402
 import pyarrow as pa  # noqa: E402
 
-from ch1runs.analysis import blinding, data, panel, randomisation, style  # noqa: E402
+from ch1runs.analysis import blinding, data, estimation, panel, power, randomisation, style  # noqa: E402
 
 USDC, WETH = "0x" + "a0" * 20, "0x" + "c0" * 20
 START, END = pd.Timestamp("2023-10-01", tz="UTC"), pd.Timestamp("2024-04-01", tz="UTC")
@@ -231,6 +231,127 @@ def test_the_p_value_and_critical_value():
         assert (randomisation.p_value(t, big) < 0.05) == (t > c)
     with pytest.raises(ValueError, match="missing"):
         randomisation.p_value(1.0, [0.5, float("nan")])
+
+
+def test_the_panel_without_shocks_reads_none(settings, store):
+    _world(store)                                                        # no secret drawn: none is needed
+    df = panel.load_panel(settings, window="pilot", pools=["Core USDC"], shocks=False)
+    assert not set(panel.SHOCKS) & set(df.columns) and "s" not in df.columns
+    assert (df["u10"] == 10 * df["utilisation"]).all() and df["y"].notna().all()
+    assert df.attrs["shocks"] is False and df.attrs["blinded"] is None
+
+
+def _random_panel(rng, pools=("Core USDC", "Core WETH", "Core USDT", "Prime WETH"), hours=240, drop=0.1):
+    """Pools over `hours` hours with some pool-hours missing, and "months" of 60 hours."""
+    rows = [(p, h) for p in pools for h in range(hours) if rng.random() > drop]
+    f = pd.DataFrame(rows, columns=["pool", "h"])
+    f["hour_utc"] = pd.Timestamp("2024-01-01", tz="UTC") + pd.to_timedelta(f["h"], unit="h")
+    f["pool_month"] = f["pool"] + " " + (f["h"] // 60).astype(str)
+    return f
+
+
+def _dummies(f):
+    return np.column_stack([pd.get_dummies(f["hour_utc"].astype(str)).to_numpy(float),
+                            pd.get_dummies(f["pool_month"]).to_numpy(float)])
+
+
+def test_the_projection_takes_the_fixed_effects_out_exactly():
+    rng = np.random.default_rng(0)
+    f = _random_panel(rng)
+    v = rng.standard_normal((len(f), 3))
+    out = estimation.Projection(f)(v)
+    D = _dummies(f)
+    lsdv = v - D @ np.linalg.lstsq(D, v, rcond=None)[0]                 # what dummy variables leave
+    assert np.abs(out - lsdv).max() < 1e-10
+    assert np.abs(estimation.Projection(f)(v[:, 1]) - out[:, 1]).max() < 1e-12
+
+
+def test_the_estimator_against_dummies_and_driscoll_kraay_by_hand():
+    rng = np.random.default_rng(1)
+    f = _random_panel(rng)
+    f["x1"], f["x2"] = rng.standard_normal((2, len(f)))
+    f["y"] = 0.5 * f["x1"] - 0.2 * f["x2"] + rng.standard_normal(len(f))
+    res = estimation.fit(f, ["x1", "x2"], bandwidth=5)
+    D = _dummies(f)
+    Z = np.column_stack([f[["x1", "x2"]].to_numpy(), D])
+    full = np.linalg.lstsq(Z, f["y"].to_numpy(), rcond=None)[0]
+    assert np.allclose(res.table["coefficient"], full[:2], atol=1e-10)
+    e = f["y"].to_numpy() - Z @ full
+    X = f[["x1", "x2"]].to_numpy() - D @ np.linalg.lstsq(D, f[["x1", "x2"]].to_numpy(), rcond=None)[0]
+    h = np.zeros((f["h"].max() + 1, 2))
+    for i, t in enumerate(f["h"]):
+        h[t] += X[i] * e[i]
+    S = sum((1 - abs(lag) / 5) * sum(np.outer(h[t], h[t - lag]) for t in range(len(h)) if 0 <= t - lag < len(h))
+            for lag in range(-4, 5))
+    A = np.linalg.inv(X.T @ X)
+    assert np.allclose(res.table["se"], np.sqrt(np.diag(A @ S @ A)), rtol=1e-8)
+    assert np.allclose(res.residuals, e, atol=1e-10)
+
+
+def _simulation(rng):
+    """A Simulation on a hand-made sample (its constructor reads the data; this skips that)."""
+    f = _random_panel(rng, pools=("Core USDC", "Core WETH", "Prime WETH", "Core USDS"), hours=24 * 30, drop=0.05)
+    for c in power.REGRESSORS:
+        f[c] = rng.standard_normal(len(f))
+    f.attrs["start"] = pd.Timestamp("2024-01-01", tz="UTC")
+    sim = power.Simulation.__new__(power.Simulation)
+    sim._prepare(f, bandwidth=6)
+    return sim, f
+
+
+def test_one_set_of_noise_draws_gives_power_at_every_beta():
+    rng = np.random.default_rng(2)
+    sim, f = _simulation(rng)
+    noise = pd.DataFrame(rng.standard_normal((24 * 20, 2)), columns=["Core USDC", "Core WETH"])
+    eps, _ = sim._noise(noise.to_numpy(), list(noise.columns), rng)
+    error, se = sim._stats(eps)
+    for beta in (0.0, 0.3):                                            # planted and estimated in full
+        full = estimation.fit(f.assign(y=beta * f["s_u"] + eps), power.REGRESSORS, bandwidth=6).table.loc["s_u"]
+        assert abs(full["coefficient"] - (beta + error)) < 1e-10 and abs(full["se"] - se) < 1e-10
+    shares = sim.precision_by_pool()
+    assert abs(shares.sum() - 1) < 1e-12 and set(shares.index) == set(sim.pools)
+    assert sim.concentration()["days"] == 30 and 1 <= sim.concentration()["effective days"] <= 30
+
+
+def test_the_noise_comes_a_week_at_a_time_from_the_right_pools():
+    rng = np.random.default_rng(3)
+    sim, _ = _simulation(rng)
+    days = 20
+    E = np.add.outer(np.arange(24 * days), 100_000 * np.arange(2)).astype(float)     # value = row + 100,000 x column
+    eps, col = sim._noise(E, ["Core USDC", "Core WETH"], rng)
+    row = (eps % 100_000).astype(int)
+    assert (eps // 100_000 == col).all() and (row % 24 == sim._hod).all()           # same hour of the day
+    got = pd.DataFrame({"pool": np.array(sim.pools)[sim._pool], "col": col, "week": sim._day // 7,
+                        "start": (row // 24 - sim._day % 7) % days})
+    assert (got.groupby(["pool", "week"])["start"].nunique() == 1).all()             # whole weeks
+    own = got[got["pool"].isin(["Core USDC", "Core WETH"])]
+    assert (own.groupby("week")["start"].nunique() == 1).all()                       # one week for both
+    assert (own["col"] == own["pool"].map({"Core USDC": 0, "Core WETH": 1})).all()   # their own noise
+    assert (got.loc[got["pool"] == "Prime WETH", "col"] == 1).all()                  # WETH lends to WETH
+    assert (got.loc[got["pool"] == "Core USDS", "col"] == 0).all()                   # a stablecoin to USDS
+    assert sim.lenders(pd.DataFrame(E, columns=["Core USDC", "Core WETH"])).loc["Prime WETH", "kind"] == "WETH"
+
+
+def test_power_and_the_minimum_detectable_effect():
+    z = np.random.default_rng(4).standard_normal(200_000)
+    draws = pd.DataFrame({"error": 0.002 * z, "se": 0.002})
+    assert abs(power.power(draws, 0.0, 1.97) - 0.0244) < 0.002                     # P(Z > 1.97)
+    assert abs(power.mde(draws, 1.97) / (0.002 * (1.97 + 0.8416)) - 1) < 0.01       # z(0.8) = 0.8416
+    noise = power.noise_matrix(pd.Series(["Core USDC"] * 3), pd.Series(pd.to_datetime(
+        ["2024-01-01 05:00", "2024-01-01 06:00", "2024-01-02 03:00"], utc=True)), [1.0, 2.0, 3.0])
+    assert noise.shape == (48, 1) and set(noise["Core USDC"]) <= {1.0, 2.0, 3.0}    # whole days, gaps filled
+
+
+def test_the_realised_regressors_read_no_outcome(settings, store):
+    _world(store)                                                        # no secret drawn: the regressors need none
+    import shutil
+    shutil.rmtree(store.root / "derived" / "D6_outcomes")
+    est = power._regressors(settings, "pilot", "lending", ["aave_core"])
+    usdc = est[est["pool"] == "Core USDC"]
+    n = ((usdc["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(int)
+    assert (usdc["s"] == n).all()                                        # S1 at its true alignment
+    assert list(est.columns) == ["pool", "hour_utc", "pool_month", *power.REGRESSORS]
+    assert len(usdc) == HOURS - 25                                       # less the excluded hours (A6)
 
 
 def test_the_exploration_views_leave_the_shocks_out(settings, store):

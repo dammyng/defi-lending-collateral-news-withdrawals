@@ -6,7 +6,10 @@
 * `blinding`: the secret shift of the shocks until gate G2, drawn once, with its fingerprint;
 * `panel`: the blinded analysis panel, the only code that puts outcomes and shocks side by side;
 * `randomisation`: randomisation inference, S1 shifted by whole days against everything else, leaving out the
-  shifts near its true alignment.
+  shifts near its true alignment;
+* `estimation`: equation (1)'s estimator (the sample rule, the fixed effects taken out exactly, Driscoll-Kraay
+  errors), the code to be registered at G2;
+* `power`: the design's power simulation, the realised regressors read and kept inside it.
 
 These need the analysis packages (`requirements-analysis.txt`: pandas, matplotlib, DuckDB, the notebook kernel);
 the pipeline itself does not.

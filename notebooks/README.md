@@ -8,7 +8,7 @@ most charts have the table they are drawn from just above them. The charts are s
 | --- | --- | --- |
 | `01_explore.ipynb` | Looks at the frozen data (data v2.0): the pools, utilisation, spare cash, rates, who supplies, the flows, who withdraws, the outcome, the shocks, the episodes, where withdrawn money goes, the wallets | Reads the outcomes and the shocks separately and never joins them |
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
-| `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); power (part 4, to come) | Blinded; S1 shifted only by `randomisation.null_statistics` |
+| `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); the design's power simulation (part 4) | Blinded; S1 shifted only by `randomisation.null_statistics`; the power simulation's realised regressors stay inside `power.Simulation` |
 | `04` onwards (to come) | Equation (1) on the confirmatory window, once the code is frozen at G2 | Blinded until G2 |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
@@ -16,7 +16,8 @@ Parquet files), `style.py` gives the charts their look, `blinding.py` keeps the 
 blinded panel, the only code that puts outcomes and shocks side by side. Its `y` is the 24-hour outflow, or with
 `outcome="outflow_24h_kept_out"` the robustness outcome of 26 October: the same outflow without what each wallet
 puts back into the pool within 24 hours (data v2.1). `randomisation.py` shifts S1 by whole days for randomisation
-inference (decided on 27 October).
+inference; `estimation.py` is equation (1)'s estimator, to be registered at G2; `power.py` is the design's power
+simulation (all three decided on 27 October).
 
 ## Setting up (once)
 
@@ -33,7 +34,8 @@ inference (decided on 27 October).
    extensions if it asks, open a notebook, then *Select Kernel* → *Python Environments* → `.venv`.
 4. The notebooks read the same `.env` as the pipeline: `CH1RUNS_DATA_DIR` says where the data are.
 
-Then *Run All*, or Shift+Enter cell by cell. Notebooks 01 and 03 take about half a minute each on the Mac's data.
+Then *Run All*, or Shift+Enter cell by cell. On the Mac's data notebook 01 takes about half a minute and notebook
+03 under two minutes.
 
 ## The blinding, until gate G2
 
@@ -50,6 +52,9 @@ no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 Oct
 * **Don't look for the number.** Don't open `s1_shift.json`, and don't compare the panel's shocks with D6_shocks
   read on their own: either would show the shift. The fingerprint proves the number was never drawn again; the
   rest rests on your word.
+* **Leave the power simulation's regressors inside it.** `power.Simulation` reads S1 at its true alignment beside
+  utilisation, as the design's power simulation needs, but never an outcome; it gives out only its draws. Don't
+  read its private attributes, and don't put D6_shocks beside D6_state or D6_outcomes yourself.
 * **Shift S1 only through `randomisation.null_statistics`.** It leaves out every shift that would put S1 back within
   30 days of its true alignment, and returns its results sorted. Estimating on panels shifted by hand
   (`randomisation.shift_s1`) at shift after shift would show where the true alignment is, and the result with it.

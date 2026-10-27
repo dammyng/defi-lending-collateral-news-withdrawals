@@ -97,13 +97,14 @@ def within_24h_after(flag: pd.Series, hours: pd.Series, pools: pd.Series) -> pd.
 
 def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list[str] = "lending",
                markets: list[str] | None = None, group: str = "pure", horizon: int = 24,
-               outcome: str | None = None, unblind: bool = False) -> pd.DataFrame:
+               outcome: str | None = None, unblind: bool = False, shocks: bool = True) -> pd.DataFrame:
     """The analysis panel (the module's head) for `window` (pilot, confirmatory, prospective), the pools of a
     class of D6_pools (`lending`, `low utilisation`) or a list of names (`Core USDC`), optionally only those of
     `markets`, and a group of suppliers (`pure`, `pure_direct`, `pure_no_bots`, ...). `y` is the outflow over
     `horizon` hours, or the column `outcome` of D6_outcomes (`outflow_24h_kept_out`, ...); the lagged outflows
     stay the 24-hour and 7-day outflows before t. Blinded unless `unblind`, which needs gate G2 (the git tag
-    `code-g2`)."""
+    `code-g2`). With `shocks=False` it reads no shock at all (no S1, S2 or depeg; nothing to blind): the outcomes
+    beside the state alone, as the power simulation's check of the outcomes' noise uses them."""
     settings = settings or load_settings()
     if unblind and not blinding.may_unblind(settings):
         raise PermissionError(f"unblinding needs gate G2: the repository has no tag `{blinding.UNBLIND_TAG}`")
@@ -135,18 +136,22 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
         past["hour_utc"] = past["hour_utc"] + lag * HOUR        # the outflow over t-lag+1 .. t-1, seen at t
         df = df.merge(past, on=["market", "reserve", "hour_utc"], how="left")
     # the shocks, moved by the secret number of days until G2
-    shocks = _read(settings, "derived/D6_shocks", SHOCKS, start, end, keys)
-    days = 0 if unblind else blinding.shift_days(settings)
-    if days:
-        shocks["hour_utc"] = shift_circular(shocks["hour_utc"], start, end, days)
-    df = df.merge(shocks, on=["market", "reserve", "hour_utc"], how="left")
+    if shocks:
+        sh = _read(settings, "derived/D6_shocks", SHOCKS, start, end, keys)
+        days = 0 if unblind else blinding.shift_days(settings)
+        if days:
+            sh["hour_utc"] = shift_circular(sh["hour_utc"], start, end, days)
+        df = df.merge(sh, on=["market", "reserve", "hour_utc"], how="left")
     # the variables of equation (1)
     df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")
     df = df.sort_values(["pool", "hour_utc"]).reset_index(drop=True)
     df["y"] = df[outcome or f"outflow_{horizon}h"]
-    shock_terms(df)
+    if shocks:
+        shock_terms(df)
+        df["stablecoin"] = df.groupby("pool")["own_depeg"].transform(lambda x: x.notna().any())
+    else:
+        df["u10"] = 10 * df["utilisation"]
     df["log_balance"] = np.log(df["balance"].where(df["balance"] > 0))
-    df["stablecoin"] = df.groupby("pool")["own_depeg"].transform(lambda x: x.notna().any())
     df["pool_month"] = df["pool"] + " " + df["hour_utc"].dt.strftime("%Y-%m")
     # exclusions (A6) and flags
     acted = (df["frozen_any"].fillna(False).astype(bool) | df["paused_any"].fillna(False).astype(bool)
@@ -154,7 +159,8 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     df["excluded"] = within_24h_after(acted, df["hour_utc"], df["pool"])
     df["u_above_99"] = df["utilisation"] > 0.99
     df["before_entry"] = df["hour_utc"] < pd.to_datetime(df["enters_utc"], utc=True)
-    df.attrs.update({"blinded": not unblind, "window": window, "start": start, "end": end, "group": group,
-                     "horizon": horizon, "outcome": outcome or f"outflow_{horizon}h",
+    df.attrs.update({"blinded": (not unblind) if shocks else None, "shocks": shocks, "window": window,
+                     "start": start, "end": end, "group": group, "horizon": horizon,
+                     "outcome": outcome or f"outflow_{horizon}h",
                      "pools": sorted(df["pool"].unique())})     # those with data in the window
     return df

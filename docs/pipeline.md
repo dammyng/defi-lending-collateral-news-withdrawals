@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.16.0): notebooks, the blinding, the blinded panel, the pilot regression |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.17.0): notebooks, the blinding, the blinded panel, the pilot regression and power |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1366,7 +1366,20 @@ that every coefficient on a shock is noise: 16,508 pool-hours kept; the smallest
 (0.00145 for the robustness outcome); β's Driscoll–Kraay standard error is 0.00135, so the 95% interval's
 half-width is 1.5 times the smallest effect of interest; the 5% critical values are 1.995 (fixed-b) and 1.87 (the
 123 shifts), and β's spread across the shifts equals its median standard error (0.00146). The notebook runs in
-about 30 seconds. To come: part 4, power.
+about 30 seconds.
+
+**Power (notebook 03, part 4, 0.17.0).** The design's power simulation (decided on 27 October 2026), on the
+estimator as a module (`analysis/estimation.py`, the code to be registered at G2). `analysis/power.py` reads the
+realised S1 and utilisation of the confirmatory window from D6_state and D6_shocks only and keeps them inside a
+`Simulation`; outcomes are made as β × S1 × U plus the pilot's residuals laid down a week at a time, and equation
+(1) without its outcome-based terms is estimated on them with the fixed-b critical value of the confirmatory
+window (1.971). Run on the Mac's data on 27 October 2026: power at the smallest effect of interest is 100% and the
+minimum detectable effect 0.15 times it, so the widening rule leaves the primary sample as it is (Aave v3's eight
+lending pools, 139,264 pool-hours). Three sensitivities move the minimum detectable effect to between 0.31 and
+0.42 times: the confirmatory window's own spread of noise (larger than the pilot's in every pool but the WETH
+pools), three times the noise in the 1% of hours with the largest adverse moves, and the robustness outcome. β's
+precision spreads over about 211 effective days, not a dozen episodes, and leans on the two USDS pools (65%):
+both are open questions before G2 (docs/decisions.md). The notebook runs in about 100 seconds.
 
 ## Chunks 11 and 12 (to come)
 
@@ -1380,7 +1393,7 @@ about 30 seconds. To come: part 4, power.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.16.0)
+## Module map (version 0.17.0)
 
 | Module | Role |
 | --- | --- |
@@ -1443,4 +1456,6 @@ about 30 seconds. To come: part 4, power.
 | `analysis/blinding.py` | The blinding's secret, drawn once, its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
 | `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the variables of equation (1), the exclusions and flags (chunk 11) |
 | `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret; the p-value and the critical value (chunk 11, 0.16.0) |
+| `analysis/estimation.py` | Equation (1)'s estimator: the sample rule, the fixed effects taken out exactly, least squares, Driscoll–Kraay errors; the code to be registered at G2 (chunk 11, 0.17.0) |
+| `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from (chunk 11, 0.17.0) |
 | `cli.py` | The `ch1runs` command |

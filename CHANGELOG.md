@@ -3,6 +3,32 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.17.0, 27 Oct 2026
+
+The design's power simulation (notebook 03, part 4), on equation (1)'s estimator as a module.
+
+- `ch1runs.analysis.estimation`: the sample rule, the hour and pool-month fixed effects taken out exactly in one step
+  (the hour means, then a small system for the pool-month effects), least squares and Driscoll–Kraay errors; the
+  code to be registered at G2. On the blinded pilot it gives what notebook 03's parts 1 and 2 give by hand
+  (coefficients within 4 × 10^-16, standard errors within 5 × 10^-14).
+- `ch1runs.analysis.power` (decided on 27 October 2026, docs/decisions.md): `Simulation` reads the realised S1 and
+  utilisation of the confirmatory window from D6_state and D6_shocks only, never D6_outcomes, and keeps them inside;
+  `draws` lays the pilot's residuals down a week at a time (pools without a pilot history borrow a pilot pool of
+  their kind) and returns, per draw, what the noise adds to β and β's Driscoll–Kraay standard error, which give power
+  at every β; `power`, `mde`; sensitivities with each pool's noise rescaled (`sd`) or made larger in the hours of
+  the largest adverse moves (`stress`); `concentration` and `precision_by_pool`, where β's precision comes from.
+- `panel.load_panel(..., shocks=False)`: the outcomes beside the state with no shock read at all.
+- Notebook 03, part 4 (sections 14 to 20): the module checked against parts 1 and 2; the pilot's noise and how long
+  it remembers itself; power for the design's sample; the widening rule; three sensitivities; where the precision
+  comes from.
+- On the Mac's data: power at the smallest effect of interest (β = 0.00174) is 100%, the minimum detectable effect
+  0.15 times it, so the widening rule leaves the sample as it is (widened: 0.12 times). With the confirmatory
+  window's spread of noise, 0.38 times; three times the noise in the worst 1% of hours, 0.31; the robustness
+  outcome, 0.15 (0.42 with the confirmatory spread). β's precision spreads over about 211 effective days, and the
+  two USDS pools carry 65% of it (without them: 0.52 times). Notebook 03 runs in about 100 seconds.
+- Docs: decisions.md (the power simulation; its sensitivities; two open questions before G2), pipeline.md, the
+  READMEs. 312 tests.
+
 ## 0.16.0, 27 Oct 2026
 
 The pilot regression (notebook 03, parts 1 to 3) on the blinded pilot, and randomisation inference.
