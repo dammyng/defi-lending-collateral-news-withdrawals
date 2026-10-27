@@ -1311,7 +1311,8 @@ packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart f
   outcome, the shocks, the episodes, where withdrawn money goes and the wallets. The shocks are not among the
   views: `data.shocks_alone()` reads them on their own, and the notebook never joins them with the outcomes.
 * **The blinding** (`analysis/blinding.py`, `ch1runs blind` or `02_blinding_and_panel.ipynb`; decided on 26
-  October 2026, (b)). One secret whole number of days, drawn once, uniformly between 30 and 153, by which every
+  October 2026, (b)). One secret whole number of days, drawn once (and again on 27 October 2026, after a flaw
+  had shown the first: docs/decisions.md), uniformly between 30 and 153, by which every
   column of D6_shocks is moved forward, for all pools together, circularly within the analysis window, until G2.
   The number and a salt are kept in `<data>/blinding/s1_shift.json`; their SHA-256 goes into
   `docs/blinding_fingerprint.txt`, committed and e-mailed to the supervisors the day it is drawn. `ch1runs blind
@@ -1324,14 +1325,16 @@ packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart f
   action to 24 hours after it) and two flags (`u_above_99`, `before_entry`). It moves the shocks by the secret
   number of days within the hours in which each pool has them, its gaps staying where the data have them
   (`blind_shocks`, 0.17.1: a gap moved with the shocks would show the number), computes S1's 24-hour sum and
-  the 24-hour volatility again from the moved S1, stops if the secret no longer matches the fingerprint, and
-  unblinds only once the repository has the tag `code-g2`.
+  the 24-hour volatility again from the moved S1, refuses a pool with shocks in fewer than 174 days of the window
+  (0.17.2: its shocks could wrap round to within three weeks of their own hours), stops if the secret no longer
+  matches the fingerprint, and unblinds only once the repository has the tag `code-g2`.
 
 Run on the Mac's data on 26 October 2026 (Python 3.11, the pinned packages): notebook 01 runs in about 20
-seconds, and notebook 02 builds the pilot panel of Aave Core's lending pools (17,568 pool-hours, 17,188 kept;
-the pools enter the sample on 1 April 2024, so the entry rule does not apply to the pilot), its secret drawn in a
-scratch copy of the data folder, not the real one. To come in chunk 11: the pilot regression and the power
-simulation (notebook 03, below), the code frozen at G2, then equation (1) once.
+seconds, and notebook 02 builds the pilot panel of Aave Core's lending pools (17,568 pool-hours, 17,188 kept, and
+16,516 since 0.17.1, which leaves each pool's first week without shocks; the pools enter the sample on 1 April
+2024, so the entry rule does not apply to the pilot), its secret drawn in a scratch copy of the data folder, not
+the real one. To come in chunk 11: the pilot regression and the power simulation (notebook 03, below), the code
+frozen at G2, then equation (1) once.
 
 **The robustness outcome and data v2.1 (0.15.0).** Notebook 01 showed that much of what is withdrawn comes back
 within a day (decided on 26 October 2026, (b); docs/decisions.md): D6_outcomes gains `outflow_24h_kept_out`, the
@@ -1364,11 +1367,13 @@ kernel, 48 hours) and fixed-b critical values; part 3 is randomisation inference
 decided on 27 October 2026): S1 and its 24-hour sum shifted by every whole number of days that leaves them 30 days
 or more from their true alignment, for all pools together and circularly within the window, the estimation run
 again on each, and β's t placed among the results. Run on the Mac's data on 27 October 2026, with S1 blinded, so
-that every coefficient on a shock is noise: 16,508 pool-hours kept; the smallest effect of interest is β = 0.00174
-(0.00145 for the robustness outcome); β's Driscoll–Kraay standard error is 0.00135, so the 95% interval's
-half-width is 1.5 times the smallest effect of interest; the 5% critical values are 1.995 (fixed-b) and 1.87 (the
-123 shifts), and β's spread across the shifts equals its median standard error (0.00146). The notebook runs in
-about 30 seconds.
+that every coefficient on a shock is noise, and again after the number was drawn again: 16,512 pool-hours kept;
+the smallest effect of interest is β = 0.00174 (0.00145 for the robustness outcome); β's Driscoll–Kraay standard
+error is 0.00166, so the 95% interval's half-width is 1.9 times the smallest effect of interest; the 5% critical
+values are 1.995 (fixed-b) and 1.75 (the 123 shifts), and β's spread across the shifts is about its median
+standard error (0.00155 and 0.00154). With the number drawn first the standard error was 0.00135 and the shifts'
+critical value 1.87: both move with where the shocks sit, as does the bandwidth check, which now has β's standard
+error still rising at 48 hours. The notebook runs in about 30 seconds.
 
 **Power (notebook 03, part 4, 0.17.0).** The design's power simulation (decided on 27 October 2026), on the
 estimator as a module (`analysis/estimation.py`, the code to be registered at G2). `analysis/power.py` reads the
@@ -1378,7 +1383,7 @@ realised S1 and utilisation of the confirmatory window from D6_state and D6_shoc
 window (1.971). Run on the Mac's data on 27 October 2026: power at the smallest effect of interest is 100% and the
 minimum detectable effect 0.15 times it, so the widening rule leaves the primary sample as it is (Aave v3's eight
 lending pools, 139,264 pool-hours). Three sensitivities move the minimum detectable effect to between 0.31 and
-0.42 times: the confirmatory window's own spread of noise (larger than the pilot's in every pool but the WETH
+0.43 times: the confirmatory window's own spread of noise (larger than the pilot's in every pool but the WETH
 pools), three times the noise in the 1% of hours with the largest adverse moves, and the robustness outcome. β's
 precision spreads over about 211 effective days, not a dozen episodes, and leans on the two USDS pools (65%):
 both are open questions before G2 (docs/decisions.md). The notebook runs in about 100 seconds.
@@ -1395,7 +1400,7 @@ both are open questions before G2 (docs/decisions.md). The notebook runs in abou
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.17.1)
+## Module map (version 0.17.2)
 
 | Module | Role |
 | --- | --- |
@@ -1456,8 +1461,8 @@ both are open questions before G2 (docs/decisions.md). The notebook runs in abou
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
 | `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
-| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place (`blind_shocks`), the variables of equation (1), the exclusions and flags (chunk 11) |
-| `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret; the p-value and the critical value (chunk 11, 0.16.0) |
+| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place, a pool too short for it refused (`blind_shocks`), the variables of equation (1), the exclusions and flags (chunk 11) |
+| `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret, and refused on a blinded panel whose pools lack S1 for more than 9 days (0.17.2); the p-value and the critical value (chunk 11, 0.16.0) |
 | `analysis/estimation.py` | Equation (1)'s estimator: the sample rule, the fixed effects taken out exactly, least squares, Driscoll–Kraay errors; the code to be registered at G2 (chunk 11, 0.17.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from (chunk 11, 0.17.0) |
 | `cli.py` | The `ch1runs` command |

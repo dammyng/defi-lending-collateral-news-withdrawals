@@ -136,8 +136,8 @@ def test_the_blinded_gaps_stay_where_the_data_have_them(settings, store, monkeyp
     """A pool listed late, a gap in its S1 and one in its S1 with last week's shares: in the blinded panel its hours
     without a shock are exactly the data's gaps, whatever the number, and hold no shock; every other S1 is there
     once, moved; S1's 24-hour sum and the volatility are those of the moved S1, the pool's hours wrapping round, so
-    that no seam shows."""
-    listed, gap = 40 * 24 + 5, range(2000, 2300)
+    that no seam shows. (The gaps leave it shocks in 174.5 days, just enough: see the next test.)"""
+    listed, gap = 5, range(2000, 2030)
     w7_gap = range(listed, listed + 168)                                 # the first week after listing
     _world(store, listed=listed, gap=gap, w7_gap=w7_gap)
     blinding.draw(settings)
@@ -168,6 +168,21 @@ def test_the_blinded_gaps_stay_where_the_data_have_them(settings, store, monkeyp
     week = (truth["pool"] == "Core WETH") & np.isin((truth["hour_utc"] - START) // pd.Timedelta(hours=1), w7_gap)
     for c in ("s", "s2", "s_u", "s2_u"):                 # the data's empty cells, and the variant's gap: no number
         assert (df[c].isna() == (truth[c].isna() | week)).all(), c
+
+
+def test_a_pool_too_short_for_the_blind_is_refused(settings, store, monkeypatch):
+    """A pool with shocks in fewer than 174 days of the window (153 + 21): its shocks could wrap round to within
+    three weeks of their own hours, so the blinded panel refuses it, whatever the number; unblinded, it loads."""
+    blinding.draw(settings)
+    _world(store, listed=HOURS - 174 * 24)                              # 174 days: enough
+    assert panel.load_panel(settings, window="pilot", pools="lending")["s"].notna().all()
+    _world(store, listed=HOURS - 174 * 24 + 1)                          # an hour fewer
+    with pytest.raises(ValueError, match=r"the shocks of Core WETH far enough: .* fewer than 174 days"):
+        panel.load_panel(settings, window="pilot", pools="lending")
+    assert panel.load_panel(settings, window="pilot", pools=["Core USDC"])["s"].notna().all()
+    monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
+    truth = panel.load_panel(settings, window="pilot", pools="lending", unblind=True)
+    assert truth.loc[truth["pool"] == "Core WETH", "s"].notna().all()
 
 
 def test_the_exclusions_and_flags(settings, store):
@@ -274,6 +289,25 @@ def test_the_reference_set_leaves_out_the_true_alignment(settings, store, monkey
     assert list(every["statistic"]) == list(range(1, DAYS))
     named = randomisation.null_statistics(settings, unblinded, lambda f: {"o": _offset(f), "minus": -_offset(f)})
     assert list(named.columns) == ["o", "minus"] and list(named["o"]) == far     # sorted by the first
+
+
+def test_the_blinded_reference_set_needs_s1_in_almost_every_hour(settings, store):
+    """While blinded, a pool lacking S1 in more than 9 days of the window is refused: the blinding counts its days
+    in the hours with S1, so some of that pool's S1 sits nearer its own hours than the shift says, and some shift
+    could bring it back to them. A pool with no S1 at all has nothing to move."""
+    _world(store)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    weth = df["pool"] == "Core WETH"
+    hour = (df["hour_utc"] - START) // pd.Timedelta(hours=1)
+    for lacking, ok in ((9 * 24, True), (9 * 24 + 1, False), (HOURS, True)):
+        holed = df.copy()
+        holed.loc[weth & (hour < lacking), "s1"] = np.nan
+        if ok:
+            assert len(randomisation.null_statistics(settings, holed, _offset)) == DAYS - 60
+        else:
+            with pytest.raises(ValueError, match=r"all but 9 days of the window.*: Core WETH"):
+                randomisation.null_statistics(settings, holed, _offset)
 
 
 def test_the_p_value_and_critical_value():

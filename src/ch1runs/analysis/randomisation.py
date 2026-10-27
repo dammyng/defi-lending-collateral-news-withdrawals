@@ -20,7 +20,12 @@ else gives draws of the statistic with nothing there. Where the actual statistic
   24 hours), and so that the test run after unblinding is the one rehearsed on the pilot.
 * While blinded, the panel's S1 already sits at one of these alignments, the secret one: the reference set is the
   others, the observed statistic is itself a draw with nothing there, and its p-value is noise. The statistics come
-  back sorted, so nothing in their order points to the secret.
+  back sorted, so nothing in their order points to the secret. The blinding counts its days in the hours in which
+  a pool has S1 (`panel.blind_shocks`), so where a pool lacks S1 some of it sits nearer its own hours than the
+  shift says, by up to the hours it lacks: a blinded panel is refused if a pool lacks S1 in more than 9 days of the
+  window (`blinding.MIN_DAYS` - `blinding.CLEAR_DAYS`), which keeps every shift's S1 at least 21 days from its own
+  hours (23 in the pilot, whose first week has none; decided on 27 October 2026). Pools listed during the
+  confirmatory window lack more: there the test runs after unblinding, on S1 that has not been moved.
 """
 
 from __future__ import annotations
@@ -79,6 +84,13 @@ def _shifts(settings, df: pd.DataFrame, buffer_days: int) -> list[int]:
                              "either side of the true alignment")
         if n < blinding.MAX_DAYS + blinding.MIN_DAYS:
             raise ValueError(f"a window of {n} days is too short for randomisation inference while S1 is blinded")
+        room = 24 * (blinding.MIN_DAYS - blinding.CLEAR_DAYS)              # the most hours a pool may lack S1
+        have = df.loc[df["s1"].notna(), "pool"].value_counts()            # pools with no S1 at all: nothing moves
+        thin = sorted(str(p) for p, k in have.items() if k < 24 * n - room)
+        if thin:
+            raise ValueError(f"while S1 is blinded, randomisation inference needs each pool's S1 in all but "
+                             f"{room // 24} days of the window, or some shift would bring part of it near its own "
+                             f"hours: {', '.join(thin)}")
         base = blinding.shift_days(settings)
     else:
         if not blinding.may_unblind(settings):

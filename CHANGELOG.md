@@ -3,6 +3,27 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.17.2, 27 Oct 2026
+
+How near a moved shock may come to its own hour, now that the blinding counts its days in the hours with shocks
+(0.17.1; docs/decisions.md, 27 October 2026). Nothing changes for the pools and windows analysed.
+
+- `panel.blind_shocks` refuses a pool with shocks in fewer than 174 days of the window (`blinding.MAX_DAYS` +
+  `blinding.CLEAR_DAYS`, 153 + 21): its shocks could wrap round to within three weeks of their own hours or, below
+  153 days, to any distance, none included. `randomisation` refuses a blinded panel in which a pool lacks S1 in
+  more than 9 days of the window, since some shift could bring part of it back near its own hours. Neither rule
+  depends on the number. No pool of the classes lending and low utilisation is refused in the pilot or the
+  confirmatory window; of the class neither, five are in the pilot and two in the confirmatory window.
+- Said where it was not: a pool with gaps wraps round fewer hours than the window has, so in the pilot, whose
+  first week has no shocks, the shocks that wrap round lie 23 days or more from their own hours, not 30, in the
+  blinded panel and in randomisation inference alike (checked by simulation over every number and shift).
+- Notebooks 02 and 03 read again on the number drawn again: the pilot keeps 16,512 pool-hours (each pool's first
+  week has no shocks); β's standard error is 0.00166 and the shifts' 5% critical value 1.75 (0.00135 and 1.87 with
+  the first number), and β's standard error is still rising at a 48-hour bandwidth; power is as before (minimum
+  detectable effect 0.15 times the smallest effect of interest, 0.31 to 0.43 under the sensitivities). Docs:
+  decisions.md (the rule, the bandwidth, the thin pools' power again), pipeline.md, the READMEs.
+- Tests: the two refusals. 316 tests.
+
 ## 0.17.1, 27 Oct 2026
 
 A flaw in the blinding, found and closed before any result was seen (docs/decisions.md, 27 October 2026).

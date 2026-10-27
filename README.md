@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.17.1 (27 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
-the code passes 314 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.17.2 (27 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 316 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -41,8 +41,9 @@ pilot: equation (1) with its fixed effects taken out by hand, the Driscoll–Kra
 values, and randomisation inference, S1 shifted by whole days (`ch1runs.analysis.randomisation`). 0.17.0 adds the
 design's power simulation (`power`), on the estimator as a module (`estimation`): power at the smallest effect of
 interest is 100%, so the widening rule leaves the sample as it is. 0.17.1 closes a flaw in the blinding: a gap
-in the data moved with the shocks, and its new place showed the secret number. The rest of chunk 11 and chunk 12 are planned
-in [docs/pipeline.md](docs/pipeline.md).
+in the data moved with the shocks, and its new place showed the secret number; the number was drawn again.
+0.17.2 refuses what the blinding could not move far enough from its own hours. The rest of chunk 11 and chunk 12
+are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -78,7 +79,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 302 offline tests, about a minute, no network (the analysis's 9 skip without its packages)
+make test         # 316 offline tests, a minute or two, no network (the analysis's 23 skip without its packages)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -691,9 +692,11 @@ checksums` and a git tag freeze them (docs/pipeline.md, the freeze).
 * **Blinding.** No command relates withdrawals to shocks. The panel's shocks (D6_shocks) and outcomes
   (D6_outcomes) are separate tables, which only the analysis loader (`ch1runs.analysis.panel`) joins, and no
   check reads both. Until gate G2 the loader moves every shock column by a secret whole number of days (30 to
-  153), drawn once by `ch1runs blind` or notebook 02 and kept in the data folder; its SHA-256 fingerprint is
-  committed (`docs/blinding_fingerprint.txt`) and e-mailed to the supervisors, so that at unblinding anyone can
-  check that it was never drawn again. Unblinding needs the git tag of the registered code, `code-g2`.
+  153), each pool's gaps staying where they are, drawn once by `ch1runs blind` or notebook 02 and kept in the data
+  folder; its SHA-256 fingerprint is committed (`docs/blinding_fingerprint.txt`) and e-mailed to the supervisors,
+  so that at unblinding anyone can check that the number in use was fixed before any result was seen (it was drawn
+  again once, on 27 October 2026, after a flaw in the code had shown the first: docs/decisions.md). Unblinding
+  needs the git tag of the registered code, `code-g2`.
   Confirmatory outcomes stay unexamined until the analysis code is frozen at G2 (a tagged release; nothing is
   registered while the work is under way); the trial uses the pilot window.
 

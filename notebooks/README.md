@@ -47,10 +47,13 @@ The design blinds the shocks until the analysis code is registered (G2). Noteboo
 of days, between 30 and 153; until G2 every shock column is moved forward by it, circularly within the window, so
 no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 October 2026). The rules:
 
-* **Draw once.** Notebook 02's draw cell writes the secret to `<data>/blinding/s1_shift.json` and its fingerprint
-  to `docs/blinding_fingerprint.txt`; running it again draws nothing. The same day, commit
-  `docs/blinding_fingerprint.txt` and e-mail its first line (the fingerprint) to the supervisors. At unblinding
-  the number and its salt are shown, and anyone can check them against the fingerprint.
+* **Draw once.** Notebook 02's draw cell writes the secret to `<data>/blinding/s1_shift.json` and its fingerprint to
+  `docs/blinding_fingerprint.txt`; running it again draws nothing. The same day, commit
+  `docs/blinding_fingerprint.txt` and e-mail its first line (the fingerprint) to the supervisors. At unblinding the
+  number and its salt are shown, and anyone can check them against the fingerprint. A new number replaces it only
+  with a reason (`blinding.draw(settings, redraw=...)`), written beside the fingerprint it replaces: this happened
+  once, on 27 October 2026, after a flaw in the code had shown the first number (docs/decisions.md); the first
+  secret is kept, unopened, in `<data>/blinding/archive/`.
 * **Outcomes beside shocks only through `panel.load_panel`.** Notebook 01 reads them apart: no table or chart with
   both, and no reading one against the other by date to see whether withdrawals follow the shocks.
 * **Don't look for the number.** Don't open `s1_shift.json`, and don't compare the panel's shocks with D6_shocks

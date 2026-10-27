@@ -93,7 +93,7 @@ BY_VALUE = ("adverse_bar", "adverse_bar_move", "timed_share")    # empty in hour
 RECOMPUTED = ("s1_prev24", "vol24")                            # computed again from the moved S1
 
 
-def blind_shocks(sh: pd.DataFrame, days: int) -> pd.DataFrame:
+def blind_shocks(sh: pd.DataFrame, days: int, names: dict | None = None) -> pd.DataFrame:
     """The shocks blinded, pool by pool. The hours that have S1, and every other shock column the pool has at all,
     pass their shocks forward `days` days, counted in those hours, the last wrapping round to the first; every
     column moves with its hour, so that an hour's S1, S2 and depeg stay together. An hour without one of them (no
@@ -101,12 +101,21 @@ def blind_shocks(sh: pd.DataFrame, days: int) -> pd.DataFrame:
     no shock at all. The gaps therefore stay where the data have them, whatever the number: a gap moved with the
     shift would show it (decided on 27 October 2026, after a moved gap had shown it). The 5-minute bar's columns
     are empty in hours without an adverse move, so they move with their hour's S1 and are not asked for. Where a
-    pool has every column in every hour, as most do, this is the circular shift of `shift_circular`. S1's 24-hour
-    sum and the 24-hour volatility are then computed again from the moved S1, as D6_shocks computes them, so that
-    no seam shows where the hours wrap round."""
+    pool has every column in every hour, this is the circular shift of `shift_circular`. Where it has gaps, it
+    wraps round fewer hours than the window has, so the shocks that wrap round come nearer their own hours: in the
+    pilot, whose first week has no shocks, 23 days or more rather than 30. S1's 24-hour sum and the 24-hour
+    volatility are then computed again from the moved S1, as D6_shocks computes them, so that no seam shows where
+    the hours wrap round.
+
+    A pool with shocks in fewer than 174 days of the window (`blinding.MAX_DAYS` + `blinding.CLEAR_DAYS`) is
+    refused: its shocks could wrap round to within three weeks of their own hours, or, below 153 days, to any
+    distance, none included. The rule does not depend on the number, so a refusal says nothing about it; no pool of
+    the classes lending and low utilisation is that short in the pilot or the confirmatory window (decided on 27
+    October 2026). `names` gives the pools' names, by (market, reserve), for the message."""
     cols = [c for c in sh.columns if c not in ("market", "reserve", "hour_utc")]
-    out = []
-    for _, g in sh.groupby(["market", "reserve"], sort=False):
+    least = 24 * (blinding.MAX_DAYS + blinding.CLEAR_DAYS)              # the hours with shocks a pool needs
+    out, short = [], []
+    for key, g in sh.groupby(["market", "reserve"], sort=False):
         g = g.sort_values("hour_utc").reset_index(drop=True)
         vals = g[cols].astype("float64").to_numpy()
         present = ~np.isnan(vals)
@@ -114,6 +123,9 @@ def blind_shocks(sh: pd.DataFrame, days: int) -> pd.DataFrame:
                                      and present[:, cols.index(c)].any()]
         has = present[:, need].all(axis=1)
         idx = np.flatnonzero(has)
+        if 0 < len(idx) < least:
+            short.append((names or {}).get(key, " ".join(key)))
+            continue
         moved = np.full_like(vals, np.nan)
         if len(idx):
             moved[idx] = vals[np.roll(idx, (24 * days) % len(idx))]   # hour idx[i] takes the shocks of idx[i - k]
@@ -132,6 +144,9 @@ def blind_shocks(sh: pd.DataFrame, days: int) -> pd.DataFrame:
         res = g[["market", "reserve", "hour_utc"]].copy()
         res[cols] = moved
         out.append(res)
+    if short:
+        raise ValueError(f"the blind cannot move the shocks of {', '.join(short)} far enough: they have shocks in "
+                         f"fewer than {least // 24} days of the window; leave them out")
     return pd.concat(out, ignore_index=True) if out else sh
 
 
@@ -202,7 +217,8 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
         sh = _read(settings, "derived/D6_shocks", SHOCKS, start, end, keys)
         days = 0 if unblind else blinding.shift_days(settings)
         if days:
-            sh = blind_shocks(sh, days)
+            sh = blind_shocks(sh, days, names={(m, r): p for m, r, p in keys[["market", "reserve", "pool"]]
+                                               .itertuples(index=False)})
         df = df.merge(sh, on=["market", "reserve", "hour_utc"], how="left")
     # the variables of equation (1)
     df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")

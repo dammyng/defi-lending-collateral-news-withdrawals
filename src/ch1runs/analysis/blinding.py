@@ -10,9 +10,15 @@ withdrawals that followed it, so the coefficients come out as noise and nothing 
 before the code is frozen.
 
 * The number is drawn once (`draw`), uniformly among 30 to 153 days: at least 30 so that no episode, which lasts
-  days, overlaps its own withdrawals; at most 153 so that it stays 30 days or more from the true alignment in the
-  pilot window too (183 days, which wraps round). A new number replaces it only with a reason (`redraw=`), which
-  the fingerprint file records beside the fingerprint it replaces.
+  days, overlaps its own withdrawals; at most 153 so that the shocks that wrap round, from the window's end to its
+  start, stay well away from their own hours too. The days are counted in the hours in which a pool has its
+  shocks, so a pool with gaps wraps round fewer hours than the window has: in the pilot, whose first week has no
+  shocks (S1 with the shares of seven days before needs a week of data), 176 days rather than 183, which leaves
+  the shocks that wrap round 23 days or more from their own hours rather than 30. No moved shock comes nearer
+  than 21 days (`CLEAR_DAYS`): the blinded panel refuses a pool with shocks in fewer than 174 days of the window,
+  and randomisation inference a blinded panel in which a pool lacks S1 in more than 9 (27 October 2026). Neither
+  rule depends on the number. A new number replaces it only with a reason (`redraw=`), which the fingerprint file
+  records beside the fingerprint it replaces.
 * It is kept in the data folder (`<data>/blinding/s1_shift.json`), outside the repository, and nothing prints it.
 * Its fingerprint, the SHA-256 of a random salt and the number, goes into the repository
   (`docs/blinding_fingerprint.txt`), to be committed and e-mailed to the supervisors the day it is drawn. At
@@ -33,6 +39,7 @@ import subprocess
 from pathlib import Path
 
 MIN_DAYS, MAX_DAYS = 30, 153
+CLEAR_DAYS = 21          # no moved shock comes nearer its own hour (panel.blind_shocks, randomisation._shifts)
 SECRET = ("blinding", "s1_shift.json")              # in the data folder
 FINGERPRINT = ("docs", "blinding_fingerprint.txt")  # in the repository
 UNBLIND_TAG = "code-g2"
