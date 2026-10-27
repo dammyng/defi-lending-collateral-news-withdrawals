@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0): notebooks, the blinding and the blinded panel |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.16.0): notebooks, the blinding, the blinded panel, the pilot regression |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1328,8 +1328,8 @@ packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart f
 Run on the Mac's data on 26 October 2026 (Python 3.11, the pinned packages): notebook 01 runs in about 20
 seconds, and notebook 02 builds the pilot panel of Aave Core's lending pools (17,568 pool-hours, 17,188 kept;
 the pools enter the sample on 1 April 2024, so the entry rule does not apply to the pilot), its secret drawn in a
-scratch copy of the data folder, not the real one. To come in chunk 11: the pilot regression (03), the power
-simulation (04), the code frozen at G2, then equation (1) once.
+scratch copy of the data folder, not the real one. To come in chunk 11: the pilot regression and the power
+simulation (notebook 03, below), the code frozen at G2, then equation (1) once.
 
 **The robustness outcome and data v2.1 (0.15.0).** Notebook 01 showed that much of what is withdrawn comes back
 within a day (decided on 26 October 2026, (b); docs/decisions.md): D6_outcomes gains `outflow_24h_kept_out`, the
@@ -1355,6 +1355,19 @@ shasum -a 256 ~/ch1-data/CHECKSUMS.sha256 ~/ch1-data/reports/data_report.md
 git tag -a data-v2.1 -m "Data v2.1: D6_outcomes with outflow_24h_kept_out; CHECKSUMS.sha256 <hash>, data_report.md <hash>"
 ```
 
+**The pilot regression (notebook 03, 0.16.0).** Equation (1) on the blinded pilot, written in parts, each
+reviewed before the next. Part 1 takes out the hour and pool-month fixed effects by alternating projections and
+checks the coefficients against dummy variables on one month; part 2 computes the Driscoll–Kraay errors (Bartlett
+kernel, 48 hours) and fixed-b critical values; part 3 is randomisation inference (`analysis/randomisation.py`;
+decided on 27 October 2026): S1 and its 24-hour sum shifted by every whole number of days that leaves them 30 days
+or more from their true alignment, for all pools together and circularly within the window, the estimation run
+again on each, and β's t placed among the results. Run on the Mac's data on 27 October 2026, with S1 blinded, so
+that every coefficient on a shock is noise: 16,508 pool-hours kept; the smallest effect of interest is β = 0.00174
+(0.00145 for the robustness outcome); β's Driscoll–Kraay standard error is 0.00135, so the 95% interval's
+half-width is 1.5 times the smallest effect of interest; the 5% critical values are 1.995 (fixed-b) and 1.87 (the
+123 shifts), and β's spread across the shifts equals its median standard error (0.00146). The notebook runs in
+about 30 seconds. To come: part 4, power.
+
 ## Chunks 11 and 12 (to come)
 
 * **11. Confirmatory analysis.** Begun (above). To come: the pilot with S1 blinded and the power simulation; the
@@ -1367,7 +1380,7 @@ git tag -a data-v2.1 -m "Data v2.1: D6_outcomes with outflow_24h_kept_out; CHECK
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.15.0)
+## Module map (version 0.16.0)
 
 | Module | Role |
 | --- | --- |
@@ -1429,4 +1442,5 @@ git tag -a data-v2.1 -m "Data v2.1: D6_outcomes with outflow_24h_kept_out; CHECK
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
 | `analysis/blinding.py` | The blinding's secret, drawn once, its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
 | `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the variables of equation (1), the exclusions and flags (chunk 11) |
+| `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret; the p-value and the critical value (chunk 11, 0.16.0) |
 | `cli.py` | The `ch1runs` command |

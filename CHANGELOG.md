@@ -3,6 +3,30 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.16.0, 27 Oct 2026
+
+The pilot regression (notebook 03, parts 1 to 3) on the blinded pilot, and randomisation inference.
+
+- `notebooks/03_pilot_regression.ipynb`: equation (1) on Aave Core's lending pools, October 2023 to March 2024,
+  with S1 blinded. Part 1: the hour and pool-month fixed effects taken out by alternating projections
+  (Frisch–Waugh–Lovell), checked against dummy variables on January 2024; the smallest effect of interest and the
+  residual noise, for both outcomes. Part 2: the Driscoll–Kraay errors (Bartlett kernel, 48 hours) beside four
+  others, the standard error by bandwidth, fixed-b critical values by simulation, and the interval's width
+  against the smallest effect of interest. Part 3: randomisation inference.
+- `ch1runs.analysis.randomisation` (decided on 27 October 2026, docs/decisions.md): `shift_s1` moves S1 and its
+  24-hour sum by whole days, for all pools together, circularly within the window, and recomputes the terms with
+  utilisation; `null_statistics` runs a statistic at every shift that leaves S1 30 days or more from its true
+  alignment (D − 59 in a window of D days), using the blinding's secret itself while blinded and returning the
+  values sorted; `p_value` and `critical_value`.
+- `panel.shock_terms`: equation (1)'s shock terms, used by `load_panel` (same panel as before) and after a shift.
+- `tools/simulations/shift_buffer.py`: what leaving out the shifts within 30 days of the observed alignment costs
+  in size and power, on synthetic series.
+- Notebook 03, part 2: the confirmatory window's hours are read from `config/study.yaml` (21,912; the 21,936
+  written by hand was a day too many; the critical value is unchanged).
+- On the Mac's data, blinded: the notebook runs in about 30 seconds; the 123 shifts' 5% critical value is 1.87,
+  against 1.995 fixed-b, and β's spread across them equals its median Driscoll–Kraay standard error (0.00146).
+- Docs: decisions.md (the shifts), pipeline.md, the notebooks' README, the README. 305 tests.
+
 ## 0.15.0, 26 Oct 2026
 
 A robustness outcome, decided on 26 October ((b)) after notebook 01 showed that much of what is withdrawn comes back

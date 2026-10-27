@@ -73,6 +73,19 @@ def shift_circular(hours: pd.Series, start: pd.Timestamp, end: pd.Timestamp, day
     return start + offset % (end - start)
 
 
+def shock_terms(df: pd.DataFrame) -> pd.DataFrame:
+    """Equation (1)'s shock terms from the panel's columns, in place: S1 in per cent (`s`), utilisation in units of
+    10 percentage points (`u10`), and the products with it of S1, S2 and S1's 24-hour sum. Run again whenever a
+    shock column moves (randomisation.py)."""
+    df["s"] = df["s1"]
+    df["u10"] = 10 * df["utilisation"]
+    df["s_u"] = df["s"] * df["u10"]
+    df["s2_u"] = df["s2"] * df["u10"]
+    df["s_prev24"] = df["s1_prev24"]
+    df["s_prev24_u"] = df["s_prev24"] * df["u10"]
+    return df
+
+
 def within_24h_after(flag: pd.Series, hours: pd.Series, pools: pd.Series) -> pd.Series:
     """True from each flagged hour to 24 hours after it, pool by pool (the hours t-24 to t)."""
     out = np.zeros(len(flag), dtype=bool)
@@ -131,12 +144,7 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")
     df = df.sort_values(["pool", "hour_utc"]).reset_index(drop=True)
     df["y"] = df[outcome or f"outflow_{horizon}h"]
-    df["s"] = df["s1"]
-    df["u10"] = 10 * df["utilisation"]
-    df["s_u"] = df["s"] * df["u10"]
-    df["s2_u"] = df["s2"] * df["u10"]
-    df["s_prev24"] = df["s1_prev24"]
-    df["s_prev24_u"] = df["s_prev24"] * df["u10"]
+    shock_terms(df)
     df["log_balance"] = np.log(df["balance"].where(df["balance"] > 0))
     df["stablecoin"] = df.groupby("pool")["own_depeg"].transform(lambda x: x.notna().any())
     df["pool_month"] = df["pool"] + " " + df["hour_utc"].dt.strftime("%Y-%m")
