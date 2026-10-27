@@ -8,7 +8,8 @@ most charts have the table they are drawn from just above them. The charts are s
 | --- | --- | --- |
 | `01_explore.ipynb` | Looks at the frozen data (data v2.0): the pools, utilisation, spare cash, rates, who supplies, the flows, who withdraws, the outcome, the shocks, the episodes, where withdrawn money goes, the wallets | Reads the outcomes and the shocks separately and never joins them |
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
-| `03` onwards (to come) | The pilot regression (fixed effects, Driscoll–Kraay errors, randomisation inference), power, then equation (1) | Blinded until G2 |
+| `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); then the Driscoll–Kraay errors, randomisation inference and power | Blinded |
+| `04` onwards (to come) | Equation (1) on the confirmatory window, once the code is frozen at G2 | Blinded until G2 |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
 Parquet files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the
