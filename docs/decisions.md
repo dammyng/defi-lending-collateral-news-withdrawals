@@ -596,10 +596,39 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   days of 913 (the top 20 days give 22%; notebook 03, section 20), and at a 48-hour bandwidth the correction is
   small (1.971 against 1.96). To reword the reason in the design before registering; the critical values cost
   little and can stay.
-* **What moves the USDS pools' utilisation (before G2).** With the realised regressors, Core USDS and Prime USDS carry
-  65% of β's precision (46% and 19%): their utilisation moves far more than the other pools'. To look at what moves
-  it (Sky's allocations, perhaps) and whether β is also to be reported without them; without them the power at the
-  smallest effect of interest stays 99% (minimum detectable effect 0.52 times it, from the pilot's noise).
+* **What moves the USDS pools' utilisation, and which sample is primary (before G2).** With the realised regressors,
+  Core USDS and Prime USDS carry 65% of β's precision (46% and 19%): their utilisation moves far more than the other
+  pools'. To look at what moves it (Sky's allocations, perhaps) and whether β is also to be reported without them;
+  without them the power at the smallest effect of interest stays 99% (minimum detectable effect 0.52 times it, from
+  the pilot's noise), and 83% (0.94 times) with each pool's noise at the spread of its own outcome in the
+  confirmatory window. Both pools fall below the design's line of 100 suppliers of their own, with Core USDe (Prime
+  USDS has a median of nine pure suppliers once it has entered). Without those three, power is 95% (0.78 times) from
+  the pilot's noise and 91% (0.86 times) at the confirmatory spread, β's precision then spread over the five pools
+  that remain (30% at most); the widened sample without its four such pools (Spark PYUSD too, which carries 63% of
+  the precision once the USDS pools are out) gives 100% and 99% (0.55 and 0.63 times). The pools whose utilisation
+  swings most are those with the fewest suppliers of their own. To decide which sample is primary and which a
+  registered robustness check (500 draws each, 27 October 2026, `power.Simulation`: no outcome beside a shock).
+* **The scope of A6's exclusion (before G2).** The design's A6 excludes freezes, pauses and cap changes, each "from
+  its start to 24 hours after it ends". The panel (`excluded`, 0.14.0) leaves out the 24 hours after any change to
+  the pool's configuration that R18 records, by any caller: interest-rate curves (some 460 of the 601 actions on
+  Aave v3's lending pools in the confirmatory window touch one), LTVs and liquidation parameters, the risk oracle's
+  automatic updates (230, 194 of them on Prime WETH) and the rest. Over the confirmatory window it removes 8.8% of
+  those pools' hours, against 2.4% under A6 as written, and 26% of Prime WETH's, against 0.9%. The decision of 24
+  October on paused hours (above) says, besides, that freezes are not left out, which A6 and the panel both do (a
+  difference of under 0.2% of the hours). For the wider rule: a change to the rate curve can move rates and
+  utilisation within hours. Against it: risk stewards and the risk oracle act when markets move, so the hours they
+  remove may be those after the shocks; how much of β's precision the wider rule removes can be measured without
+  outcomes, inside `power.Simulation`. To decide which rule is primary and which a robustness check, and to correct
+  the row of 24 October.
+* **The uncovered-loss covariate in equation (1) (before G2).** Decided on 24 October (row 5, to be confirmed with
+  the supervisors) but not yet among equation (1)'s terms (`estimation.EQ1`). It is zero in every pilot hour (the
+  first deficit in an Aave v3 lending pool is recorded on 26 February 2025), so with it the estimator stops on the
+  pilot with a singular matrix (tried on 27 October): the registered code needs a rule for a term with no variation
+  (left out, and said so), tested on synthetic data. In the confirmatory window it is dust (at most 0.003% of
+  supply) in every Aave v3 lending pool but Core WETH, where it is about 2.6% to 2.8% from 18:00 UTC on 6 May 2026
+  to the end; nearly constant within each pool-month, it is mostly absorbed by the pool-month fixed effects. The
+  robustness check of the same row, which leaves out the pool-hours above 0.5% (Core WETH's 3,533, from 6 May), says
+  more than the covariate can.
 * **Aave's WETH deficit after the window (before G2).** The deficit of 52,964 WETH that Aave Core recorded on
   6 May 2026 is uncovered on 30 September (above, 24 October, row 5). Whether and when it was covered after
   the window (by Umbrella, the treasury or a restitution) is to be read on Aave's governance forum: it bears on
@@ -648,11 +677,14 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   data or work derived from it ([terms](https://www.coinbase.com/legal/market_data)). Both are to be read again
   at the deposit, and Coinbase asked for its consent then. The code rebuilds R10 from the sources, and the
   manifests record each Binance file's SHA-256.
-* **Hours of cover where most hours have no withdrawal (before G2).** The design's hours of cover divide spare cash by the
-  median hourly withdrawal of the 90 days before. Where fewer than half of those hours have a withdrawal the median
-  is zero and the variable is empty: in November 2023 (the trial), in every hour of 23 of Aave Core's 25 pools,
-  all but USDC and WETH (DAI and USDT among them). The mean hourly withdrawal, or the median of the hours with
-  one, would define it everywhere; to decide before the moderators are used (G2).
+* **Hours of cover where most hours have no withdrawal (before G2).** The design's hours of cover divide spare cash
+  by the median hourly withdrawal of the 90 days before. Where fewer than half of those hours have a withdrawal the
+  median is zero and the variable is empty: in November 2023 (the trial), in every hour of 23 of Aave Core's 25
+  pools, all but USDC and WETH (DAI and USDT among them). Over the confirmatory window, after each pool enters, it
+  is empty in every hour of Core DAI, Prime USDS, Comet WETH and Spark PYUSD, and in 53% to 92% of the hours of Core
+  USDS, Core USDe, Prime WETH, Comet USDC and Spark WETH; only Core USDC, Core USDT and Core WETH have it throughout
+  (D6_state, 27 October). The mean hourly withdrawal, or the median of the hours with one, would define it
+  everywhere; to decide before the moderators are used (G2).
 * **Licence for the data.** CC BY 4.0 is suggested for the deposited data and documentation; to confirm
   with the supervisors and the university's research data policy. Binance's data come under CC BY-NC-SA 4.0,
   whose share-alike terms would reach the tables built from them (exchange prices, above).

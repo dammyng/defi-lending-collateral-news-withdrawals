@@ -1,10 +1,12 @@
 # Notebooks (chunk 11)
 
-The analysis, as notebooks to run and read in VS Code. Each cell does one job, named in its first line, and
-most charts have the table they are drawn from just above them. Every code cell opens with a docstring: what it does
-and why, what its output shows and what a good or a worrying result would look like, the choices made for it (with
-where they are recorded), and references. The charts are static (matplotlib); a
-**settings** cell near the top of each notebook picks what they show, so change it and run the cells again.
+The analysis, as notebooks to run and read in VS Code. Each notebook opens with a short reader's guide: what it is
+for, how to read it, the checks that matter, what it leaves open, and a few questions to test yourself on. Each cell
+does one job, named in its first line, and most charts have the table they are drawn from just above them. Every
+code cell opens with a docstring: what it does and why, what its output shows and what a good or a worrying result
+would look like, the choices made for it (with where they are recorded), and references. The charts are static
+(matplotlib); a **settings** cell near the top of each notebook picks what they show, so change it and run the cells
+again.
 
 | Notebook | What it does | The blinding |
 | --- | --- | --- |
