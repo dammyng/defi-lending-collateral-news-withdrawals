@@ -13,10 +13,22 @@ pytest.importorskip("duckdb")
 import numpy as np  # noqa: E402
 import pyarrow as pa  # noqa: E402
 
-from ch1runs.analysis import blinding, confirmatory, data, estimation, panel, power, randomisation, style  # noqa: E402
+from ch1runs.analysis import (  # noqa: E402
+    blinding,
+    confirmatory,
+    data,
+    elsewhere,
+    estimation,
+    falsification,
+    panel,
+    power,
+    randomisation,
+    style,
+)
 
 USDC, WETH = "0x" + "a0" * 20, "0x" + "c0" * 20
-WBTC, LINK = "0x" + "b0" * 20, "0x" + "d0" * 20
+WBTC, LINK, STETH = "0x" + "b0" * 20, "0x" + "d0" * 20, "0x" + "e0" * 20
+HOUR = pd.Timedelta(hours=1)
 START, END = pd.Timestamp("2023-10-01", tz="UTC"), pd.Timestamp("2024-04-01", tz="UTC")
 HOURS = int((END - START) / pd.Timedelta(hours=1))
 DAYS = HOURS // 24                                 # 183
@@ -40,7 +52,10 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     hours in which its S1 with the shares of seven days before is empty (S1 not). `low`: two more pools, Core WBTC
     and Core LINK, of the class low utilisation; `noisy`: each pool's utilisation (about 0.5, or 0.05 in the
     low-utilisation pools), S1 (the hours times the pool's own factor) and outflow (with noise of its own) move
-    apart, so that equation (1) can be estimated. In every pool utilisation is above 99% in one hour."""
+    apart, so that equation (1) can be estimated, and so do the favourable move, the supply rate and the rate gap.
+    In every pool utilisation is above 99% in one hour. The groups pure (with its variants without the bots' wallets
+    and without contracts, equal to it) and levered; Sky's savings rates as in the pilot (no SSR yet), the DSR
+    raised on day 100."""
     spec = [(USDC, "USDC", "lending", START), (WETH, "WETH", "lending", START + pd.Timedelta(days=31))]
     if low:
         spec += [(WBTC, "WBTC", "low utilisation", START), (LINK, "LINK", "low utilisation", START)]
@@ -58,11 +73,17 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     state = base[(base["hour_utc"] >= START) & ((base["reserve"] != WETH) | (base["n"] >= listed))].copy()
     for c in panel.STATE:
         state[c] = 0.0
+    state["ssr"], state["dsr"] = np.nan, np.where(state["n"] >= 100 * 24, 0.08, 0.05)
+    state["price_usd"] = np.where(state["reserve"] == WETH, 3000.0, 1.0)
+    state["pure_balance"], state["pure_no_bots_balance"], state["pure_direct_balance"] = 100.0, 99.0, 90.0
     state["utilisation"] = 0.5 + 0.495 * (state["n"] == 7)              # one hour above 99%
     if noisy:
         level, swing = np.where(state["low"], 0.05, 0.5), np.where(state["low"], 0.02, 0.1)
         state["utilisation"] = level + swing * np.sin(state["n"] / 37 + state["k"])
         state.loc[state["n"] == 7, "utilisation"] = 0.995
+        state["supply_rate"] = 0.02 + 0.04 * state["utilisation"] ** 2
+        state["rate_gap"] = 0.005 * np.cos(state["n"] / 53 + state["k"])
+    state["rival_supply_rate"] = state["supply_rate"] + state["rate_gap"]
     for c in ("frozen_any", "paused_any", "governance_action"):
         state[c] = False
     state.loc[(state["reserve"] == USDC) & (state["hour_utc"] == GOV), "governance_action"] = True
@@ -70,15 +91,17 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     _write(store, "derived/D6_state", state.drop(columns=["n", "k", "low"]))
     out = []
     rng = np.random.default_rng(7)
-    for group in ("pure", "levered"):
+    for group in ("pure", "levered", "pure_no_bots", "pure_direct"):
         o = base.copy()
         o["group"] = group
         for c in panel.OUTCOMES:
             o[c] = 0.0
         o["balance"] = 100.0
         o["outflow_24h"] = o["n"] / 1000 + (0.5 if group == "levered" else 0.0)
-        if noisy:
+        if noisy and group in ("pure", "levered"):
             o["outflow_24h"] += 0.01 * rng.standard_normal(len(o))
+        elif noisy:
+            o["outflow_24h"] = out[0]["outflow_24h"].to_numpy()             # as pure
         o["outflow_168h"] = o["n"] / 2000
         o["outflow_24h_kept_out"] = o["n"] / 4000
         out.append(o)
@@ -90,6 +113,7 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     shocks["s1"] = ((shocks["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(float)
     if noisy:
         shocks["s1"] *= 1 + 0.5 * state["k"].to_numpy()
+        shocks["favourable"] = (state["n"].to_numpy() * 7 % 13) * (1 + 0.3 * state["k"].to_numpy())
     shocks["own_depeg"] = [0.001 if r == USDC else float("nan") for r in shocks["reserve"]]
     unpriced = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in gap])
     no_w7 = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in w7_gap])
@@ -430,6 +454,9 @@ def test_a_regressor_with_no_variation_left_is_left_out_and_named():
     assert np.isclose(se, np.sqrt(V[0, 0] + 9 * V[1, 1] + 6 * V[0, 1]))
     with pytest.raises(ValueError, match="no coefficient for zero"):
         res.combination({"zero": 1.0})
+    one = f[f["pool"] == f["pool"].iloc[0]]                             # one pool: the hour effects take all of it
+    with pytest.raises(ValueError, match="no regressor has variation left"):
+        estimation.fit(one, ["x1", "x2"], bandwidth=5)
 
 
 def test_the_fixed_b_critical_values():
@@ -522,6 +549,219 @@ def test_the_registered_test_runs_on_the_pilot_and_waits_for_g2(settings, store,
         confirmatory.run(settings, "confirmatory")
     monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
     confirmatory.check_window(settings, "confirmatory")                            # after G2: allowed
+
+
+def _returns_of(n):
+    """The market returns of the world of collateral (`_collateral`) in hours n of the window: Core USDC's own asset
+    has none in hour 50, and LINK none in hours 300 to 305."""
+    r = {USDC: 0.0001 * np.sin(n / 3), WETH: 0.001 * np.sin(n / 5), STETH: 0.001 * np.sin(n / 5) + 0.0002,
+         WBTC: 0.002 * np.sin(n / 7), LINK: 0.003 * np.cos(n / 11)}
+    r[USDC] = np.where(n == 50, np.nan, r[USDC])
+    r[LINK] = np.where((n >= 300) & (n < 306), np.nan, r[LINK])
+    return r
+
+
+def _placebo_of(n, reserve=USDC):
+    """The placebo of collateral elsewhere, by hand. Core USDC's: until day 120 its basket is WBTC (backing 0.5% of
+    its debt, and 50 of the market's other pools') and LINK (0.3% of it, and 4 elsewhere), weighted 50 and 4; then
+    WBTC backs 2% of it and LINK is left alone. Core WETH's: LINK alone (0.4% of its debt, and 3 elsewhere). Where
+    LINK has no return it is more than 5% of the basket, and where the pool's own asset has none there is nothing
+    to measure against: 0."""
+    r = _returns_of(n)
+    if reserve == WETH:
+        x = r[LINK] - r[WETH]
+    else:
+        early = 50 / 54 * (r[WBTC] - r[USDC]) + 4 / 54 * (r[LINK] - r[USDC])
+        x = np.where(n < 120 * 24, early, r[LINK] - r[USDC])
+    return np.nan_to_num(100 * np.maximum(0.0, -x), nan=0.0)
+
+
+def _collateral(store):
+    """D4 and D5 for the placebo of collateral elsewhere: Core USDC's debt (1,000) backed by WETH (900), stETH (50),
+    WBTC (5; 20 from day 120), LINK (3) and nothing (42); Core WETH's by USDC (600), stETH (300), WBTC (50), LINK
+    (4) and nothing (46)."""
+    days = pd.date_range(START, END, freq="D", inclusive="left")
+    rows = []
+    for i, d in enumerate(days):
+        wbtc = 20.0 if i >= 120 else 5.0
+        for reserve, coll, usd in ((USDC, WETH, 900.0), (USDC, STETH, 50.0), (USDC, WBTC, wbtc), (USDC, LINK, 3.0),
+                                   (USDC, "", 42.0), (WETH, USDC, 600.0), (WETH, STETH, 300.0), (WETH, WBTC, 50.0),
+                                   (WETH, LINK, 4.0), (WETH, "", 46.0)):
+            rows.append(("aave_core", reserve, coll, d.date(), usd, usd / 1000))
+    d4 = pd.DataFrame(rows, columns=["market", "reserve", "collateral", "day", "backed_usd", "share"])
+    for mo, part in d4.groupby(pd.to_datetime(d4["day"]).dt.strftime("%Y-%m")):
+        store.write(pa.Table.from_pandas(part.reset_index(drop=True), preserve_index=False),
+                    store.partition("derived/D4_exposure_daily", market="aave_core", month=mo),
+                    name="D4_exposure_daily")
+    n = np.arange(HOURS)
+    d5 = pd.concat([pd.DataFrame({"asset": a, "hour_utc": START + n * HOUR, "log_return": v})
+                    for a, v in _returns_of(n).items()], ignore_index=True)
+    for mo, part in d5.groupby(d5["hour_utc"].dt.strftime("%Y-%m")):
+        store.write(pa.Table.from_pandas(part.reset_index(drop=True), preserve_index=False),
+                    store.partition("derived/D5_asset_hour_returns", month=mo), name="D5_asset_hour_returns")
+
+
+def _destinations_world(store, extra=48):
+    """D6_destinations for Core USDC, to 48 hours past the window's end: in hour n the pure suppliers' withdrawals
+    send n mod 5 tokens to another lending venue, 1 to an exchange and 2 stay held, except every seventh hour, which
+    has none; the levered wallets' send 100 to lending."""
+    n = np.arange(-8 * 24, HOURS + extra)
+    n = n[n % 7 != 0]
+    rows = []
+    for group in ("pure", "levered"):
+        f = pd.DataFrame({"market": "aave_core", "reserve": USDC, "hour_utc": START + n * HOUR, "group": group})
+        for c in panel.DESTINATIONS:
+            f[c] = 0.0
+        if group == "pure":
+            f["lending"], f["exchange"], f["held"] = (n % 5).astype(float), 1.0, 2.0
+        else:
+            f["lending"] = 100.0
+        f["withdrawn"] = f[list(panel.DESTINATIONS)].sum(axis=1)
+        f["windows_cut_short"], f["withdrawals"] = 0.0, 1
+        rows.append(f)
+    _write(store, "derived/D6_destinations", pd.concat(rows, ignore_index=True))
+
+
+def test_the_placebo_of_collateral_elsewhere(settings, store):
+    """The basket (collateral of the market backing less than 1% of the pool's debt, the pool's own asset left out,
+    weighted by what it backs in the market's other pools) and the placebo, against the hand-made values."""
+    _world(store)
+    _collateral(store)
+    keys = pd.DataFrame({"market": "aave_core", "reserve": [USDC, WETH]})
+    b = elsewhere.baskets(settings, START, END, keys)
+    day, usdc_rows = pd.to_datetime(b["day"]), b["reserve"] == USDC
+    first = b[(day == pd.Timestamp(START.date())) & usdc_rows].set_index("asset")
+    assert set(b["reserve"]) == {USDC, WETH} and set(first.index) == {WBTC, LINK}
+    assert np.isclose(first.loc[WBTC, "weight"], 50 / 54) and np.isclose(first.loc[LINK, "weight"], 4 / 54)
+    assert np.isclose(first["basket_share"], 54 / 354).all()          # of what the other pools are backed by
+    late = b[(day == pd.Timestamp((START + pd.Timedelta(days=150)).date())) & usdc_rows]
+    assert late["asset"].tolist() == [LINK] and np.isclose(late["weight"], 1.0).all()
+    weth = b[(day == pd.Timestamp(START.date())) & ~usdc_rows]        # LINK backs 3 of the other pools' debt
+    assert weth["asset"].tolist() == [LINK] and np.isclose(weth["basket_share"], 3 / 58).all()
+    x = elsewhere.collateral_elsewhere(settings, START, END, keys)
+    n = np.arange(HOURS)
+    usdc = x[x["reserve"] == USDC].reset_index(drop=True)
+    assert len(usdc) == HOURS and np.allclose(usdc["s1_elsewhere"], _placebo_of(n))
+    assert usdc.loc[[50, 300], "s1_elsewhere"].eq(0).all() and (usdc["s1_elsewhere"] > 0).mean() > 0.3
+    w = x[x["reserve"] == WETH].reset_index(drop=True)
+    assert np.allclose(w["s1_elsewhere"], _placebo_of(n, WETH)) and w.loc[300, "s1_elsewhere"] == 0
+    assert x["s1_elsewhere"].notna().all()
+
+
+def test_the_placebo_of_collateral_elsewhere_moves_with_s1(settings, store, monkeypatch):
+    """Joined to the shocks before the blinding, the placebo moves with S1, hour by hour; blinded, its only gaps are
+    S1's, where the data have them; unblinded, it is the placebo."""
+    _world(store, gap=range(2000, 2030))
+    _collateral(store)
+    blinding.draw(settings)
+    days = blinding.shift_days(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending", elsewhere=True)
+    assert df.attrs["elsewhere"] and not df.attrs["destinations"]
+    usdc = df[df["pool"] == "Core USDC"].reset_index(drop=True)
+    source = (np.arange(HOURS) - 24 * days) % HOURS                     # the hour whose shocks each hour holds
+    assert (usdc["s"] == source).all() and np.allclose(usdc["s1_elsewhere"], _placebo_of(source))
+    assert (df["s1_elsewhere"].isna() == df["s"].isna()).all() and df["s"].isna().sum() == 30
+    monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
+    truth = panel.load_panel(settings, window="pilot", pools="lending", elsewhere=True, unblind=True)
+    t = truth[truth["pool"] == "Core USDC"]
+    assert np.allclose(t["s1_elsewhere"], _placebo_of(np.arange(HOURS))) and truth["s1_elsewhere"].notna().all()
+
+
+def test_the_destinations_of_the_next_24_hours(settings, store):
+    """Each destination is the group's withdrawals there in hours t+1 to t+24, read past the window's end, as a
+    share of its balance at t; a pool without any has none; the group is the one asked for."""
+    _world(store)
+    _destinations_world(store)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending", destinations=True)
+    assert df.attrs["destinations"]
+    usdc = df[df["pool"] == "Core USDC"].reset_index(drop=True)
+    ahead = np.arange(HOURS)[:, None] + np.arange(1, 25)[None, :]       # hours t+1 .. t+24
+    some = ahead % 7 != 0
+    assert np.allclose(usdc["dest_lending"], (some * (ahead % 5)).sum(axis=1) / 100)
+    assert np.allclose(usdc["dest_exchange"], some.sum(axis=1) / 100)
+    assert np.allclose(usdc["dest_held"], 2 * some.sum(axis=1) / 100)
+    assert (usdc[["dest_swap", "dest_same_pool", "dest_unidentified", "dest_unobserved"]] == 0).all().all()
+    assert (df.loc[df["pool"] == "Core WETH", [f"dest_{c}" for c in panel.DESTINATIONS]] == 0).all().all()
+    levered = panel.load_panel(settings, window="pilot", pools=["Core USDC"], group="levered", destinations=True)
+    assert np.allclose(levered["dest_lending"], some.sum(axis=1)) and (levered["dest_exchange"] == 0).all()
+    with pytest.raises(ValueError, match="destinations=True"):
+        falsification.destinations(panel.load_panel(settings, window="pilot", pools="lending"))
+
+
+def test_utilisation_30_days_earlier_and_the_rate_gaps(settings, store):
+    """U30 is the pool's utilisation 720 hours before (none in the state's first 30 days); the rate gaps are in
+    percentage points, the gap to Sky's savings rate only in stablecoin pools; so are the outside rates of the
+    check, which leave the pool's own rate out."""
+    _world(store, noisy=True)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    u = df.merge(falsification.utilisation_before(settings, df), on=falsification.KEYS, how="left")
+    usdc = u[u["pool"] == "Core USDC"].set_index("hour_utc")
+    t = START + pd.Timedelta(days=40, hours=5)
+    assert usdc.loc[t, "utilisation_before"] == usdc.loc[t - pd.Timedelta(days=30), "utilisation"]
+    assert usdc["utilisation_before"].isna().sum() == 30 * 24 and usdc.loc[START + pd.Timedelta(days=30):,
+                                                                           "utilisation_before"].notna().all()
+    g = falsification.rate_gaps(settings, df)
+    usdc, weth = g[g["pool"] == "Core USDC"], g[g["pool"] == "Core WETH"]
+    dsr = np.where(usdc["hour_utc"] >= START + pd.Timedelta(days=100), 0.08, 0.05)
+    assert np.allclose(usdc["sky_gap"], 100 * (dsr - usdc["supply_rate"])) and (weth["sky_gap"] == 0).all()
+    assert np.allclose(g["gap"], 100 * g["rate_gap"]) and np.allclose(g["sky_gap_s"], g["sky_gap"] * g["s"])
+    share = falsification.explained_by_utilisation(g.assign(curve=g["u10"] ** 2 - 3 * g["u10"]), "curve")
+    assert np.allclose(share, 1.0)                                       # a function of utilisation alone
+    before = g[g["hour_utc"] < START + pd.Timedelta(days=90)]            # before the DSR's step
+    share = falsification.explained_by_utilisation(before, "sky_gap")
+    assert np.isclose(share["Core USDC"], 1.0) and np.isnan(share["Core WETH"])  # the supply rate: 0.02 + 0.04 U^2
+    assert falsification.explained_by_utilisation(g, "sky_gap")["Core USDC"] < 0.5   # the step is not utilisation's
+    o = falsification.outside_rates(settings, df)
+    usdc, weth = o[o["pool"] == "Core USDC"], o[o["pool"] == "Core WETH"]
+    dsr = np.where(usdc["hour_utc"] >= START + pd.Timedelta(days=100), 0.08, 0.05)
+    assert np.allclose(o["rival"], 100 * (o["supply_rate"] + o["rate_gap"]))     # the rivals' best rate
+    assert np.allclose(usdc["sky"], 100 * dsr) and (weth["sky"] == 0).all()
+    assert np.allclose(o["rival_s"], o["rival"] * o["s"]) and np.allclose(o["sky_s"], o["sky"] * o["s"])
+
+
+def test_the_falsification_tests_run_on_the_pilot_and_wait_for_g2(settings, store, monkeypatch):
+    """Every test on the noisy world: each statistic estimated, the betas of the destinations adding up, beta for
+    each group; the confirmatory window waits for the tag of G2."""
+    _world(store, noisy=True)
+    _collateral(store)
+    _destinations_world(store)
+    blinding.draw(settings)
+    r = falsification.run(settings, "pilot")
+    s = r["summary"]
+    assert list(s.index) == ["good news", "utilisation 30 days earlier", "collateral elsewhere, non-stablecoin pools",
+                             "collateral elsewhere, all pools", "yield-chasing", "yield-chasing, outside rates (check)"]
+    assert s["term"].tolist() == ["f_u", "s_u_before", "s_else_u", "s_else_u", "s_u", "s_u"]
+    assert np.isfinite(s[["coefficient", "se", "lower", "upper"]].astype(float)).all().all()
+    assert s.loc["utilisation 30 days earlier", "pool-hours"] < s.loc["good news", "pool-hours"]   # no U30 at first
+    main, every, yc, check = r["tests"][2:]
+    p = panel.load_panel(settings, window="pilot", pools="lending", elsewhere=True)
+    hand = p.assign(s_else=p["s1_elsewhere"].where(~p["stablecoin"], 0.0))       # the placebo in WETH only
+    hand["s_else_u"] = hand["s_else"] * hand["u10"]
+    assert np.isclose(main.row["coefficient"],
+                      falsification.with_terms(hand, ["s_else", "s_else_u"])[2].loc["s_else_u", "coefficient"])
+    assert not np.isclose(main.row["coefficient"], every.row["coefficient"])
+    assert list(yc.terms.index[:2]) == ["s_u", "s_u without the gaps"] and yc.terms.notna().all().all()
+    assert list(check.terms.index[:2]) == ["s_u", "s_u without the outside rates"]
+    d = r["destinations"]
+    seven = [c.replace("_", " ") for c in panel.DESTINATIONS]
+    assert np.isclose(d.loc[seven, "coefficient"].sum(), d.loc["all", "coefficient"])
+    assert np.isclose(d.loc[["exchange", "held"], "coefficient"].sum(), d.loc["out of lending", "coefficient"])
+    assert np.isclose(d.loc["out of lending less lending", "coefficient"],
+                      d.loc["out of lending", "coefficient"] - d.loc["lending", "coefficient"])
+    assert d.loc["lending", "read as"] == "the rival" and d.loc["swap", "read as"] == "not read"
+    assert d["pool-hours"].nunique() == 1
+    g = r["groups"]
+    assert list(g.index) == ["pure", "pure_no_bots", "pure_direct"]
+    assert np.isclose(g.loc["pure", "coefficient"], g.loc["pure_no_bots", "coefficient"])   # the same wallets here
+    assert np.isclose(d.loc["all", "share of the withdrawals"], 1.0)
+    shares = falsification.left_out(settings, "pilot", ["aave_core"])
+    assert list(shares.index) == ["Core USDC", "Core WETH", "all"]
+    assert np.allclose(shares["the bots' wallets"], 0.01) and np.allclose(shares["vaults and other contracts"], 0.1)
+    assert r["not run"] == falsification.NOT_RUN
+    with pytest.raises(PermissionError, match="waits for gate G2"):
+        falsification.run(settings, "confirmatory")
 
 
 def _simulation(rng):

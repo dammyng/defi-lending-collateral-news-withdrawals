@@ -159,6 +159,8 @@ def fit(est: pd.DataFrame, columns=EQ1, y: str = "y", bandwidth: int = BANDWIDTH
     Z = P(est[[y, *columns]].to_numpy(dtype=float))
     yd, X = Z[:, 0], Z[:, 1:]
     keep = independent(X, est[columns].to_numpy(dtype=float))
+    if not keep.any():                      # one pool alone under the hour effects, for instance
+        raise ValueError("no regressor has variation left once the fixed effects are out")
     used = [c for c, k in zip(columns, keep, strict=True) if k]
     X = X[:, keep]
     b, *_ = np.linalg.lstsq(X, yd, rcond=None)
@@ -167,7 +169,9 @@ def fit(est: pd.DataFrame, columns=EQ1, y: str = "y", bandwidth: int = BANDWIDTH
     h = scores_by_hour(X, e, est["hour_utc"])
     V = A @ long_run(h, bandwidth) @ A
     se = np.sqrt(np.diag(V))
-    table = pd.DataFrame({"coefficient": b, "se": se, "t": b / se}, index=used).reindex(columns)
+    with np.errstate(divide="ignore", invalid="ignore"):          # an outcome that never moves: no t
+        t = b / se
+    table = pd.DataFrame({"coefficient": b, "se": se, "t": t}, index=used).reindex(columns)
     return Fit(table, e, len(est) - len(used) - P.fixed_effects, pd.DataFrame(V, index=used, columns=used),
                tuple(c for c in columns if c not in used), h.shape[0])
 

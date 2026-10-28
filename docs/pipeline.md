@@ -1400,6 +1400,22 @@ out and named. Rehearsed on the Mac's data on 27 October 2026: about 35 seconds,
 is the binding condition: on the confirmatory window, with the pilot's noise, its two one-sided tests succeed 80%
 of the time if the response is exactly zero (section 7), an open question before G2.
 
+**The falsification tests (notebook 04, part 2, 0.19.0).** The design's table of falsification tests
+(`analysis/falsification.py`), each reported beside the decision rule, which reads none of them: equation (1) with
+the favourable move and its product with utilisation added (good news); with utilisation 30 days earlier and its
+product with S1 (a lasting trait); with the placebo of collateral elsewhere and its product with utilisation
+(`analysis/elsewhere.py`: the market's collateral that backs less than 1% of the pool's debt, decided with the
+author; it joins the shocks before the blinding moves them); with the rate gaps to the other two protocols and to
+Sky's savings rate, each also × S1 (β beside β without them); β without the bots' wallets and without contracts;
+and β for each destination of the next 24 hours' withdrawals (D6_destinations). SparkLend's DAI and USDS and H1-S
+are not run. Rehearsed on the Mac's data on 27 October 2026, blinded: the notebook runs in about 50 seconds. Three
+readings were decided with the author on 28 October (docs/decisions.md): the placebo, which moves with S1 in the
+stablecoin pools (correlation 0.61 to 0.84; 0.30 in WETH), is read on the WETH pools; yield-chasing is read on a
+check with the outside rates themselves, since the registered gaps hold the pool's own rate, which moves with
+utilisation; and the destinations are read as out of lending (exchanges and held) less another lending venue, 42%
+of the withdrawals going to unidentified addresses. The bots' wallets hold 0.01% of the pilot's pure balance and
+3.0% of the confirmatory window's.
+
 ## Chunks 11 and 12 (to come)
 
 * **11. Confirmatory analysis.** Begun (above). To come: the pilot with S1 blinded and the power simulation; the
@@ -1412,7 +1428,7 @@ of the time if the response is exactly zero (section 7), an open question before
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.18.0)
+## Module map (version 0.19.0)
 
 | Module | Role |
 | --- | --- |
@@ -1473,9 +1489,11 @@ of the time if the response is exactly zero (section 7), an open question before
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
 | `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
-| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place, a pool too short for it refused (`blind_shocks`), the variables of equation (1), the exclusions and flags (chunk 11) |
+| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place, a pool too short for it refused (`blind_shocks`), the variables of equation (1), the exclusions and flags; the placebo of collateral elsewhere, joined to the shocks before the blinding moves them, and the destinations of the next 24 hours' withdrawals (chunk 11; 0.19.0) |
 | `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret, and refused on a blinded panel whose pools lack S1 for more than 9 days (0.17.2); the p-value and the critical value (chunk 11, 0.16.0) |
 | `analysis/estimation.py` | Equation (1)'s estimator: the sample rule (A5's hours above 99% left out, 0.18.0), the fixed effects taken out exactly, least squares, Driscoll–Kraay errors and their covariance, regressors with no variation left out and named, fixed-b critical values; the code to be registered at G2 (chunk 11, 0.17.0) |
 | `analysis/confirmatory.py` | The registered test: the smallest effect of interest, β's interval (H1), H1-P's test of equivalence, the pre-shock placebo, randomisation inference's p, the decision rule, and the guard that runs only the pilot before G2 (chunk 11, 0.18.0) |
+| `analysis/elsewhere.py` | The falsification placebo of collateral elsewhere: the adverse move of the market's collateral that backs less than 1% of the pool's debt, from D4 and D5 alone, never beside an outcome (chunk 11, 0.19.0) |
+| `analysis/falsification.py` | The design's falsification tests, reported beside the decision rule: good news, utilisation 30 days earlier, collateral elsewhere, yield-chasing, β without the bots' wallets and without contracts, and where withdrawn funds go (chunk 11, 0.19.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from; for a combination of coefficients too, such as H1-P's response, and the power of two one-sided tests (chunk 11, 0.17.0; 0.18.0) |
 | `cli.py` | The `ch1runs` command |

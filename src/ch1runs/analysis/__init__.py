@@ -11,6 +11,8 @@
   errors), the code to be registered at G2;
 * `confirmatory`: the registered test (H1, H1-P, the pre-shock placebo and the decision rule), to be registered
   with `estimation` and `randomisation`;
+* `elsewhere`: the falsification placebo of collateral elsewhere, read from the exposures and returns alone;
+* `falsification`: the design's falsification tests, reported beside the decision rule;
 * `power`: the design's power simulation, the realised regressors read and kept inside it.
 
 These need the analysis packages (`requirements-analysis.txt`: pandas, matplotlib, DuckDB, the notebook kernel);

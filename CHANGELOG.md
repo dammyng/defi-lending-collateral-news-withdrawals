@@ -3,6 +3,43 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.19.0, 28 Oct 2026
+
+Notebook 04, part 2: the design's falsification tests, rehearsed on the blinded pilot and reported beside the
+decision rule, which reads none of them (docs/decisions.md, 27 and 28 October 2026).
+
+- `ch1runs.analysis.falsification`: good news (the favourable move and its product with utilisation); utilisation
+  30 days earlier beside the current one; the placebo of collateral elsewhere, read on the WETH pools, with every
+  pool's beside it; the rate gaps to the other two protocols and to Sky's savings rate, each also × S1, with β
+  beside β without them, and a check with the outside rates themselves; β for the pure suppliers without the bots'
+  wallets and without contracts, with what each leaves out; and β for each destination of the next 24 hours'
+  withdrawals, read as out of lending less lending. SparkLend's DAI and USDS (the design placebo) and H1-S are
+  listed as not run, with why.
+- `ch1runs.analysis.elsewhere`: the placebo, from D4 and D5 alone: the adverse move, against the pool's asset, of
+  the market's collateral that backs less than 1% of the pool's debt, weighted by what it backs in the market's
+  other pools; 0 where not defined. Decided with the author: the design's set, the collateral that backs none of
+  the pool's loans, is 0.2% of Aave Core's collateral in the confirmatory window and nil in the pilot.
+- `panel.load_panel`: `elsewhere=True` joins the placebo to the shocks before the blinding moves them, so that it
+  moves with S1 hour by hour and has no gap of its own; `destinations=True` adds the group's withdrawals of the
+  next 24 hours by destination (D6_destinations), as shares of its balance at t.
+- `estimation.fit`: no warning for an outcome that never moves (its t is left empty), and a plain stop when no
+  regressor has variation left once the fixed effects are out (one pool alone under the hour effects).
+- On the Mac's data, blinded: the notebook runs in about 50 seconds; every statistic is noise, and none is
+  significant at 5% but one of the destinations (swap), as chance would have it. What the rehearsal does show bears
+  on what the tests can tell apart, and three readings were decided with the author on 28 October 2026. The placebo
+  moves with S1 in the stablecoin pools (correlation 0.61 to 0.84; 0.30 in WETH), so the main test reads it on the
+  WETH pools, the stablecoin pools kept in the sample for the hour effects (on WETH alone those leave no
+  regressor). Utilisation and its square explain 7% to 45% of the rival rate gap within pool-months and 42% to 60%
+  of Sky's, so the registered gaps stay and a check with the outside rates themselves (1% to 14%) is the one read
+  for yield-chasing. And 42% of the withdrawals go to unidentified addresses, 18% to swaps, so the destinations are
+  read as out of lending (exchanges and held) less another lending venue, the rest reported, not read. The bots'
+  wallets hold 0.01% of the pilot's pure balance, 3.0% of the confirmatory window's.
+- Docs: decisions.md (the placebo's set; the other tests' specifications; the three readings of 28 October),
+  pipeline.md, the READMEs. Tests: the basket and the placebo by hand, its blinding with S1, the WETH reading by
+  hand, the destinations' sums over the next 24 hours and their statistic, U30's alignment, the rate gaps and the
+  outside rates, what the groups leave out, the stop when no regressor is left, and every test on the pilot. 330
+  tests.
+
 ## 0.18.0, 27 Oct 2026
 
 Notebook 04, part 1: the registered test of H1 and its decision rule, rehearsed on the blinded pilot, with three

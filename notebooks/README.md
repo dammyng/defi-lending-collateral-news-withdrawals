@@ -13,7 +13,7 @@ again.
 | `01_explore.ipynb` | Looks at the frozen data (data v2.0): the pools, utilisation, spare cash, rates, who supplies, the flows, who withdraws, the outcome, the shocks, the episodes, where withdrawn money goes, the wallets | Reads the outcomes and the shocks separately and never joins them |
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
 | `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); the design's power simulation (part 4) | Blinded; S1 shifted only by `randomisation.null_statistics`; the power simulation's realised regressors stay inside `power.Simulation` |
-| `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval, H1-P's test of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and whether H1-P can be shown (part 1); the falsification tests, robustness checks and replications to come | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
+| `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval, H1-P's test of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and whether H1-P can be shown (part 1); the design's falsification tests (part 2); the robustness checks and replications to come | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
 | `05` onwards (to come) | The secondary hypotheses (chunk 12) | Blinded until G2 |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
@@ -22,7 +22,8 @@ blinded panel, the only code that puts outcomes and shocks side by side. Its `y`
 `outcome="outflow_24h_kept_out"` the robustness outcome of 26 October: the same outflow without what each wallet
 puts back into the pool within 24 hours (data v2.1). `randomisation.py` shifts S1 by whole days for randomisation
 inference; `estimation.py` is equation (1)'s estimator, to be registered at G2; `power.py` is the design's power
-simulation (all three decided on 27 October).
+simulation (all three decided on 27 October). `confirmatory.py` is the registered test and its decision rule, and
+`falsification.py` the design's falsification tests, with the placebo of collateral elsewhere from `elsewhere.py`.
 
 ## Setting up (once)
 
@@ -58,8 +59,9 @@ no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 Oct
 * **Outcomes beside shocks only through `panel.load_panel`.** Notebook 01 reads them apart: no table or chart with
   both, and no reading one against the other by date to see whether withdrawals follow the shocks.
 * **Don't look for the number.** Don't open `s1_shift.json`, and don't compare the panel's shocks with D6_shocks
-  read on their own: either would show the shift. The fingerprint proves the number was never drawn again; the
-  rest rests on your word.
+  read on their own, nor its placebo of collateral elsewhere (`s1_elsewhere`) with `elsewhere.collateral_elsewhere`:
+  any of them would show the shift. The fingerprint proves the number was never drawn again; the rest rests on
+  your word.
 * **Leave the power simulation's regressors inside it.** `power.Simulation` reads S1 at its true alignment beside
   utilisation, as the design's power simulation needs, but never an outcome; it gives out only its draws. Don't
   read its private attributes, and don't put D6_shocks beside D6_state or D6_outcomes yourself.

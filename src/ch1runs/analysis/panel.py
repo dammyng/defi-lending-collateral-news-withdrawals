@@ -19,6 +19,11 @@ The variables of equation (1) (Experimental design v2, "Estimating equations"), 
 Exclusions and flags: `excluded` marks the hours from the start of a freeze, pause or governance action to 24 hours
 after it ends (assumption A6); `u_above_99` (A5) and `before_entry` (the hours before the pool enters the sample,
 D6_pools) are flags for the analysis to use, not drops.
+
+Two additions for the falsification tests (notebook 04, part 2; 0.19.0): `elsewhere=True` adds the placebo of
+collateral elsewhere (`s1_elsewhere`, elsewhere.py), joined to the shocks before the blinding moves them, so that it
+moves with them; `destinations=True` adds where the group's withdrawals over the next 24 hours went within the hour
+(D6_destinations), each destination as a share of the balance at t (`dest_lending`, `dest_exchange`, ...).
 """
 
 from __future__ import annotations
@@ -30,6 +35,7 @@ import numpy as np
 import pandas as pd
 
 from ch1runs.analysis import blinding, data
+from ch1runs.analysis import elsewhere as collateral
 from ch1runs.config import load_settings
 
 STATE = ["utilisation", "spare_cash", "supply", "borrows", "price_usd", "supply_usd", "kink", "slope2",
@@ -43,6 +49,7 @@ SHOCKS = ["s1", "favourable", "s1_oracle", "s1_w7", "s1_fill", "s2", "s2_liq", "
           "s2_fill", "zone_share", "liq_share", "s1_prev24", "vol24", "own_depeg", "unpriced_share", "adverse_bar",
           "adverse_bar_move", "timed_share"]
 GROUPS = ("pure", "pure_strict", "pure_direct", "pure_no_bots", "levered", "sky", "treasury")
+DESTINATIONS = ("lending", "same_pool", "exchange", "swap", "held", "unidentified", "unobserved")
 HOUR = pd.Timedelta(hours=1)
 
 
@@ -89,7 +96,8 @@ def _circular_sum(values: np.ndarray, present: np.ndarray, first: int, last: int
     return cv[hi] - cv[lo], cc[hi] - cc[lo]
 
 
-BY_VALUE = ("adverse_bar", "adverse_bar_move", "timed_share")    # empty in hours without an adverse move
+BY_VALUE = ("adverse_bar", "adverse_bar_move", "timed_share",    # empty in hours without an adverse move
+            "s1_elsewhere")                                       # the placebo: moves with its hour, no gap of its own
 RECOMPUTED = ("s1_prev24", "vol24")                            # computed again from the moved S1
 
 
@@ -172,16 +180,41 @@ def within_24h_after(flag: pd.Series, hours: pd.Series, pools: pd.Series) -> pd.
     return pd.Series(out, index=flag.index)
 
 
+def _destinations(settings, start: pd.Timestamp, end: pd.Timestamp, keys: pd.DataFrame, group: str,
+                  horizon: int) -> pd.DataFrame:
+    """The group's withdrawals over hours t+1 to t+horizon by where they went within the hour (D6_destinations, by
+    the group of each wallet at the start of its withdrawal's hour), in tokens, one row per pool and hour of [start,
+    end); hours with no withdrawals count as nothing."""
+    d = _read(settings, "derived/D6_destinations", list(DESTINATIONS), start + HOUR, end + horizon * HOUR, keys,
+              where=f"t.\"group\" = '{group}'")
+    grid = pd.date_range(start, end + horizon * HOUR, freq="h", inclusive="left")
+    out = []
+    for (m, r), _ in keys.groupby(["market", "reserve"]):
+        g = d[(d["market"] == m) & (d["reserve"] == r)].set_index("hour_utc")[list(DESTINATIONS)]
+        g = g.groupby(level=0).sum().reindex(grid, fill_value=0.0).fillna(0.0)
+        cs = np.vstack([np.zeros(len(DESTINATIONS)), np.cumsum(g.to_numpy(), axis=0)])
+        n = int((end - start) / HOUR)
+        ahead = cs[np.arange(n) + horizon + 1] - cs[np.arange(n) + 1]         # hours t+1 .. t+horizon
+        f = pd.DataFrame(ahead, columns=[f"dest_{c}" for c in DESTINATIONS])
+        f.insert(0, "hour_utc", grid[:n])
+        f.insert(0, "reserve", r)
+        f.insert(0, "market", m)
+        out.append(f)
+    return pd.concat(out, ignore_index=True)
+
+
 def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list[str] = "lending",
                markets: list[str] | None = None, group: str = "pure", horizon: int = 24,
-               outcome: str | None = None, unblind: bool = False, shocks: bool = True) -> pd.DataFrame:
+               outcome: str | None = None, unblind: bool = False, shocks: bool = True, elsewhere: bool = False,
+               destinations: bool = False) -> pd.DataFrame:
     """The analysis panel (the module's head) for `window` (pilot, confirmatory, prospective), the pools of a
     class of D6_pools (`lending`, `low utilisation`) or a list of names (`Core USDC`), optionally only those of
     `markets`, and a group of suppliers (`pure`, `pure_direct`, `pure_no_bots`, ...). `y` is the outflow over
     `horizon` hours, or the column `outcome` of D6_outcomes (`outflow_24h_kept_out`, ...); the lagged outflows
     stay the 24-hour and 7-day outflows before t. Blinded unless `unblind`, which needs gate G2 (the git tag
     `code-g2`). With `shocks=False` it reads no shock at all (no S1, S2 or depeg; nothing to blind): the outcomes
-    beside the state alone, as the power simulation's check of the outcomes' noise uses them."""
+    beside the state alone, as the power simulation's check of the outcomes' noise uses them. `elsewhere` and
+    `destinations`: the falsification tests' additions (the module's head)."""
     settings = settings or load_settings()
     if unblind and not blinding.may_unblind(settings):
         raise PermissionError(f"unblinding needs gate G2: the repository has no tag `{blinding.UNBLIND_TAG}`")
@@ -215,6 +248,10 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     # the shocks, moved by the secret number of days until G2
     if shocks:
         sh = _read(settings, "derived/D6_shocks", SHOCKS, start, end, keys)
+        if elsewhere:                                               # joined before the blinding moves the shocks
+            sh = sh.merge(collateral.collateral_elsewhere(settings, start, end, keys),
+                          on=["market", "reserve", "hour_utc"], how="left")
+            sh["s1_elsewhere"] = sh["s1_elsewhere"].fillna(0.0)
         days = 0 if unblind else blinding.shift_days(settings)
         if days:
             sh = blind_shocks(sh, days, names={(m, r): p for m, r, p in keys[["market", "reserve", "pool"]]
@@ -230,6 +267,12 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     else:
         df["u10"] = 10 * df["utilisation"]
     df["log_balance"] = np.log(df["balance"].where(df["balance"] > 0))
+    if destinations:
+        df = df.merge(_destinations(settings, start, end, keys, group, horizon), on=["market", "reserve", "hour_utc"],
+                      how="left")
+        known = df[f"outflow_{horizon}h"].notna()                   # the window inside the data, as the outflow's
+        for c in DESTINATIONS:
+            df[f"dest_{c}"] = (df[f"dest_{c}"] / df["balance"].where(df["balance"] > 0)).where(known)
     df["pool_month"] = df["pool"] + " " + df["hour_utc"].dt.strftime("%Y-%m")
     # exclusions (A6) and flags
     acted = (df["frozen_any"].fillna(False).astype(bool) | df["paused_any"].fillna(False).astype(bool)
@@ -239,6 +282,7 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     df["before_entry"] = df["hour_utc"] < pd.to_datetime(df["enters_utc"], utc=True)
     df.attrs.update({"blinded": (not unblind) if shocks else None, "shocks": shocks, "window": window,
                      "start": start, "end": end, "group": group, "horizon": horizon,
-                     "outcome": outcome or f"outflow_{horizon}h",
+                     "outcome": outcome or f"outflow_{horizon}h", "elsewhere": elsewhere,
+                     "destinations": destinations,
                      "pools": sorted(df["pool"].unique())})     # those with data in the window
     return df
