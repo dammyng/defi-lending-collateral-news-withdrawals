@@ -16,14 +16,25 @@ The variables of equation (1) (Experimental design v2, "Estimating equations"), 
   asset's depeg (`own_depeg`) and net issuance (`net_issuance_24h`);
 * the fixed effects' keys: `hour_utc` (all pools together) and `pool_month`.
 
-Exclusions and flags: `excluded` marks the hours from the start of a freeze, pause or governance action to 24 hours
-after it ends (assumption A6); `u_above_99` (A5) and `before_entry` (the hours before the pool enters the sample,
-D6_pools) are flags for the analysis to use, not drops.
+Exclusions and flags: `excluded` marks the hours from the start of a freeze, a pause or a change to the pool's own
+supply or borrow cap to 24 hours after it ends (assumption A6 as the design writes it, decided on 28 October 2026:
+`cap_change`, from R04's SupplyCapChanged and BorrowCapChanged); `excluded_wide`, the rule before it and now its
+robustness check, marks the same around any change to the pool's configuration that R18 records (D6_state's
+`governance_action`). `u_above_99` (A5) and `before_entry` (the hours before the pool enters the sample, D6_pools)
+are flags for the analysis to use, not drops.
 
 Two additions for the falsification tests (notebook 04, part 2; 0.19.0): `elsewhere=True` adds the placebo of
 collateral elsewhere (`s1_elsewhere`, elsewhere.py), joined to the shocks before the blinding moves them, so that it
 moves with them; `destinations=True` adds where the group's withdrawals over the next 24 hours went within the hour
 (D6_destinations), each destination as a share of the balance at t (`dest_lending`, `dest_exchange`, ...).
+
+Three additions for the robustness checks (notebook 04, part 3; 0.20.0), the first two joined to the shocks before
+the blinding moves them, so that they move with them and have no gap of their own: `leave_out` ({address: symbol})
+adds S1 without each of those assets (`s1_without_<symbol>`, variants.py); `eth_vol=True` adds ETH's realised
+volatility in the hour (`eth_vol`); and `from_bar=True` adds the design's 5-minute timing of the outcome,
+`y_from_bar`: the withdrawals from the 5-minute bar of the hour's largest adverse move to the end of hour t + 24
+(D6_outcomes' `outflow_24h_from_bar`, at D6_shocks' `adverse_bar`, which moves with the shocks), from the hour's
+start where no adverse move is timed.
 """
 
 from __future__ import annotations
@@ -34,7 +45,7 @@ import duckdb
 import numpy as np
 import pandas as pd
 
-from ch1runs.analysis import blinding, data
+from ch1runs.analysis import blinding, data, variants
 from ch1runs.analysis import elsewhere as collateral
 from ch1runs.config import load_settings
 
@@ -51,6 +62,7 @@ SHOCKS = ["s1", "favourable", "s1_oracle", "s1_w7", "s1_fill", "s2", "s2_liq", "
 GROUPS = ("pure", "pure_strict", "pure_direct", "pure_no_bots", "levered", "sky", "treasury")
 DESTINATIONS = ("lending", "same_pool", "exchange", "swap", "held", "unidentified", "unobserved")
 HOUR = pd.Timedelta(hours=1)
+CAP_EVENTS = ("SupplyCapChanged", "BorrowCapChanged")     # A6's cap changes (R04, the Aave-family markets)
 
 
 def _read(settings, table: str, columns: list[str], lo: pd.Timestamp, hi: pd.Timestamp,
@@ -73,6 +85,42 @@ def _columns(settings, table: str) -> set[str]:
     path = str(Path(settings.data_dir) / table / "market=*" / "month=*" / "part-0.parquet").replace("'", "''")
     con = duckdb.connect()
     return set(con.execute(f"DESCRIBE SELECT * FROM read_parquet('{path}', union_by_name = true)").df()["column_name"])
+
+
+def cap_changes(settings, start: pd.Timestamp, end: pd.Timestamp, keys: pd.DataFrame) -> pd.DataFrame:
+    """The hours of [start, end) in which a pool's own supply or borrow cap was changed (R04's SupplyCapChanged and
+    BorrowCapChanged for its asset, in the Aave-family markets; a Compound v3 market's base asset has no cap): one
+    row per pool and hour, (market, reserve, hour_utc)."""
+    root = Path(settings.data_dir) / "raw" / "R04_lending_config_logs"
+    empty = pd.DataFrame(columns=["market", "reserve", "hour_utc"])
+    if not any(root.glob("market=*/month=*/part-0.parquet")):
+        return empty
+    con = duckdb.connect()
+    con.execute("SET TimeZone = 'UTC'")
+    con.register("keys", keys[["market", "reserve"]].drop_duplicates())
+    path = str(root / "market=*" / "month=*" / "part-0.parquet").replace("'", "''")
+    events = ", ".join(f"'{e}'" for e in CAP_EVENTS)
+    return con.execute(
+        f"SELECT DISTINCT t.market, k.reserve, t.hour_utc FROM read_parquet('{path}', union_by_name = true) t "
+        "JOIN keys k ON t.market = k.market AND lower(t.asset) = lower(k.reserve) "
+        f"WHERE t.event IN ({events}) AND t.hour_utc >= TIMESTAMPTZ '{start.isoformat()}' "
+        f"AND t.hour_utc < TIMESTAMPTZ '{end.isoformat()}'").df()
+
+
+def exclusions(df: pd.DataFrame, caps: pd.DataFrame) -> pd.DataFrame:
+    """A6's exclusions, in place: `cap_change` (the hours with one, `cap_changes`), `excluded` (from a freeze, a pause
+    or a cap change to 24 hours after it ends: A6 as the design writes it) and `excluded_wide` (the same around any
+    configuration change R18 records, D6_state's `governance_action`: the robustness check)."""
+    if caps.empty:
+        df["cap_change"] = False
+    else:
+        hit = df.merge(caps.assign(cap_change=True), on=["market", "reserve", "hour_utc"], how="left")["cap_change"]
+        df["cap_change"] = hit.fillna(False).astype(bool).to_numpy()
+    frozen = df["frozen_any"].fillna(False).astype(bool) | df["paused_any"].fillna(False).astype(bool)
+    df["excluded"] = within_24h_after(frozen | df["cap_change"], df["hour_utc"], df["pool"])
+    df["excluded_wide"] = within_24h_after(frozen | df["governance_action"].fillna(False).astype(bool),
+                                           df["hour_utc"], df["pool"])
+    return df
 
 
 def shift_circular(hours: pd.Series, start: pd.Timestamp, end: pd.Timestamp, days: int) -> pd.Series:
@@ -206,7 +254,8 @@ def _destinations(settings, start: pd.Timestamp, end: pd.Timestamp, keys: pd.Dat
 def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list[str] = "lending",
                markets: list[str] | None = None, group: str = "pure", horizon: int = 24,
                outcome: str | None = None, unblind: bool = False, shocks: bool = True, elsewhere: bool = False,
-               destinations: bool = False) -> pd.DataFrame:
+               destinations: bool = False, leave_out: dict[str, str] | None = None, eth_vol: bool = False,
+               from_bar: bool = False) -> pd.DataFrame:
     """The analysis panel (the module's head) for `window` (pilot, confirmatory, prospective), the pools of a
     class of D6_pools (`lending`, `low utilisation`) or a list of names (`Core USDC`), optionally only those of
     `markets`, and a group of suppliers (`pure`, `pure_direct`, `pure_no_bots`, ...). `y` is the outflow over
@@ -214,7 +263,8 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     stay the 24-hour and 7-day outflows before t. Blinded unless `unblind`, which needs gate G2 (the git tag
     `code-g2`). With `shocks=False` it reads no shock at all (no S1, S2 or depeg; nothing to blind): the outcomes
     beside the state alone, as the power simulation's check of the outcomes' noise uses them. `elsewhere` and
-    `destinations`: the falsification tests' additions (the module's head)."""
+    `destinations`: the falsification tests' additions; `leave_out`, `eth_vol` and `from_bar`: the robustness
+    checks' (the module's head)."""
     settings = settings or load_settings()
     if unblind and not blinding.may_unblind(settings):
         raise PermissionError(f"unblinding needs gate G2: the repository has no tag `{blinding.UNBLIND_TAG}`")
@@ -238,8 +288,11 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     have = _columns(settings, "derived/D6_outcomes")
     if outcome is not None and outcome not in have:
         raise ValueError(f"D6_outcomes has no column {outcome!r}: rebuild it (`ch1runs panel`)")
-    outc = _read(settings, "derived/D6_outcomes", [c for c in OUTCOMES if c in have], start - 8 * pd.Timedelta(days=1),
-                 end, keys, where=f"t.\"group\" = '{group}'")
+    if from_bar and "outflow_24h_from_bar" not in have:
+        raise ValueError("D6_outcomes has no column 'outflow_24h_from_bar': rebuild it (`ch1runs panel`)")
+    outc = _read(settings, "derived/D6_outcomes",
+                 [c for c in OUTCOMES if c in have] + (["outflow_24h_from_bar"] if from_bar else []),
+                 start - 8 * pd.Timedelta(days=1), end, keys, where=f"t.\"group\" = '{group}'")
     df = state.merge(outc[outc["hour_utc"] >= start], on=["market", "reserve", "hour_utc"], how="left")
     for name, col, lag in (("y_prev24", "outflow_24h", 25), ("y_prev168", "outflow_168h", 169)):
         past = outc[["market", "reserve", "hour_utc", col]].rename(columns={col: name})
@@ -252,6 +305,11 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
             sh = sh.merge(collateral.collateral_elsewhere(settings, start, end, keys),
                           on=["market", "reserve", "hour_utc"], how="left")
             sh["s1_elsewhere"] = sh["s1_elsewhere"].fillna(0.0)
+        if leave_out:                                               # so are the robustness checks' variants
+            sh = sh.merge(variants.s1_without(settings, start, end, keys, leave_out).drop(columns="s1_recomputed"),
+                          on=["market", "reserve", "hour_utc"], how="left")
+        if eth_vol:
+            sh = sh.merge(variants.eth_volatility(settings, start, end), on="hour_utc", how="left")
         days = 0 if unblind else blinding.shift_days(settings)
         if days:
             sh = blind_shocks(sh, days, names={(m, r): p for m, r, p in keys[["market", "reserve", "pool"]]
@@ -261,6 +319,12 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")
     df = df.sort_values(["pool", "hour_utc"]).reset_index(drop=True)
     df["y"] = df[outcome or f"outflow_{horizon}h"]
+    if from_bar:                                                    # the bar moved with the shocks, the outcome not
+        bar = df["adverse_bar"].to_numpy(dtype=float) if shocks else np.full(len(df), np.nan)
+        k = np.where(np.nan_to_num(bar, nan=-1.0) >= 0, bar, 0.0).astype(int)
+        df["y_from_bar"] = [float(b[i]) if isinstance(b, list | np.ndarray) and len(b) > i else np.nan
+                            for b, i in zip(df["outflow_24h_from_bar"], k, strict=True)]
+        df = df.drop(columns="outflow_24h_from_bar")
     if shocks:
         shock_terms(df)
         df["stablecoin"] = df.groupby("pool")["own_depeg"].transform(lambda x: x.notna().any())
@@ -275,14 +339,13 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
             df[f"dest_{c}"] = (df[f"dest_{c}"] / df["balance"].where(df["balance"] > 0)).where(known)
     df["pool_month"] = df["pool"] + " " + df["hour_utc"].dt.strftime("%Y-%m")
     # exclusions (A6) and flags
-    acted = (df["frozen_any"].fillna(False).astype(bool) | df["paused_any"].fillna(False).astype(bool)
-             | df["governance_action"].fillna(False).astype(bool))
-    df["excluded"] = within_24h_after(acted, df["hour_utc"], df["pool"])
+    exclusions(df, cap_changes(settings, start, end, keys))
     df["u_above_99"] = df["utilisation"] > 0.99
     df["before_entry"] = df["hour_utc"] < pd.to_datetime(df["enters_utc"], utc=True)
     df.attrs.update({"blinded": (not unblind) if shocks else None, "shocks": shocks, "window": window,
                      "start": start, "end": end, "group": group, "horizon": horizon,
                      "outcome": outcome or f"outflow_{horizon}h", "elsewhere": elsewhere,
-                     "destinations": destinations,
+                     "destinations": destinations, "leave_out": dict(leave_out or {}), "eth_vol": eth_vol,
+                     "from_bar": from_bar,
                      "pools": sorted(df["pool"].unique())})     # those with data in the window
     return df

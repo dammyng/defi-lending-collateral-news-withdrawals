@@ -20,10 +20,13 @@ from ch1runs.analysis import (  # noqa: E402
     elsewhere,
     estimation,
     falsification,
+    inference,
     panel,
     power,
     randomisation,
+    robustness,
     style,
+    variants,
 )
 
 USDC, WETH = "0x" + "a0" * 20, "0x" + "c0" * 20
@@ -32,7 +35,8 @@ HOUR = pd.Timedelta(hours=1)
 START, END = pd.Timestamp("2023-10-01", tz="UTC"), pd.Timestamp("2024-04-01", tz="UTC")
 HOURS = int((END - START) / pd.Timedelta(hours=1))
 DAYS = HOURS // 24                                 # 183
-GOV = START + pd.Timedelta(hours=1000)            # a governance action on USDC
+GOV = START + pd.Timedelta(hours=1000)            # a governance action on USDC: its supply cap changed
+GOV2 = START + pd.Timedelta(hours=2000)           # another: its rate curve changed, no cap
 
 
 def _write(store, table, df, month_col=True):
@@ -53,14 +57,17 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     and Core LINK, of the class low utilisation; `noisy`: each pool's utilisation (about 0.5, or 0.05 in the
     low-utilisation pools), S1 (the hours times the pool's own factor) and outflow (with noise of its own) move
     apart, so that equation (1) can be estimated, and so do the favourable move, the supply rate and the rate gap.
-    In every pool utilisation is above 99% in one hour. The groups pure (with its variants without the bots' wallets
-    and without contracts, equal to it) and levered; Sky's savings rates as in the pilot (no SSR yet), the DSR
-    raised on day 100."""
+    In every pool utilisation is above 99% in one hour, and its hourly change is split between borrowing and supply
+    in a share that moves. The groups pure (with its variants without the bots' wallets, without contracts and without the debt
+    floor, equal to it) and levered; Sky's savings rates as in the pilot (no SSR yet), the DSR raised on day 100;
+    Core WETH has fewer than 100 suppliers of its own; the outflow from each 5-minute bar of the hour (the k-th
+    adds (12 - k) / 12 thousandths), and, when noisy, the hour's adverse bar (none in every fifth hour)."""
     spec = [(USDC, "USDC", "lending", START), (WETH, "WETH", "lending", START + pd.Timedelta(days=31))]
     if low:
         spec += [(WBTC, "WBTC", "low utilisation", START), (LINK, "LINK", "low utilisation", START)]
     pools = pd.DataFrame({"market": "aave_core", "reserve": [x[0] for x in spec], "symbol": [x[1] for x in spec],
-                          "class": [x[2] for x in spec], "enters_utc": [x[3] for x in spec]})
+                          "class": [x[2] for x in spec], "enters_utc": [x[3] for x in spec],
+                          "fewer_than_100_suppliers": [x[1] == "WETH" for x in spec]})
     _write(store, "derived/D6_pools.parquet", pools, month_col=False)
     hours = pd.date_range(START - pd.Timedelta(days=8), END - pd.Timedelta(hours=1), freq="h", tz="UTC")
     rows = []
@@ -84,14 +91,19 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
         state["supply_rate"] = 0.02 + 0.04 * state["utilisation"] ** 2
         state["rate_gap"] = 0.005 * np.cos(state["n"] / 53 + state["k"])
     state["rival_supply_rate"] = state["supply_rate"] + state["rate_gap"]
+    du = (state.groupby("reserve")["utilisation"].shift(-1) - state["utilisation"]).fillna(0.0)
+    part = 0.5 + 0.3 * np.sin(state["n"] / 11)                                 # borrowing's part of it
+    state["du_borrow"], state["du_supply"] = part * du, (1 - part) * du      # they add up to the hour's change
     for c in ("frozen_any", "paused_any", "governance_action"):
         state[c] = False
-    state.loc[(state["reserve"] == USDC) & (state["hour_utc"] == GOV), "governance_action"] = True
+    state.loc[(state["reserve"] == USDC) & state["hour_utc"].isin([GOV, GOV2]), "governance_action"] = True
+    _write(store, "raw/R04_lending_config_logs", pd.DataFrame({"market": ["aave_core"], "hour_utc": [GOV],
+                                                               "event": ["SupplyCapChanged"], "asset": [USDC]}))
     state["rate_regime"] = "vote"
     _write(store, "derived/D6_state", state.drop(columns=["n", "k", "low"]))
     out = []
     rng = np.random.default_rng(7)
-    for group in ("pure", "levered", "pure_no_bots", "pure_direct"):
+    for group in ("pure", "levered", "pure_no_bots", "pure_direct", "pure_strict"):
         o = base.copy()
         o["group"] = group
         for c in panel.OUTCOMES:
@@ -104,6 +116,7 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
             o["outflow_24h"] = out[0]["outflow_24h"].to_numpy()             # as pure
         o["outflow_168h"] = o["n"] / 2000
         o["outflow_24h_kept_out"] = o["n"] / 4000
+        o["outflow_24h_from_bar"] = [[v + (12 - k) / 12000 for k in range(12)] for v in o["outflow_24h"]]
         out.append(o)
     out = pd.concat(out).drop(columns=["n", "k", "low"])
     _write(store, "derived/D6_outcomes", out if kept else out.drop(columns="outflow_24h_kept_out"))
@@ -114,6 +127,8 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     if noisy:
         shocks["s1"] *= 1 + 0.5 * state["k"].to_numpy()
         shocks["favourable"] = (state["n"].to_numpy() * 7 % 13) * (1 + 0.3 * state["k"].to_numpy())
+        n = state["n"].to_numpy()
+        shocks["adverse_bar"] = np.where(n % 5 == 0, -1.0, np.sqrt(np.abs(n)).astype(int) % 12)   # no period
     shocks["own_depeg"] = [0.001 if r == USDC else float("nan") for r in shocks["reserve"]]
     unpriced = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in gap])
     no_w7 = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in w7_gap])
@@ -226,13 +241,19 @@ def test_a_pool_too_short_for_the_blind_is_refused(settings, store, monkeypatch)
 
 
 def test_the_exclusions_and_flags(settings, store):
+    """A6 as the design writes it leaves out the hour of a cap change and the 24 after; the wider rule, now the
+    robustness check, leaves out the same around any configuration change, the rate curve's among them."""
     _world(store)
     blinding.draw(settings)
     df = panel.load_panel(settings, window="pilot", pools="lending")
     usdc = df[df["pool"] == "Core USDC"].set_index("hour_utc")
     gone = usdc.index[usdc["excluded"]]
     assert gone.min() == GOV and gone.max() == GOV + pd.Timedelta(hours=24) and len(gone) == 25
-    assert not df.loc[df["pool"] == "Core WETH", "excluded"].any()
+    assert usdc["cap_change"].sum() == 1 and usdc.loc[GOV, "cap_change"]
+    wide = usdc.index[usdc["excluded_wide"]]
+    assert len(wide) == 50 and wide.min() == GOV and wide.max() == GOV2 + pd.Timedelta(hours=24)
+    assert usdc["excluded"].le(usdc["excluded_wide"]).all()               # the design's rule is the narrower
+    assert not df.loc[df["pool"] == "Core WETH", ["excluded", "excluded_wide"]].any().any()
     assert usdc["u_above_99"].sum() == 1
     weth = df[df["pool"] == "Core WETH"]
     assert weth["before_entry"].sum() == 31 * 24 and not usdc["before_entry"].any()
@@ -587,15 +608,17 @@ def _collateral(store):
         for reserve, coll, usd in ((USDC, WETH, 900.0), (USDC, STETH, 50.0), (USDC, WBTC, wbtc), (USDC, LINK, 3.0),
                                    (USDC, "", 42.0), (WETH, USDC, 600.0), (WETH, STETH, 300.0), (WETH, WBTC, 50.0),
                                    (WETH, LINK, 4.0), (WETH, "", 46.0)):
-            rows.append(("aave_core", reserve, coll, d.date(), usd, usd / 1000))
-    d4 = pd.DataFrame(rows, columns=["market", "reserve", "collateral", "day", "backed_usd", "share"])
+            rows.append(("aave_core", reserve, coll, d.date(), d, usd, usd / 1000))
+    d4 = pd.DataFrame(rows, columns=["market", "reserve", "collateral", "day", "snapshot_utc", "backed_usd", "share"])
     for mo, part in d4.groupby(pd.to_datetime(d4["day"]).dt.strftime("%Y-%m")):
         store.write(pa.Table.from_pandas(part.reset_index(drop=True), preserve_index=False),
                     store.partition("derived/D4_exposure_daily", market="aave_core", month=mo),
                     name="D4_exposure_daily")
     n = np.arange(HOURS)
-    d5 = pd.concat([pd.DataFrame({"asset": a, "hour_utc": START + n * HOUR, "log_return": v})
+    d5 = pd.concat([pd.DataFrame({"asset": a, "hour_utc": START + n * HOUR, "log_return": v,
+                                  "path": "binance:ETHUSDT" if a == WETH else None})
                     for a, v in _returns_of(n).items()], ignore_index=True)
+    d5["oracle_return"], d5["own_depeg"] = np.nan, np.nan
     for mo, part in d5.groupby(d5["hour_utc"].dt.strftime("%Y-%m")):
         store.write(pa.Table.from_pandas(part.reset_index(drop=True), preserve_index=False),
                     store.partition("derived/D5_asset_hour_returns", month=mo), name="D5_asset_hour_returns")
@@ -762,6 +785,224 @@ def test_the_falsification_tests_run_on_the_pilot_and_wait_for_g2(settings, stor
     assert r["not run"] == falsification.NOT_RUN
     with pytest.raises(PermissionError, match="waits for gate G2"):
         falsification.run(settings, "confirmatory")
+
+
+def _five_minute(store, missing=(40, 41)):
+    """D5_five_minute along ETH's path (WETH's path in `_collateral`'s D5): in hour n the k-th 5-minute return is
+    0.001 sin(n + k); hours 40 and 41 have none."""
+    n = np.array([h for h in range(HOURS) if h not in missing])
+    f = pd.DataFrame({"path": "binance:ETHUSDT", "hour_utc": START + n * HOUR,
+                      "r5": [[0.001 * np.sin(h + k) for k in range(12)] for h in n], "adverse_bar": -1})
+    for mo, part in f.groupby(f["hour_utc"].dt.strftime("%Y-%m")):
+        store.write(pa.Table.from_pandas(part.reset_index(drop=True), preserve_index=False),
+                    store.partition("derived/D5_five_minute", month=mo), name="D5_five_minute")
+
+
+def _s1_of(n, reserve=USDC, without=None):
+    """S1 by hand from `_collateral`'s shares and returns: 100 x max(0, -sum_k s_k (r_k - r_j)), an asset without a
+    return unmoved unless such assets back more than 5% of the debt, none where the pool's own asset has no return;
+    `without`: that asset's share set to 0."""
+    r = _returns_of(n)
+    if reserve == USDC:
+        shares = {WETH: 0.9, STETH: 0.05, WBTC: np.where(n < 120 * 24, 0.005, 0.02), LINK: 0.003}
+    else:
+        shares = {USDC: 0.6, STETH: 0.3, WBTC: 0.05, LINK: 0.004}
+    x, unpriced = np.zeros(len(n)), np.zeros(len(n))
+    for k, s in shares.items():
+        if k != without:
+            x = x + s * np.nan_to_num(r[k] - np.nan_to_num(r[reserve]), nan=0.0)
+            unpriced = unpriced + s * np.isnan(r[k])
+    return np.where(np.isnan(r[reserve]) | (unpriced > 0.05), np.nan, 100 * np.maximum(0.0, -x))
+
+
+def test_the_design_rule_for_a6_and_the_t_quantile():
+    """Student's t quantiles, computed without scipy, against the tables."""
+    for df, want in ((1, 12.7062), (3, 3.18245), (7, 2.36462), (30, 2.04227)):
+        assert abs(inference.t_quantile(0.975, df) - want) < 1e-4
+
+
+def test_s1_without_an_asset_is_shocks_code(settings, store, monkeypatch):
+    """S1 without an asset is recomputed by shocks.py's own code: with none left out it is S1 by hand, without WETH
+    it is S1 by hand with WETH's share at 0, and it has no gap of S1's own; joined before the blinding, it moves with
+    S1, hour by hour."""
+    _world(store)
+    _collateral(store)
+    keys = pd.DataFrame({"market": "aave_core", "reserve": [USDC, WETH]})
+    x = variants.s1_without(settings, START, END, keys, {WETH: "WETH", LINK: "LINK"})
+    n = np.arange(HOURS)
+    usdc, weth = x[x["reserve"] == USDC].reset_index(drop=True), x[x["reserve"] == WETH].reset_index(drop=True)
+    assert np.allclose(usdc["s1_recomputed"], _s1_of(n), equal_nan=True)
+    assert np.allclose(usdc["s1_without_WETH"], _s1_of(n, without=WETH), equal_nan=True)
+    assert np.allclose(usdc["s1_without_LINK"], _s1_of(n, without=LINK), equal_nan=True)
+    assert np.allclose(weth["s1_recomputed"], _s1_of(n, WETH), equal_nan=True)
+    assert np.allclose(weth["s1_without_WETH"], weth["s1_recomputed"], equal_nan=True)   # WETH backs none of it
+    assert (usdc["s1_without_WETH"].isna() == usdc["s1_recomputed"].isna()).all()
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools=["Core USDC"], leave_out={WETH: "WETH"})
+    on = df["s"].notna()
+    source = df.loc[on, "s"].astype(int).to_numpy()                   # this world's S1 is the hour it belongs to
+    assert (source != np.arange(HOURS)[on.to_numpy()]).mean() > 0.99   # moved
+    assert np.allclose(df.loc[on, "s1_without_WETH"], _s1_of(n, without=WETH)[source])
+    assert df.loc[~on, "s1_without_WETH"].isna().all() and (~on).sum() == 1      # hour 50: USDC has no return
+    monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
+    truth = panel.load_panel(settings, window="pilot", pools=["Core USDC"], leave_out={WETH: "WETH"}, unblind=True)
+    assert np.allclose(truth["s1_without_WETH"], _s1_of(n, without=WETH), equal_nan=True)
+
+
+def test_eth_volatility_moves_with_s1(settings, store, monkeypatch):
+    """ETH's realised volatility is 100 x the root of its squared 5-minute returns, empty without them; joined before
+    the blinding, it moves with S1, and the hours without it hold no shock, where the data have them."""
+    monkeypatch.setattr(variants, "WETH", WETH)                         # this world's WETH
+    _world(store)
+    _collateral(store)
+    _five_minute(store)
+    v = variants.eth_volatility(settings, START, END)
+    n = np.arange(HOURS)
+    want = 100 * np.sqrt(((0.001 * np.sin(n[:, None] + np.arange(12)[None, :])) ** 2).sum(axis=1))
+    want[[40, 41]] = np.nan
+    assert len(v) == HOURS and np.allclose(v["eth_vol"], want, equal_nan=True)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools=["Core USDC"], eth_vol=True)
+    on = df["s"].notna()
+    assert (~on).sum() == 2 and np.isin(((df.loc[~on, "hour_utc"] - START) // HOUR), [40, 41]).all()
+    source = df.loc[on, "s"].astype(int).to_numpy()
+    assert np.allclose(df.loc[on, "eth_vol"], want[source])
+    d = robustness.as_s1(df, "eth_vol")
+    h = 300                                                              # its 24-hour sum, over the panel's hours
+    assert np.isclose(d.loc[h, "s_prev24"], d.loc[h - 24:h - 1, "eth_vol"].sum())
+    assert np.allclose(d["s_u"], d["eth_vol"] * d["u10"], equal_nan=True)
+
+
+def test_the_outcome_from_the_5_minute_bar(settings, store, monkeypatch):
+    """The timing check's outcome starts at the bar of the hour's adverse move, which moves with the shocks while
+    the outcome stays; from the hour's start where no adverse move is timed."""
+    _world(store, noisy=True)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending", from_bar=True)
+    bar = df["adverse_bar"].fillna(-1.0).to_numpy()
+    k = np.where(bar >= 0, bar, 0)
+    assert np.allclose(df["y_from_bar"], df["outflow_24h"] + (12 - k) / 12000)
+    assert df.attrs["from_bar"] and "outflow_24h_from_bar" not in df
+    monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
+    truth = panel.load_panel(settings, window="pilot", pools="lending", from_bar=True, unblind=True)
+    n = ((truth["hour_utc"] - START) // HOUR).to_numpy()
+    assert np.allclose(truth["adverse_bar"], np.where(n % 5 == 0, -1, np.sqrt(n).astype(int) % 12))
+    assert (truth["adverse_bar"].to_numpy() != df["adverse_bar"].fillna(-2).to_numpy()).mean() > 0.5   # moved
+
+
+def test_the_wild_bootstrap_is_refitting():
+    """Each draw of the bootstrap, computed in the space of days, is the regression refitted on y* = the fit under
+    the null plus the residuals times their day's weight, with its t clustered by day."""
+    rng = np.random.default_rng(5)
+    f = _random_panel(rng, hours=24 * 12)                             # twelve days
+    f["x2"] = rng.standard_normal(len(f))
+    f["s_u"] = rng.standard_normal(len(f)) + 0.3 * f["x2"]
+    f["y"] = 0.2 * f["x2"] + rng.standard_normal(len(f))
+    cols = ["x2", "s_u"]
+    boot = inference.Bootstrap(f, cols)
+    W = rng.choice(inference.WEBB, size=(boot.days, 25))
+    x, e = inference.residuals(f, cols)
+    day = pd.factorize(f["hour_utc"].dt.floor("D"), sort=True)[0]
+    brute = []
+    for b in range(25):
+        fit = estimation.fit(f.assign(y=f["y"] - e + e * W[day, b]), cols)
+        score = np.bincount(day, weights=x * fit.residuals)
+        var = boot.days / (boot.days - 1) * (score @ score) / (x @ x) ** 2
+        brute.append(fit.table.loc["s_u", "coefficient"] / np.sqrt(var))
+    assert boot.days == 12 and np.allclose(boot.t_star(W), brute)
+    r = inference.wild_bootstrap(f, cols, reps=2000)
+    assert 0 <= r["p"] <= 1 and np.isclose(r["t"], boot.t) and r["draws"] == 2000
+    assert np.isclose(r["beta"], estimation.fit(f, cols).table.loc["s_u", "coefficient"])
+
+
+def test_two_way_clustering():
+    """Two-way clustering by pool and day: V_pool + V_day - V_pool x day, each with G / (G - 1), and Student's t
+    with one fewer degrees of freedom than pools."""
+    rng = np.random.default_rng(6)
+    f = _random_panel(rng, hours=24 * 12)
+    f["x2"] = rng.standard_normal(len(f))
+    f["s_u"] = rng.standard_normal(len(f)) + 0.3 * f["x2"]
+    f["y"] = 0.2 * f["x2"] + 0.1 * f["s_u"] + rng.standard_normal(len(f))
+    cols = ["x2", "s_u"]
+    r = inference.two_way(f, cols)
+    x, e = inference.residuals(f, cols)
+    res = e - (x @ e) / (x @ x) * x
+
+    def one(groups):
+        c = pd.factorize(groups, sort=True)[0]
+        g = c.max() + 1
+        sc = np.bincount(c, weights=x * res)
+        return g / (g - 1) * (sc @ sc) / (x @ x) ** 2
+
+    day = f["hour_utc"].dt.floor("D")
+    v = one(f["pool"]) + one(day) - one(f["pool"] + " " + day.astype(str))
+    assert np.isclose(r["se"], np.sqrt(v if v > 0 else max(one(f["pool"]), one(day))))
+    assert r["degrees of freedom"] == 3 and np.isclose(r["critical value"], inference.t_quantile(0.975, 3))
+    assert np.isclose(r["se by day"], np.sqrt(one(day))) and r["pools"] == 4 and r["days"] == 12
+
+
+def test_leaving_out_each_episode_and_the_bandwidth(settings, store):
+    """Beta without each episode's block, newest first, for the episodes in the window; and beta's error at each
+    bandwidth, the registered one as estimation's."""
+    _world(store, noisy=True)
+    blinding.draw(settings)
+    eps = pd.DataFrame({"episode": ["early", "late", "after"], "source": ["named", "rule", "named"],
+                        "start_utc": [START + pd.Timedelta(days=50), START + pd.Timedelta(days=100),
+                                      END + pd.Timedelta(days=10)],
+                        "end_utc": [START + pd.Timedelta(days=53), START + pd.Timedelta(days=101),
+                                    END + pd.Timedelta(days=12)]})
+    _write(store, "derived/D5_episodes.parquet", eps, month_col=False)
+    est = estimation.sample(panel.load_panel(settings, window="pilot", pools="lending"))
+    t = inference.leave_one_episode_out(settings, est)
+    assert list(t["episode"]) == ["late", "early"]                     # newest first; "after" is outside
+    block = (est["hour_utc"] >= START + pd.Timedelta(days=50)) & (est["hour_utc"] < START + pd.Timedelta(days=53))
+    early = t.set_index("episode").loc["early"]
+    assert early["pool-hours left out"] == block.sum() > 0
+    assert np.isclose(early["beta"], estimation.fit(est[~block].reset_index(drop=True)).table.loc["s_u",
+                                                                                                 "coefficient"])
+    b = inference.bandwidths(est)
+    assert list(b.index) == [24, 48, 96, 168] and b.loc[48, "registered"] and not b.loc[24, "registered"]
+    assert np.isclose(b.loc[48, "se"], estimation.fit(est).table.loc["s_u", "se"])
+
+
+def test_the_utilisation_split(settings, store):
+    """A2: within each pool-month, utilisation is its level at the month's first hour plus its change since from
+    borrowing and from supply, exactly; beta for each of the three."""
+    _world(store, noisy=True)
+    blinding.draw(settings)
+    t = robustness.utilisation_split(panel.load_panel(settings, window="pilot", pools="lending"))
+    assert t.attrs["largest gap from utilisation"] < 1e-12
+    assert list(t.index) == ["level at the month's first hour", "change since, from borrowing",
+                             "change since, from supply"]
+    assert np.isfinite(t[["coefficient", "se", "lower", "upper"]].to_numpy(dtype=float)).all()
+
+
+def test_the_robustness_checks_run_on_the_pilot_and_wait_for_g2(settings, store, monkeypatch):
+    """Every check on the noisy world: the registered row is beta; a sample with one pool left is said to be
+    unestimable rather than stopping the rest; one row for each collateral left out; A1's numbers from the shocks
+    alone; the confirmatory window waits for the tag of G2."""
+    monkeypatch.setattr(variants, "WETH", WETH)
+    _world(store, noisy=True)
+    _collateral(store)
+    _five_minute(store)
+    blinding.draw(settings)
+    r = robustness.run(settings, "pilot")
+    t = r["table"].set_index("check")
+    est = estimation.sample(panel.load_panel(settings, window="pilot", pools="lending"))
+    assert np.isclose(t.loc["registered: the 24-hour outflow", "beta"],
+                      estimation.fit(est).table.loc["s_u", "coefficient"])
+    assert set(r["table"]["kind"]) == {"outcome", "shock", "sample", "group", "collateral left out"}
+    for alone in ("without the pools with fewer than 100 suppliers", "the stablecoin pools alone"):
+        assert np.isnan(t.loc[alone, "beta"]) and t.loc[alone, "left out"].startswith("not estimable")
+    assert len(r["left out"]) == 3 and (r["table"]["kind"] == "collateral left out").sum() == 3   # WETH, USDC, stETH
+    assert np.isfinite(t.loc["ETH's realised volatility in place of S1", "beta"])
+    assert "s" in t.loc["ETH's realised volatility in place of S1", "left out"]                  # the hour's effect
+    assert len(r["split"]) == 3 and r["not run"] == robustness.NOT_RUN
+    v = r["shocks"]
+    assert 0 < v["left once the pool-month's is out too"] <= v["left once the hour's mean is out"] <= 1
+    assert 1 <= v["effective days"] <= v["days"]
+    with pytest.raises(PermissionError, match="waits for gate G2"):
+        robustness.run(settings, "confirmatory")
 
 
 def _simulation(rng):

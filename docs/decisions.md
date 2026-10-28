@@ -136,6 +136,12 @@ leaves open or implement it.
 | 28 Oct 2026 | Falsification (collateral elsewhere, read on WETH) | The placebo test is read on the pools whose asset is not a dollar stablecoin, WETH's (Core WETH in the pilot; Core and Prime WETH in the confirmatory window): the placebo and its product with U enter there only, and are 0 in the stablecoin pools, which stay in the sample (`falsification.collateral_elsewhere`, 0.19.0). The test with every pool's placebo is reported beside it | In the stablecoin pools the placebo moves with S1 (correlation 0.61 to 0.84 in the pilot; 0.30 in WETH): half or more of their baskets is other stablecoins, and the rest moves with ether, as their own collateral does, so there it cannot tell market-wide stress from S1. A sample of WETH alone cannot carry equation (1): under hour fixed effects one pool leaves no regressor with variation (none of the twelve in the pilot), and two leave only the difference between them. With one pool in the pilot the interval is wide (S_else × U from −0.021 to 0.025, blinded). The WETH reading was decided with the author; keeping the stablecoin pools in the sample, for the hour effects, is the code's |
 | 28 Oct 2026 | Falsification (yield-chasing: a check with the outside rates) | The registered test stays: the rate gaps and their products with S1. Beside it, a check enters the outside rates themselves, in points a year: the same asset's best supply rate in the other two protocols (D6_state's `rival_supply_rate`) and, in the stablecoin pools, the better of Sky's savings rates, each also × S1, the pool's own rate left to β (`falsification.yield_chasing_outside`, 0.19.0). The check is the one read for yield-chasing: if β survives it, yield-chasing through the rivals' and Sky's rates does not explain β, whatever the gaps show, and a fall with the gaps alone is read as the pool's own rate repeating S1 × U; if β falls with the outside rates too, yield-chasing explains it | Each gap holds the pool's own supply rate, which rises with utilisation along the rate curve: within pool-months utilisation and its square explain 7% to 45% of the rival gap in the pilot and 42% to 60% of the Sky gap, against 1% to 2% of the outside rates in the stablecoin pools and 14% in WETH. The outside rates are outside options, not exogenous ones (the rivals' rates move with the same demand to borrow, as WETH's 14% shows), so the check rules out the channel the design names, not yield-chasing through yields the study does not see. Decided with the author; reading the two together was the code's proposal, accepted by the author the same day |
 | 28 Oct 2026 | Falsification (destinations: what leaves lending) | Out of lending is exchange and held (kept in the wallet for the hour), the design's words; another lending venue is the rival's. The statistic is β out of lending less β to another lending venue, the β of y_exchange + y_held − y_lending: complementarity predicts it positive, the rival negative (`falsification.destinations`, 0.19.0). Swaps, the unidentified, the same pool and the unobserved are reported, not read | In the pilot 42% of the withdrawals went to unidentified addresses and 18% were swapped, which neither reading claims, so the test turns on the other two fifths. It leans towards complementarity: held is what was not sent on within the hour, so a deposit at another venue later counts as held, and the unidentified include bridges, through which funds can be lent on another chain. Exchange alone, the least ambiguous class, is reported beside it. The destinations' total is not y (wallets counted by their group in each hour, uncapped: 2.28% of balance a day against y's 1.74%). Decided with the author; the single statistic was the code's proposal, accepted by the author the same day |
+| 28 Oct 2026 | Sample (A6: the exclusion as the design writes it) | An hour is left out from a freeze, a pause or a change to the pool's own supply or borrow cap to 24 hours after it ends, as A6 writes (`excluded`, 0.20.0; the cap changes are R04's SupplyCapChanged and BorrowCapChanged for the pool's asset, `panel.cap_changes`). The panel's rule since 0.14.0, the same around any change to the pool's configuration that R18 records, is a robustness check (`excluded_wide`; notebook 04, section 20). Freezes are left out, as A6 writes, which corrects the row of 24 October on paused hours | Over the confirmatory window the wider rule removes 8.8% of Aave v3's lending pool-hours and 26% of Prime WETH's, against 1.3% and 0.8% under A6 as written (not the 2.4% given before): most of what it adds are rate-curve changes and the risk oracle's updates, and risk stewards and the risk oracle act when markets move, so the hours it removes may be those after the shocks. In the pilot the sample goes from 16,511 to 16,791 pool-hours (100 hours excluded, Core USDT's four cap changes and the day after each, against 380), the smallest effect of interest from 0.00174 to 0.00173, and H1-P's power on the confirmatory window from 80% to 78%; notebooks 02 to 04 follow, and the rows above give the pilot's numbers as they were when decided. In the confirmatory window the hours above 99% that the sample would otherwise keep rise from some 637 to 706, 216 of them Core WETH's. Decided with the author before G2, the cost accepted |
+| 28 Oct 2026 | Robustness (A1: leaving out one collateral at a time) | S1 is recomputed without each collateral that backs at least 10% of some lending pool's debt on average over the window's days (D4; a day on which it backs none counts as 0), one at a time, by shocks.py's own code with that asset's share of the pool's debt set to 0, as for debt backed by nothing (`variants.s1_without`, 0.20.0), and joined to the shocks before the blinding moves them, so that it has no gap of its own. In the pilot: wstETH (87% of Core WETH's debt), WETH (40% of Core USDC's) and WBTC (19% of Core USDC's); in the confirmatory window seven, adding weETH, sUSDe, cbBTC and USDS | The design names the check ("leave one collateral out") but not the set. A collateral that backs a tenth of a pool's debt could carry S1 by itself; the line takes the few that matter rather than every asset of the market. Recomputed with nothing left out, the variant equals D6_shocks' S1 to 9 × 10^-16, with the same gaps. In the blinded pilot β's standard error doubles without WETH (0.0035 against 0.00165). Decided with the author |
+| 28 Oct 2026 | Robustness (A2: utilisation's borrower-driven and supplier-driven parts) | Within each pool-month, utilisation is its level at the month's first hour plus its change since, and the change is the sum of what borrowing and supply did hour by hour (D6_state's `du_borrow` and `du_supply`). S1 × each of the three parts replaces S1 × U, and the two changes replace U, the month's level going with the pool-month fixed effect (`robustness.utilisation_split`, 0.20.0) | A2 could fail if high utilisation came with a borrowing boom that is itself news: then the borrower-driven part would carry β and the supplier-driven part would not, whereas complementarity cares only how scarce spare cash is, not why. Within the pool-month, the span of the fixed effects, the split needs no level from outside it. The parts add up to utilisation to 2 × 10^-16 in the pilot. Decided with the author |
+| 28 Oct 2026 | Robustness (ETH's realised volatility in place of S1) | ETH's realised volatility in the hour, 100 × the square root of the sum of its squared 5-minute log returns (D5_five_minute, along ETH's path in D5), in per cent and the same for every pool, replaces S1 wherever S1 enters: its own term, its product with U, its 24-hour sum and that sum's product with U (`variants.eth_volatility`, 0.20.0). It is joined to the shocks before the blinding moves them, so that it moves with S1, and read as a comparison, version 1's shock on version 2's data, not as a test | The design keeps it "as a check" from its first version. Being common to every pool, its own term and its 24-hour sum are absorbed by the hour fixed effects, and only its products with U are left. Decided with the author |
+| 28 Oct 2026 | Inference (the checks on the errors) | The code's reading of the design's checks (`inference.py`, 0.20.0), each on the registered sample: a wild bootstrap over days with the null imposed, β's t clustered by day, Webb's six-point weights the same for every pool and hour of a day, 9,999 draws (seed 20261028), p the share of draws whose absolute t is at least the actual one; two-way clustering by pool and day (Cameron, Gelbach and Miller 2011), each part with G/(G − 1) and the larger one-way variance where their sum is not positive, read against Student's t with one fewer degrees of freedom than pools; β without each episode of D5_episodes, newest first; and β's error and fixed-b interval at 24, 48, 96 and 168 hours | The design names the checks ("a wild bootstrap over days, two-way clustering by pool and day, and leave-one-episode-out estimates, starting with April 2026") but not their details. Webb's six-point weights give more distinct draws than Rademacher's two (with 176 days either would do); Student's t because the pools are few (four in the pilot, eight after it: 3.18 and 2.36 at 5%). The 24-hour outcomes of adjacent days overlap, so the bootstrap errs on the narrow side. In the blinded pilot β's error is 0.00173 by day and 0.00126 both ways (0.00094 by pool), and at a week's bandwidth the interval is 12% wider than at 48 hours |
+| 28 Oct 2026 | Robustness (the set, one change at a time) | The code's gathering of the checks the design and the rows above attach to A1, A2, A4, A5 and A6, each on the pool-hours the sample rule keeps with its change and reported beside the decision (`robustness.run`, 0.20.0; notebook 04, section 20): the outcome without what is put back within a day, uncapped, over spare cash, with the exits made by borrowing, and from the 5-minute bar of the adverse move; S1 with the shares of seven days before, S1 and S2 at the oracles' prices and with unpriced assets moved by their oracle, S2 into liquidation and underwater, and ETH's volatility; the hours above 99% kept, the wider exclusion, without the pools of fewer than 100 suppliers, without uncovered loss above 0.5% of supply, the stablecoin pools alone and without the USDS pools; the pure suppliers without the debt floor and without vaults and contracts; and S1 without each heavy collateral. A shock variant replaces the registered one wherever it enters. Not run, with why (`robustness.NOT_RUN`): failed withdrawals through routers (R14), Morpho Blue debt (R19), debt over 30 days, the paused pools out of their whole episode, and the pool-hours of uncovered loss alone | One table, with each sample's size and what it leaves out, lets the reader see after G2 whether β keeps its sign and rough size, and which change moves it most. A1's report, from D6_shocks alone: S1 keeps 30% of its variance after the hour effects and 25% after both sets in the pilot, carried by about 50 effective days of 183; 40%, 32.5% and about 220 of 913 in the confirmatory window |
 
 ## Further choices (no change to the design)
 
@@ -603,27 +609,29 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   one. The adapters' own events could be added to R18 cheaply. To decide whether H4's or H5's analysis needs
   them.
 * **The reason for fixed-b critical values (before G2).** The design gives "the variation comes from about a dozen
-  episodes". With the realised regressors of the confirmatory window, β's precision spreads over about 219 effective
-  days of 913 (the top 20 days give 22%; notebook 03, section 20), and at a 48-hour bandwidth the correction is
+  episodes". With the realised regressors of the confirmatory window, β's precision spreads over about 229 effective
+  days of 913 (the top 20 days give 21%; notebook 03, section 20), and at a 48-hour bandwidth the correction is
   small (1.971 against 1.96). To reword the reason in the design before registering; the critical values cost
   little and can stay.
 * **The bandwidth (before G2).** The design sets 48 hours; Lazarus, Lewis, Stock and Watson (2018) recommend a
   longer one with fixed-b critical values (about 85 hours in the pilot and 190 in the confirmatory window), or the
   equal-weighted cosine estimator. On the blinded pilot, since the number was drawn again, β's standard error is
-  still rising at 48 hours (0.00166, and 0.00183 at a week; notebook 03, section 8), where with the first number it
-  had levelled off at 48 to 72 hours: the curve moves with where the shocks sit, so its median over the
+  still rising at 48 hours (0.00165, and 0.00178 at five days and a week; notebook 03, section 8; at a week the
+  fixed-b interval is 12% wider, notebook 04, section 18), where with the first number it had levelled off at 48 to
+  72 hours: the curve moves with where the shocks sit, so its median over the
   randomisation's shifts would be the steadier guide. To decide with the reason for fixed-b critical values.
 * **H1-P's power (before G2).** Support needs H1-P's equivalence. With the pilot's noise, the two one-sided
-  tests at ±0.00174 succeed on the confirmatory window 80% of the time if the low-utilisation pools' response is
-  exactly zero (58% at ±0.00145, 1% at ±0.00087; the narrowest bound reached four times in five is 0.00175), and less
+  tests at ±0.00173 succeed on the confirmatory window 78% of the time if the low-utilisation pools' response is
+  exactly zero (57% at ±0.00145, 1% at ±0.00087; the narrowest bound reached four times in five is 0.00177, just
+  above the registered one; 80% under the wider exclusion, before 28 October), and less
   often if the confirmatory window is noisier than the pilot, as it is for the lending pools, or the response small
   but not zero. Core LINK carries 38% of the response's precision and Core RLUSD 18%, its noise borrowed from pools
-  of other kinds (notebook 04, section 7; 1,000 draws, 27 October 2026, `power.Simulation`: no outcome beside a
-  shock). So the test can end in Support at most about four times in five even if H1 is true. Options: accept it and
-  say so; widen the bound; add SparkLend's low-utilisation pools to H1-P; or let H1-P count only through its
-  override. The sensitivity notebook 03 ran for the lending pools, each pool's noise at its own spread in the
-  confirmatory window, would read the low-utilisation pools' confirmatory outcomes with no shock, so it waits for
-  the author's agreement.
+  of other kinds (notebook 04, section 7; 1,000 draws, 28 October 2026, `power.Simulation`: no outcome beside a
+  shock). So the test can end in Support at most a little under four times in five even if H1 is true. Options:
+  accept it and say so; widen the bound; add SparkLend's low-utilisation pools to H1-P; or let H1-P count only
+  through its override. The sensitivity notebook 03 ran for the lending pools, each pool's noise at its own spread
+  in the confirmatory window, would read the low-utilisation pools' confirmatory outcomes with no shock, so it
+  waits for the author's agreement.
 * **The pre-shock placebo's specification (before G2).** The code's reading of the design (`confirmatory.placebo`,
   0.18.0): equation (1) with its outcome-based terms taken 25 hours earlier, so that the outcome is the outflow over
   hours t − 24 to t − 1 and the lagged outflows and the balance are those before that day; the shock terms at t,
@@ -640,39 +648,36 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
 * **The rate gaps hold the pool's own rate (before G2).** Answered on 28 October 2026 (second table): the
   registered gaps stay, and a check with the outside rates themselves is the one read for yield-chasing. Each gap
   is an outside rate less the pool's supply rate, which rises with utilisation along the rate curve: within
-  pool-months, utilisation and its square explain 7% to 45% of the rival gap's variation in the pilot and 42% to
+  pool-months, utilisation and its square explain 8% to 45% of the rival gap's variation in the pilot and 41% to
   60% of the Sky gap's, against 1% to 14% of the outside rates' (notebook 04, section 11).
 * **What the destinations can show (before G2).** Answered on 28 October 2026 (second table): out of lending is
   exchange and held, the statistic is out of lending less lending, and swaps and the unidentified are not read. In
-  the pilot 42% of the withdrawals went to unidentified addresses and 18% were swapped into another asset. The
+  the pilot 41% of the withdrawals went to unidentified addresses and 18% were swapped into another asset. The
   destinations' total is not y: it counts each withdrawal by its wallet's group in its own hour, so wallets that
-  join after t count, and it is uncapped (2.28% of balance a day against y's 1.74%).
+  join after t count, and it is uncapped (2.27% of balance a day against y's 1.73%).
 * **What moves the USDS pools' utilisation, and which sample is primary (before G2).** With the realised regressors,
-  Core USDS and Prime USDS carry 65% of β's precision (46% and 19%): their utilisation moves far more than the other
+  Core USDS and Prime USDS carry 67% of β's precision (48% and 19%): their utilisation moves far more than the other
   pools'. To look at what moves it (Sky's allocations, perhaps) and whether β is also to be reported without them;
-  without them the power at the smallest effect of interest stays 99% (minimum detectable effect 0.53 times it, from
-  the pilot's noise), and 81% (0.99 times) with each pool's noise at the spread of its own outcome in the
+  without them the power at the smallest effect of interest stays 100% (minimum detectable effect 0.49 times it,
+  from the pilot's noise), and 84% (0.93 times) with each pool's noise at the spread of its own outcome in the
   confirmatory window. Both pools fall below the design's line of 100 suppliers of their own, with Core USDe (Prime
-  USDS has a median of nine pure suppliers once it has entered). Without those three, power is 93% (0.83 times) from
-  the pilot's noise and 87% (0.91 times) at the confirmatory spread, β's precision then spread over the five pools
-  that remain (26% at most); the widened sample without its four such pools (Spark PYUSD too, which carries 63% of
-  the precision once the USDS pools are out) gives 100% and 99% (0.55 and 0.64 times). The pools whose utilisation
+  USDS has a median of nine pure suppliers once it has entered). Without those three, power is 94% (0.76 times) from
+  the pilot's noise and 88% (0.86 times) at the confirmatory spread, β's precision then spread over the five pools
+  that remain (25% at most); the widened sample without its four such pools (Spark PYUSD too, which carries 63% of
+  the precision once the USDS pools are out) gives 100% and 99% (0.52 and 0.61 times). The pools whose utilisation
   swings most are those with the fewest suppliers of their own. To decide which sample is primary and which a
-  registered robustness check (500 draws each, 27 October 2026, on the pilot's noise as it is since
-  the number was drawn again and with the hours above 99% left out, 0.18.0; `power.Simulation`: no outcome beside a
-  shock).
-* **The scope of A6's exclusion (before G2).** The design's A6 excludes freezes, pauses and cap changes, each "from
-  its start to 24 hours after it ends". The panel (`excluded`, 0.14.0) leaves out the 24 hours after any change to
-  the pool's configuration that R18 records, by any caller: interest-rate curves (some 460 of the 601 actions on
-  Aave v3's lending pools in the confirmatory window touch one), LTVs and liquidation parameters, the risk oracle's
-  automatic updates (230, 194 of them on Prime WETH) and the rest. Over the confirmatory window it removes 8.8% of
-  those pools' hours, against 2.4% under A6 as written, and 26% of Prime WETH's, against 0.9%. The decision of 24
-  October on paused hours (above) says, besides, that freezes are not left out, which A6 and the panel both do (a
-  difference of under 0.2% of the hours). For the wider rule: a change to the rate curve can move rates and
-  utilisation within hours. Against it: risk stewards and the risk oracle act when markets move, so the hours they
-  remove may be those after the shocks; how much of β's precision the wider rule removes can be measured without
-  outcomes, inside `power.Simulation`. To decide which rule is primary and which a robustness check, and to correct
-  the row of 24 October.
+  registered robustness check (500 draws each, 28 October 2026, on the pilot's noise as it is since the number was
+  drawn again, with the hours above 99% left out (0.18.0) and A6 as the design writes it (0.20.0);
+  `power.Simulation`: no outcome beside a shock).
+* **The scope of A6's exclusion (before G2).** Answered on 28 October 2026 (second table): A6 as the design writes
+  it is primary, freezes, pauses and cap changes, each "from its start to 24 hours after it ends" (`excluded`,
+  0.20.0), and the panel's rule of 0.14.0, the 24 hours after any change to the pool's configuration that R18
+  records, by any caller, is a robustness check (`excluded_wide`). That rule adds interest-rate curves (some 460 of
+  the 601 actions on Aave v3's lending pools in the confirmatory window touch one), LTVs and liquidation
+  parameters, the risk oracle's automatic updates (230, 194 of them on Prime WETH) and the rest; over the
+  confirmatory window it removes 8.8% of those pools' hours, against 1.3% under A6 as written, and 26% of Prime
+  WETH's, against 0.8%. Freezes are left out, as A6 writes, which corrects the row of 24 October on paused hours (a
+  difference of under 0.2% of the hours).
 * **The uncovered-loss covariate in equation (1) (before G2).** Decided on 24 October (row 5, to be confirmed with
   the supervisors) but not yet among equation (1)'s terms (`estimation.EQ1`). It is zero in every pilot hour (the
   first deficit in an Aave v3 lending pool is recorded on 26 February 2025), so with it the estimator stops on the

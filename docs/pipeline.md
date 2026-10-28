@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.17.0): notebooks, the blinding, the blinded panel, the pilot regression and power |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.20.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1321,8 +1321,10 @@ packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart f
   side: one row per pool and hour of a window (pilot, confirmatory or prospective) for a class of pools or a list
   of them and a group of suppliers, with the variables of equation (1) (`y`, `s`, `u10`, `s_u`, `s2`, `s2_u`,
   `s_prev24`, `s_prev24_u`, `y_prev24`, `y_prev168`, `log_balance`, `own_depeg`, `net_issuance_24h`), the fixed
-  effects' keys (`hour_utc`, `pool_month`), the exclusion of A6 (`excluded`: from a freeze, pause or governance
-  action to 24 hours after it) and two flags (`u_above_99`, `before_entry`). It moves the shocks by the secret
+  effects' keys (`hour_utc`, `pool_month`), the exclusion of A6 (`excluded`: from a freeze, a pause or a change to
+  the pool's supply or borrow cap to 24 hours after it, as the design writes it, 0.20.0; `excluded_wide`, the same
+  around any configuration change R18 records, for the robustness check) and two flags (`u_above_99`,
+  `before_entry`). It moves the shocks by the secret
   number of days within the hours in which each pool has them, its gaps staying where the data have them
   (`blind_shocks`, 0.17.1: a gap moved with the shocks would show the number), computes S1's 24-hour sum and
   the 24-hour volatility again from the moved S1, refuses a pool with shocks in fewer than 174 days of the window
@@ -1367,13 +1369,13 @@ kernel, 48 hours) and fixed-b critical values; part 3 is randomisation inference
 decided on 27 October 2026): S1 and its 24-hour sum shifted by every whole number of days that leaves them 30 days
 or more from their true alignment, for all pools together and circularly within the window, the estimation run
 again on each, and β's t placed among the results. Run on the Mac's data on 27 October 2026, with S1 blinded, so
-that every coefficient on a shock is noise, and again after the number was drawn again: 16,511 pool-hours kept;
-the smallest effect of interest is β = 0.00174 (0.00145 for the robustness outcome); β's Driscoll–Kraay standard
-error is 0.00166, so the 95% interval's half-width is 1.9 times the smallest effect of interest; the 5% critical
-values are 1.995 (fixed-b) and 1.745 (the 123 shifts), and β's spread across the shifts is about its median
-standard error (0.00155 and 0.00154). With the number drawn first the standard error was 0.00135 and the shifts'
-critical value 1.87: both move with where the shocks sit, as does the bandwidth check, which now has β's standard
-error still rising at 48 hours. The notebook runs in about 30 seconds.
+that every coefficient on a shock is noise, again after the number was drawn again, and on 28 October with A6 as
+the design writes it: 16,791 pool-hours kept; the smallest effect of interest is β = 0.00173 (0.00145 for the
+robustness outcome); β's Driscoll–Kraay standard error is 0.00165, so the 95% interval's half-width is 1.9 times
+the smallest effect of interest; the 5% critical values are 1.995 (fixed-b) and 1.603 (the 123 shifts), and β's
+spread across the shifts is about its median standard error (0.00152 and 0.00151). With the number drawn first the
+standard error was 0.00135 and the shifts' critical value 1.87: both move with where the shocks sit, as does the
+bandwidth check, which now has β's standard error still rising at 48 hours. The notebook runs in about 30 seconds.
 
 **Power (notebook 03, part 4, 0.17.0).** The design's power simulation (decided on 27 October 2026), on the
 estimator as a module (`analysis/estimation.py`, the code to be registered at G2). `analysis/power.py` reads the
@@ -1382,23 +1384,23 @@ realised S1 and utilisation of the confirmatory window from D6_state and D6_shoc
 (1) without its outcome-based terms is estimated on them with the fixed-b critical value of the confirmatory
 window (1.971). Run on the Mac's data on 27 October 2026: power at the smallest effect of interest is 100% and the
 minimum detectable effect 0.15 times it, so the widening rule leaves the primary sample as it is (Aave v3's eight
-lending pools, 138,627 pool-hours since 0.18.0 left out the hours above 99% utilisation). Three sensitivities
-move the minimum detectable effect to between 0.29 and 0.42 times: the confirmatory window's own spread of noise
-(larger than the pilot's in every pool but the WETH pools), three times the noise in the 1% of hours with the
-largest adverse moves, and the robustness outcome. β's
-precision spreads over about 219 effective days, not a dozen episodes, and leans on the two USDS pools (65%):
-both are open questions before G2 (docs/decisions.md). The notebook runs in about 100 seconds.
+lending pools, 150,428 pool-hours since 0.20.0 made A6 the design's rule). Three sensitivities move the minimum
+detectable effect to between 0.30 and 0.41 times: the confirmatory window's own spread of noise (larger than the
+pilot's in every pool but the WETH pools), three times the noise in the 1% of hours with the largest adverse moves,
+and the robustness outcome. β's precision spreads over about 229 effective days, not a dozen episodes, and leans
+on the two USDS pools (67%): both are open questions before G2 (docs/decisions.md). The notebook runs in about 100
+seconds.
 
 **The confirmatory test (notebook 04, part 1, 0.18.0).** The test registered at G2 and run once after it
 (`analysis/confirmatory.py`): β's 95% interval on Aave v3's lending pools with the fixed-b critical value; H1-P, the
 low-utilisation pools' response at their mean utilisation, φ + β × Ū, shown equivalent to zero if its 90% interval
-lies inside ±0.00174; the pre-shock placebo, equation (1) with its outcome-based terms taken 25 hours earlier;
+lies inside ±0.00173; the pre-shock placebo, equation (1) with its outcome-based terms taken 25 hours earlier;
 randomisation inference's p; and the decision rule, with the cases the design's table leaves open decided on 27
 October 2026. Until G2 only the pilot runs, blinded (`check_window`). The registered sample now leaves out the
 hours above 99% utilisation (A5), and a regressor with no variation left once the fixed effects are out is left
 out and named. Rehearsed on the Mac's data on 27 October 2026: about 35 seconds, Inconclusive, as noise must be. H1-P
-is the binding condition: on the confirmatory window, with the pilot's noise, its two one-sided tests succeed 80%
-of the time if the response is exactly zero (section 7), an open question before G2.
+is the binding condition: on the confirmatory window, with the pilot's noise, its two one-sided tests succeed 78%
+of the time if the response is exactly zero (section 7; 80% before 0.20.0's A6), an open question before G2.
 
 **The falsification tests (notebook 04, part 2, 0.19.0).** The design's table of falsification tests
 (`analysis/falsification.py`), each reported beside the decision rule, which reads none of them: equation (1) with
@@ -1412,15 +1414,35 @@ are not run. Rehearsed on the Mac's data on 27 October 2026, blinded: the notebo
 readings were decided with the author on 28 October (docs/decisions.md): the placebo, which moves with S1 in the
 stablecoin pools (correlation 0.61 to 0.84; 0.30 in WETH), is read on the WETH pools; yield-chasing is read on a
 check with the outside rates themselves, since the registered gaps hold the pool's own rate, which moves with
-utilisation; and the destinations are read as out of lending (exchanges and held) less another lending venue, 42%
+utilisation; and the destinations are read as out of lending (exchanges and held) less another lending venue, 41%
 of the withdrawals going to unidentified addresses. The bots' wallets hold 0.01% of the pilot's pure balance and
 3.0% of the confirmatory window's.
 
+**The checks on the errors and the robustness set (notebook 04, part 3, 0.20.0).** The design's checks on the
+errors (`analysis/inference.py`): a wild bootstrap over days with the null imposed (Webb's weights, 9,999 draws,
+each computed in the space of days), two-way clustering by pool and day read against Student's t with one fewer
+degrees of freedom than pools, β without each episode (D5_episodes, newest first: the rsETH exploit of April 2026
+and the two oracle-gap episodes after it come first), and β's error at 24, 48, 96 and 168 hours. The robustness
+set (`analysis/robustness.py`), one change at a time, each on the pool-hours the sample rule keeps with it: five
+outcomes, six shocks, six samples, two groups and S1 without each collateral that backs 10% or more of some pool's
+debt (`analysis/variants.py`, with ETH's realised volatility in place of S1; both joined to the shocks before the
+blinding moves them); A2's split of utilisation into its level at the month's first hour and the changes from
+borrowing and from supply; and S1's variance left by the fixed effects, from D6_shocks alone. Four choices were
+decided with the author on 28 October (docs/decisions.md): the collateral left out, A2's split within the
+pool-month, ETH's volatility in place of S1, and A6 as the design writes it, freezes, pauses and cap changes, the
+wider exclusion of 0.14.0 becoming a robustness check (in the confirmatory window it removes 8.8% of Aave v3's
+lending pool-hours against A6's 1.3%). Rehearsed on the Mac's data on 28 October 2026, blinded: about 75 seconds,
+every β noise. β's standard error is 0.00173 by day and 0.00126 both ways (critical value 3.18 with four pools);
+at a week's bandwidth the interval is 12% wider; no episode falls in the pilot; without WETH among the collateral
+β's error doubles. S1 keeps 30% of its variance after the hour effects in the pilot (40% in the confirmatory
+window), carried by about 50 effective days (220 of 913).
+
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above). To come: the pilot with S1 blinded and the power simulation; the
-  code and the pilot-based numbers frozen (G2); equation (1) once, falsification tests, randomisation inference,
-  robustness with failed withdrawals (R14), replications; decision recorded (G3).
+* **11. Confirmatory analysis.** Begun (above). To come: the secondary horizons and the replications (SparkLend and
+  Compound v3; notebook 04, part 4); failed withdrawals through routers (R14), after a BigQuery dry run; the code
+  and the pilot-based numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification
+  tests, checks and robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
@@ -1489,11 +1511,14 @@ of the withdrawals going to unidentified addresses. The bots' wallets hold 0.01%
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
 | `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
-| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place, a pool too short for it refused (`blind_shocks`), the variables of equation (1), the exclusions and flags; the placebo of collateral elsewhere, joined to the shocks before the blinding moves them, and the destinations of the next 24 hours' withdrawals (chunk 11; 0.19.0) |
+| `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place, a pool too short for it refused (`blind_shocks`), the variables of equation (1), the exclusions and flags (A6 as the design writes it, with the wider exclusion for the robustness check, 0.20.0); the placebo of collateral elsewhere and the shock variants, joined to the shocks before the blinding moves them, the destinations of the next 24 hours' withdrawals, and the outcome from the 5-minute bar of the adverse move (chunk 11; 0.19.0; 0.20.0) |
 | `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret, and refused on a blinded panel whose pools lack S1 for more than 9 days (0.17.2); the p-value and the critical value (chunk 11, 0.16.0) |
 | `analysis/estimation.py` | Equation (1)'s estimator: the sample rule (A5's hours above 99% left out, 0.18.0), the fixed effects taken out exactly, least squares, Driscoll–Kraay errors and their covariance, regressors with no variation left out and named, fixed-b critical values; the code to be registered at G2 (chunk 11, 0.17.0) |
 | `analysis/confirmatory.py` | The registered test: the smallest effect of interest, β's interval (H1), H1-P's test of equivalence, the pre-shock placebo, randomisation inference's p, the decision rule, and the guard that runs only the pilot before G2 (chunk 11, 0.18.0) |
 | `analysis/elsewhere.py` | The falsification placebo of collateral elsewhere: the adverse move of the market's collateral that backs less than 1% of the pool's debt, from D4 and D5 alone, never beside an outcome (chunk 11, 0.19.0) |
 | `analysis/falsification.py` | The design's falsification tests, reported beside the decision rule: good news, utilisation 30 days earlier, collateral elsewhere, yield-chasing, β without the bots' wallets and without contracts, and where withdrawn funds go (chunk 11, 0.19.0) |
+| `analysis/variants.py` | The shock variants of the robustness set, from D4 and D5 alone: S1 without each collateral that backs 10% or more of some lending pool's debt, recomputed by shocks.py's own code, and ETH's realised volatility from its 5-minute returns (chunk 11, 0.20.0) |
+| `analysis/inference.py` | The design's checks on β's errors: the wild bootstrap over days with the null imposed, two-way clustering by pool and day with Student's t, leaving out each episode, and the bandwidth (chunk 11, 0.20.0) |
+| `analysis/robustness.py` | The robustness set, one change at a time (outcome, shock, sample, group, collateral left out), A2's split of utilisation, S1's variance left by the fixed effects, and the checks not run, with why (chunk 11, 0.20.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from; for a combination of coefficients too, such as H1-P's response, and the power of two one-sided tests (chunk 11, 0.17.0; 0.18.0) |
 | `cli.py` | The `ch1runs` command |

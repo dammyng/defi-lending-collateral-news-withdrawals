@@ -13,6 +13,12 @@
   with `estimation` and `randomisation`;
 * `elsewhere`: the falsification placebo of collateral elsewhere, read from the exposures and returns alone;
 * `falsification`: the design's falsification tests, reported beside the decision rule;
+* `variants`: the shock variants of the robustness set (S1 without one collateral, ETH's realised volatility), read
+  from the exposures and returns alone and blinded with the shocks;
+* `inference`: the design's checks on the errors (a wild bootstrap over days, two-way clustering by pool and day,
+  leaving out each episode, the bandwidth);
+* `robustness`: the robustness set, one change at a time, with A2's split of utilisation and S1's share of
+  variance left by the fixed effects;
 * `power`: the design's power simulation, the realised regressors read and kept inside it.
 
 These need the analysis packages (`requirements-analysis.txt`: pandas, matplotlib, DuckDB, the notebook kernel);

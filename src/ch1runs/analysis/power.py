@@ -97,9 +97,7 @@ def _regressors(settings, window: str, pools, markets) -> pd.DataFrame:
     panel.shock_terms(df)
     df["stablecoin"] = df.groupby("pool")["own_depeg"].transform(lambda x: x.notna().any())
     df["pool_month"] = df["pool"] + " " + df["hour_utc"].dt.strftime("%Y-%m")
-    acted = (df["frozen_any"].fillna(False).astype(bool) | df["paused_any"].fillna(False).astype(bool)
-             | df["governance_action"].fillna(False).astype(bool))
-    df["excluded"] = panel.within_24h_after(acted, df["hour_utc"], df["pool"])
+    panel.exclusions(df, panel.cap_changes(settings, start, end, keys))           # A6, as the panel's
     df["before_entry"] = df["hour_utc"] < pd.to_datetime(df["enters_utc"], utc=True)
     df.attrs.update({"window": window, "start": start, "end": end})
     return estimation.sample(df, REGRESSORS, y=None)

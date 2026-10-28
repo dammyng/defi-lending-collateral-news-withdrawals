@@ -3,6 +3,46 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.20.0, 28 Oct 2026
+
+Notebook 04, part 3: the design's checks on the errors and the robustness set, rehearsed on the blinded pilot and
+reported beside the decision rule; and A6 as the design writes it (docs/decisions.md, 28 October 2026).
+
+- A6: an hour is left out from a freeze, a pause or a change to the pool's own supply or borrow cap to 24 hours
+  after it ends (`excluded`; the cap changes from R04, `panel.cap_changes`); the panel's rule until now, the same
+  around any configuration change R18 records, is the robustness check (`excluded_wide`). Decided with the author.
+  In the pilot the sample goes from 16,511 to 16,791 pool-hours (100 hours excluded, after Core USDT's four cap
+  changes, against 380), the smallest effect of interest from 0.00174 to 0.00173, and H1-P's power on the
+  confirmatory window from 80% to 78%. Over the confirmatory window the rule removes 1.3% of Aave v3's lending
+  pool-hours against the wider one's 8.8% (not the 2.4% given before). Notebooks 02 to 04 and `power.Simulation`
+  follow.
+- `ch1runs.analysis.inference`: the wild bootstrap over days with the null imposed (Webb's weights, 9,999 draws,
+  each computed in the space of days rather than by refitting), two-way clustering by pool and day read against
+  Student's t with one fewer degrees of freedom than pools (`t_quantile`), β without each episode (D5_episodes,
+  newest first), and β's error at 24, 48, 96 and 168 hours with their fixed-b critical values.
+- `ch1runs.analysis.robustness`: the robustness set, one change at a time (outcome, shock, sample, group,
+  collateral left out), each on the pool-hours the sample rule keeps with it, a sample that cannot carry the hour
+  effects reported rather than stopping the rest; A2's split of utilisation, within the pool-month, into its level
+  at the month's first hour and the changes from borrowing and from supply; S1's variance left by the fixed
+  effects and its effective days (A1), from D6_shocks alone; and the checks not run, with why.
+- `ch1runs.analysis.variants`: S1 without each collateral that backs 10% or more of some lending pool's debt,
+  recomputed by shocks.py's own code (equal to D6_shocks' S1 to 9 × 10^-16 with nothing left out), and ETH's
+  realised volatility from its 5-minute returns; both decided with the author, and joined to the shocks before the
+  blinding moves them (`load_panel(..., leave_out=..., eth_vol=True)`). `from_bar=True` adds the outcome timed from
+  the 5-minute bar of the adverse move.
+- On the Mac's data, blinded: notebook 04 runs in about 75 seconds; every β is noise and none passes 5%. What is
+  real: β's standard error by day is 0.00173 (0.00165 by Driscoll-Kraay) and 0.00126 both ways, against a critical
+  value of 3.18; at a week's bandwidth the interval is 12% wider; no episode falls in the pilot; without WETH among
+  the collateral β's error doubles; ETH's volatility leaves only its products with U. S1 keeps 30% of its variance
+  after the hour effects in the pilot and 40% in the confirmatory window (shocks alone), carried by about 50 and
+  220 effective days.
+- Docs: decisions.md (A6; the A1 set; A2's split; ETH's volatility; the checks' specifications; the open questions'
+  numbers), pipeline.md, the READMEs. Tests: A6's rule (a cap change counts, a curve change only in the wider one)
+  and the t quantile; S1 without an asset against shocks.py's code; ETH's volatility, moved with S1 by the
+  blinding; the outcome from the 5-minute bar; the bootstrap against refitting each draw; two-way clustering by
+  hand; the episodes and the bandwidths; A2's split; and the robustness set on the synthetic pilot, the
+  confirmatory window refused before G2. 339 tests.
+
 ## 0.19.0, 28 Oct 2026
 
 Notebook 04, part 2: the design's falsification tests, rehearsed on the blinded pilot and reported beside the
