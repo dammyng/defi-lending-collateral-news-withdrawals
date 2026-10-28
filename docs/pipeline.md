@@ -1367,10 +1367,10 @@ kernel, 48 hours) and fixed-b critical values; part 3 is randomisation inference
 decided on 27 October 2026): S1 and its 24-hour sum shifted by every whole number of days that leaves them 30 days
 or more from their true alignment, for all pools together and circularly within the window, the estimation run
 again on each, and β's t placed among the results. Run on the Mac's data on 27 October 2026, with S1 blinded, so
-that every coefficient on a shock is noise, and again after the number was drawn again: 16,512 pool-hours kept;
+that every coefficient on a shock is noise, and again after the number was drawn again: 16,511 pool-hours kept;
 the smallest effect of interest is β = 0.00174 (0.00145 for the robustness outcome); β's Driscoll–Kraay standard
 error is 0.00166, so the 95% interval's half-width is 1.9 times the smallest effect of interest; the 5% critical
-values are 1.995 (fixed-b) and 1.75 (the 123 shifts), and β's spread across the shifts is about its median
+values are 1.995 (fixed-b) and 1.745 (the 123 shifts), and β's spread across the shifts is about its median
 standard error (0.00155 and 0.00154). With the number drawn first the standard error was 0.00135 and the shifts'
 critical value 1.87: both move with where the shocks sit, as does the bandwidth check, which now has β's standard
 error still rising at 48 hours. The notebook runs in about 30 seconds.
@@ -1382,11 +1382,23 @@ realised S1 and utilisation of the confirmatory window from D6_state and D6_shoc
 (1) without its outcome-based terms is estimated on them with the fixed-b critical value of the confirmatory
 window (1.971). Run on the Mac's data on 27 October 2026: power at the smallest effect of interest is 100% and the
 minimum detectable effect 0.15 times it, so the widening rule leaves the primary sample as it is (Aave v3's eight
-lending pools, 139,264 pool-hours). Three sensitivities move the minimum detectable effect to between 0.31 and
-0.43 times: the confirmatory window's own spread of noise (larger than the pilot's in every pool but the WETH
-pools), three times the noise in the 1% of hours with the largest adverse moves, and the robustness outcome. β's
-precision spreads over about 211 effective days, not a dozen episodes, and leans on the two USDS pools (65%):
+lending pools, 138,627 pool-hours since 0.18.0 left out the hours above 99% utilisation). Three sensitivities
+move the minimum detectable effect to between 0.29 and 0.42 times: the confirmatory window's own spread of noise
+(larger than the pilot's in every pool but the WETH pools), three times the noise in the 1% of hours with the
+largest adverse moves, and the robustness outcome. β's
+precision spreads over about 219 effective days, not a dozen episodes, and leans on the two USDS pools (65%):
 both are open questions before G2 (docs/decisions.md). The notebook runs in about 100 seconds.
+
+**The confirmatory test (notebook 04, part 1, 0.18.0).** The test registered at G2 and run once after it
+(`analysis/confirmatory.py`): β's 95% interval on Aave v3's lending pools with the fixed-b critical value; H1-P, the
+low-utilisation pools' response at their mean utilisation, φ + β × Ū, shown equivalent to zero if its 90% interval
+lies inside ±0.00174; the pre-shock placebo, equation (1) with its outcome-based terms taken 25 hours earlier;
+randomisation inference's p; and the decision rule, with the cases the design's table leaves open decided on 27
+October 2026. Until G2 only the pilot runs, blinded (`check_window`). The registered sample now leaves out the
+hours above 99% utilisation (A5), and a regressor with no variation left once the fixed effects are out is left
+out and named. Rehearsed on the Mac's data on 27 October 2026: about 35 seconds, Inconclusive, as noise must be. H1-P
+is the binding condition: on the confirmatory window, with the pilot's noise, its two one-sided tests succeed 80%
+of the time if the response is exactly zero (section 7), an open question before G2.
 
 ## Chunks 11 and 12 (to come)
 
@@ -1400,7 +1412,7 @@ both are open questions before G2 (docs/decisions.md). The notebook runs in abou
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.17.2)
+## Module map (version 0.18.0)
 
 | Module | Role |
 | --- | --- |
@@ -1463,6 +1475,7 @@ both are open questions before G2 (docs/decisions.md). The notebook runs in abou
 | `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |
 | `analysis/panel.py` | The blinded analysis panel, the only code that puts outcomes and shocks side by side: the shocks blinded with their gaps in place, a pool too short for it refused (`blind_shocks`), the variables of equation (1), the exclusions and flags (chunk 11) |
 | `analysis/randomisation.py` | Randomisation inference: S1 shifted by whole days against everything else, at every shift 30 days or more from its true alignment, without revealing the blinding's secret, and refused on a blinded panel whose pools lack S1 for more than 9 days (0.17.2); the p-value and the critical value (chunk 11, 0.16.0) |
-| `analysis/estimation.py` | Equation (1)'s estimator: the sample rule, the fixed effects taken out exactly, least squares, Driscoll–Kraay errors; the code to be registered at G2 (chunk 11, 0.17.0) |
-| `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from (chunk 11, 0.17.0) |
+| `analysis/estimation.py` | Equation (1)'s estimator: the sample rule (A5's hours above 99% left out, 0.18.0), the fixed effects taken out exactly, least squares, Driscoll–Kraay errors and their covariance, regressors with no variation left out and named, fixed-b critical values; the code to be registered at G2 (chunk 11, 0.17.0) |
+| `analysis/confirmatory.py` | The registered test: the smallest effect of interest, β's interval (H1), H1-P's test of equivalence, the pre-shock placebo, randomisation inference's p, the decision rule, and the guard that runs only the pilot before G2 (chunk 11, 0.18.0) |
+| `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from; for a combination of coefficients too, such as H1-P's response, and the power of two one-sided tests (chunk 11, 0.17.0; 0.18.0) |
 | `cli.py` | The `ch1runs` command |

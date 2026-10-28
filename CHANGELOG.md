@@ -3,6 +3,36 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.18.0, 27 Oct 2026
+
+Notebook 04, part 1: the registered test of H1 and its decision rule, rehearsed on the blinded pilot, with three
+cases the design leaves open decided with the author (docs/decisions.md, 27 October 2026).
+
+- `ch1runs.analysis.confirmatory`: the smallest effect of interest, read from the pilot; β's 95% interval (H1); H1-P's
+  response at the low-utilisation pools' mean utilisation, φ + β × Ū, with its two one-sided tests against ±0.00174;
+  the pre-shock placebo, equation (1) with its outcome-based terms taken 25 hours earlier; randomisation inference's
+  p; the decision rule; and `check_window`, which runs nothing but the pilot before G2.
+- `estimation`: the hours above 99% utilisation leave the sample (assumption A5, as the design reads; `keep_full`
+  keeps them for the robustness check); a regressor with no variation left once the fixed effects are out is left
+  out and named (`Fit.dropped`) instead of stopping the estimator; the coefficients' covariance (`Fit.cov`,
+  `Fit.combination`); the fixed-b critical values, moved here from notebook 03.
+- `power`: the same draws for a combination of the coefficients (`contrast`), the same rule for regressors with no
+  variation, noise kinds for the low-utilisation pools (BTC, staked ETH; any pilot pool for one with none of its
+  kind, `any_kind`), and the power of the two one-sided tests (`equivalence_power`, `equivalence_bound`).
+- On the Mac's data, blinded: the rehearsal runs in about 35 seconds and ends Inconclusive, as noise must. H1-P's
+  response in the pilot has a standard error of 0.00139, too large for equivalence ever to be shown there; on the
+  confirmatory window, with the pilot's noise, the two one-sided tests at ±0.00174 succeed 80% of the time if the
+  response is exactly zero, so H1-P caps how often the test can end in Support: an open question before G2.
+- The A5 rule moves notebooks 02 and 03 a little (their hand-written sample rules follow it): 16,511 pilot
+  pool-hours kept for equation (1); the power simulation's sample 138,627 pool-hours; the minimum detectable
+  effect still 0.15 times the smallest effect of interest (0.29 to 0.42 under the sensitivities); β's precision
+  over about 219 effective days. Without the thin pools power falls further than before: 93% (0.83 times)
+  without the three under 100 suppliers, 81% (0.99 times) without the USDS pools at the confirmatory spread.
+- Docs: decisions.md (four rows; H1-P's power and the placebo's specification as open questions), pipeline.md, the
+  READMEs. Tests: the sample rule, the rule for regressors with no variation, the covariance, the fixed-b values, the
+  placebo, the equivalence test, every branch of the decision rule, the contrast in the power simulation, and the
+  whole test on a world with low-utilisation pools. 325 tests.
+
 ## 0.17.2, 27 Oct 2026
 
 How near a moved shock may come to its own hour, now that the blinding counts its days in the hours with shocks

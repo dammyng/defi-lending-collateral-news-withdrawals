@@ -127,6 +127,10 @@ leaves open or implement it.
 | 27 Oct 2026 | Inference (power: three sensitivities) | Beside the registered power, from the pilot's noise, three sensitivities that change neither it nor the widening rule: each pool's noise rescaled to the spread of its own outcome in the confirmatory window, read with no shock at all (`load_panel(..., shocks=False)`; the outcome on the fixed effects and the controls that are not shocks); the noise three times as large in the 1% of pool-hours with the largest S1, an assumption; and the robustness outcome with its own smallest effect of interest and pilot noise. Decided with the author | The pilot predates USDS, USDe and the Prime pools, and the Core USDC wallet that withdraws $33bn a year. On data v2.1 the confirmatory window's outcome is noisier than the pilot's in every pool but the two WETH pools (Core USDT 3.5% against 1.9%; the USDS and USDe pools 5.0% to 6.5%, against the 1.5% to 1.9% of the pilot pools they borrow from). The worst hours are where β leans hardest, and their noise cannot be measured before G2 without setting shocks beside outcomes |
 | 27 Oct 2026 | Blinding (a flaw, closed; the number drawn again) | The blinded panel moves each pool's shocks within the hours in which it has them, every column with its hour; an hour without one of them keeps no shock, so the gaps stay where the data have them, whatever the number (`ch1runs.analysis.panel.blind_shocks`, 0.17.1); S1's 24-hour sum and the 24-hour volatility are computed again from the moved S1. A new number needs a reason, written beside the fingerprint it replaces (`blinding.draw(redraw=...)`, `ch1runs blind --redraw`). The number drawn on 26 October was replaced at 13:42 UTC on 27 October 2026 (fingerprint 9f224c48..., commit 678c9ff, beside the one it replaces); the first secret is kept, unopened, in `<data>/blinding/archive/`, so that its fingerprint can be checked too | A gap in the shocks moved with the shift, and its new place gave the number away: S1's 24-hour sum is empty in the data's first hour, and the blinded panel showed where that empty cell had gone. A check of the pilot's dropped rows, run by the assistant writing the code with the author on 27 October to answer the author's question, printed its date: the assistant saw the number, the author did not, and nothing had been estimated with the true alignment. In the confirmatory window the flaw would have been plainer: a pool listed during the window had no shock for exactly the shift's length after its listing, so a count of hours per pool would have shown it. The fix was checked on the data with the old number, as booleans only: in the pilot and the confirmatory window the blinded panel's empty cells are exactly the data's gaps. Two of S1's variants (with the shares of seven days before, and with the oracles' returns) have gaps of their own, 3,043 pool-hours in all, most of them before the pools enter or in the pilot's first week; those hours lose their shocks in the blinded panel only. A circular shift still leaves one seam, where the window's end meets its start; finding it would take a search that the rules forbid. The number was drawn again so that nobody knows it |
 | 27 Oct 2026 | Blinding (how near a moved shock may come to its own hour) | No moved shock comes nearer its own hour than 21 days (`blinding.CLEAR_DAYS`, 0.17.2): the blinded panel refuses a pool with shocks in fewer than 174 days of the window (153 + 21), and randomisation inference refuses a blinded panel in which a pool lacks S1 in more than 9 days of it (30 − 21). Neither rule depends on the number, so a refusal says nothing about it. No pool of the classes lending and low utilisation is refused in the pilot or the confirmatory window, and the pilot's randomisation runs as before; five pools of the class neither are refused in the pilot and two in the confirmatory window, which no analysis reads | Since 0.17.1 the days are counted in the hours in which a pool has its shocks, so a pool with gaps wraps round fewer hours than the window has. In the pilot, whose first week has no shocks, that is 176 days rather than 183: the shocks that wrap round lie 23 days or more from their own hours, not 30, when the number is above 146, and the same holds in the pilot's randomisation inference (a simulation over every number and shift, 27 October). A pool with shocks in fewer than 153 days could wrap round to any distance, none included; and where a blinded pool lacks S1 for weeks (listed during the window, or a long gap), some shift of the randomisation would put part of its S1 back within hours of its own. Neither had happened: the only blinded randomisation is the pilot's, and the pools so short are of the class neither. The pilot's 23 days are accepted: an outcome spans 24 hours, and an episode days. Found by the assistant on checking the fix of 0.17.1 |
+| 27 Oct 2026 | Sample (A5: hours above 99% utilisation) | The registered sample leaves out the pool-hours with utilisation above 99% (`estimation.sample`, 0.18.0), and a robustness check keeps them (`keep_full`); the power simulation's sample follows. In the pilot this removes one hour (Core DAI's); some 637 of the lending pools' hours in the confirmatory window are above 99%, 216 of them Core WETH's | The design's A5: at 100% utilisation nobody can withdraw, so the outcome is capped there and β biased down; its test reads "drop hours above 99%". The code had only flagged them (`u_above_99`, 0.14.0). Decided with the author |
+| 27 Oct 2026 | Inference (H1-P: the bound of equivalence) | H1-P's response at the low-utilisation pools' mean utilisation, φ + β × Ū, is shown equivalent to zero when its 90% interval (each one-sided test at 5%, fixed-b critical value) lies inside ± the smallest effect of interest, 0.00174, read as a response to a 1% adverse move; it is significantly positive, the design's override, when its 95% interval lies above zero (`confirmatory.h1p`, 0.18.0) | The design's "two one-sided tests at the smallest effect of interest" leaves the bound's units open: the smallest effect is per 1% move per 10 points of utilisation, the response per 1% move. One registered number then serves both tests. The alternatives were 10% of the low-utilisation pools' own pilot mean outflow (0.00145) and β's smallest effect at their mean utilisation (0.00085). Decided with the author |
+| 27 Oct 2026 | Inference (the decision rule's open cases) | The rule is applied in order (`confirmatory.decide`, 0.18.0): the override first (H1-P's response significantly positive, or the pre-shock placebo significant: Not supported); then β's 95% interval below the smallest effect of interest: "Support, below the smallest effect of interest" if it also lies above zero, randomisation agrees and H1-P is equivalent to zero, otherwise Precise null; then β's interval above zero: Support if randomisation agrees and H1-P is equivalent, otherwise Inconclusive, naming what failed; otherwise Inconclusive | The design's table leaves three cases open: β significant by fixed-b but not by randomisation; H1-P neither equivalent to zero nor significantly positive; and β significant with its whole interval below the smallest effect of interest, where Support and Precise null both apply. Decided with the author |
+| 27 Oct 2026 | Estimation (a regressor with no variation) | A regressor with nothing left once the fixed effects are out (a covariate constant within every pool-month; the depeg and net issuance in pools that have none) is left out of the regression and named (`Fit.dropped`; estimation.py and power.py, 0.18.0), so that the estimator does not stop with a singular matrix | The rule the open question on the uncovered-loss covariate asked for (below); the low-utilisation pools need it too. Terms listed first are kept, so β's own term is never the one left out unless it has no variation itself, and then the test stops |
 
 ## Further choices (no change to the design)
 
@@ -594,7 +598,7 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   one. The adapters' own events could be added to R18 cheaply. To decide whether H4's or H5's analysis needs
   them.
 * **The reason for fixed-b critical values (before G2).** The design gives "the variation comes from about a dozen
-  episodes". With the realised regressors of the confirmatory window, β's precision spreads over about 211 effective
+  episodes". With the realised regressors of the confirmatory window, β's precision spreads over about 219 effective
   days of 913 (the top 20 days give 22%; notebook 03, section 20), and at a 48-hour bandwidth the correction is
   small (1.971 against 1.96). To reword the reason in the design before registering; the critical values cost
   little and can stay.
@@ -604,18 +608,37 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   still rising at 48 hours (0.00166, and 0.00183 at a week; notebook 03, section 8), where with the first number it
   had levelled off at 48 to 72 hours: the curve moves with where the shocks sit, so its median over the
   randomisation's shifts would be the steadier guide. To decide with the reason for fixed-b critical values.
+* **H1-P's power (before G2).** Support needs H1-P's equivalence. With the pilot's noise, the two one-sided
+  tests at ±0.00174 succeed on the confirmatory window 80% of the time if the low-utilisation pools' response is
+  exactly zero (58% at ±0.00145, 1% at ±0.00087; the narrowest bound reached four times in five is 0.00175), and less
+  often if the confirmatory window is noisier than the pilot, as it is for the lending pools, or the response small
+  but not zero. Core LINK carries 38% of the response's precision and Core RLUSD 18%, its noise borrowed from pools
+  of other kinds (notebook 04, section 7; 1,000 draws, 27 October 2026, `power.Simulation`: no outcome beside a
+  shock). So the test can end in Support at most about four times in five even if H1 is true. Options: accept it and
+  say so; widen the bound; add SparkLend's low-utilisation pools to H1-P; or let H1-P count only through its
+  override. The sensitivity notebook 03 ran for the lending pools, each pool's noise at its own spread in the
+  confirmatory window, would read the low-utilisation pools' confirmatory outcomes with no shock, so it waits for
+  the author's agreement.
+* **The pre-shock placebo's specification (before G2).** The code's reading of the design (`confirmatory.placebo`,
+  0.18.0): equation (1) with its outcome-based terms taken 25 hours earlier, so that the outcome is the outflow over
+  hours t − 24 to t − 1 and the lagged outflows and the balance are those before that day; the shock terms at t,
+  S1's own 24-hour sum among them ("lagged S and S × U controlled in both regressions"); utilisation at t, as in
+  equation (1), although withdrawals in the placebo's window raise it (that mechanical link loads on utilisation's
+  own coefficient, not on S1 × U, as long as S1 is not anticipated). To confirm, or to take utilisation at t − 25.
 * **What moves the USDS pools' utilisation, and which sample is primary (before G2).** With the realised regressors,
   Core USDS and Prime USDS carry 65% of β's precision (46% and 19%): their utilisation moves far more than the other
   pools'. To look at what moves it (Sky's allocations, perhaps) and whether β is also to be reported without them;
-  without them the power at the smallest effect of interest stays 99% (minimum detectable effect 0.52 times it, from
-  the pilot's noise), and 85% (0.94 times) with each pool's noise at the spread of its own outcome in the
+  without them the power at the smallest effect of interest stays 99% (minimum detectable effect 0.53 times it, from
+  the pilot's noise), and 81% (0.99 times) with each pool's noise at the spread of its own outcome in the
   confirmatory window. Both pools fall below the design's line of 100 suppliers of their own, with Core USDe (Prime
-  USDS has a median of nine pure suppliers once it has entered). Without those three, power is 96% (0.77 times) from
-  the pilot's noise and 91% (0.85 times) at the confirmatory spread, β's precision then spread over the five pools
-  that remain (30% at most); the widened sample without its four such pools (Spark PYUSD too, which carries 63% of
-  the precision once the USDS pools are out) gives 100% and 99% (0.54 and 0.63 times). The pools whose utilisation
+  USDS has a median of nine pure suppliers once it has entered). Without those three, power is 93% (0.83 times) from
+  the pilot's noise and 87% (0.91 times) at the confirmatory spread, β's precision then spread over the five pools
+  that remain (26% at most); the widened sample without its four such pools (Spark PYUSD too, which carries 63% of
+  the precision once the USDS pools are out) gives 100% and 99% (0.55 and 0.64 times). The pools whose utilisation
   swings most are those with the fewest suppliers of their own. To decide which sample is primary and which a
-  registered robustness check (500 draws each, 27 October 2026, on the pilot's noise as it is since the number was drawn again; `power.Simulation`: no outcome beside a shock).
+  registered robustness check (500 draws each, 27 October 2026, on the pilot's noise as it is since
+  the number was drawn again and with the hours above 99% left out, 0.18.0; `power.Simulation`: no outcome beside a
+  shock).
 * **The scope of A6's exclusion (before G2).** The design's A6 excludes freezes, pauses and cap changes, each "from
   its start to 24 hours after it ends". The panel (`excluded`, 0.14.0) leaves out the 24 hours after any change to
   the pool's configuration that R18 records, by any caller: interest-rate curves (some 460 of the 601 actions on
@@ -632,7 +655,9 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   the supervisors) but not yet among equation (1)'s terms (`estimation.EQ1`). It is zero in every pilot hour (the
   first deficit in an Aave v3 lending pool is recorded on 26 February 2025), so with it the estimator stops on the
   pilot with a singular matrix (tried on 27 October): the registered code needs a rule for a term with no variation
-  (left out, and said so), tested on synthetic data. In the confirmatory window it is dust (at most 0.003% of
+  (left out, and said so), tested on synthetic data. The rule is in the code since 0.18.0 (above); whether the
+  covariate joins equation (1) is still to be confirmed with the supervisors. In the confirmatory window it is
+  dust (at most 0.003% of
   supply) in every Aave v3 lending pool but Core WETH, where it is about 2.6% to 2.8% from 18:00 UTC on 6 May 2026
   to the end; nearly constant within each pool-month, it is mostly absorbed by the pool-month fixed effects. The
   robustness check of the same row, which leaves out the pool-hours above 0.5% (Core WETH's 3,533, from 6 May), says

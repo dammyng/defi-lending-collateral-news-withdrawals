@@ -13,7 +13,8 @@ again.
 | `01_explore.ipynb` | Looks at the frozen data (data v2.0): the pools, utilisation, spare cash, rates, who supplies, the flows, who withdraws, the outcome, the shocks, the episodes, where withdrawn money goes, the wallets | Reads the outcomes and the shocks separately and never joins them |
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
 | `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); the design's power simulation (part 4) | Blinded; S1 shifted only by `randomisation.null_statistics`; the power simulation's realised regressors stay inside `power.Simulation` |
-| `04` onwards (to come) | Equation (1) on the confirmatory window, once the code is frozen at G2 | Blinded until G2 |
+| `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval, H1-P's test of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and whether H1-P can be shown (part 1); the falsification tests, robustness checks and replications to come | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
+| `05` onwards (to come) | The secondary hypotheses (chunk 12) | Blinded until G2 |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
 Parquet files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the
@@ -65,6 +66,9 @@ no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 Oct
 * **Shift S1 only through `randomisation.null_statistics`.** It leaves out every shift that would put S1 back within
   30 days of its true alignment, and returns its results sorted. Estimating on panels shifted by hand
   (`randomisation.shift_s1`) at shift after shift would show where the true alignment is, and the result with it.
+* **The confirmatory window waits for G2.** `confirmatory.check_window` refuses any window but the pilot until the
+  repository has the tag `code-g2`: the design computes no confirmatory outcome before the analysis code is
+  registered. Notebook 04 is rehearsed on the pilot and run once on the confirmatory window after G2.
 * **Unblinding** (`load_panel(..., unblind=True)`) works only once the repository has the tag `code-g2`.
 
 ## Outputs and git

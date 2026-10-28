@@ -9,6 +9,8 @@
   shifts near its true alignment;
 * `estimation`: equation (1)'s estimator (the sample rule, the fixed effects taken out exactly, Driscoll-Kraay
   errors), the code to be registered at G2;
+* `confirmatory`: the registered test (H1, H1-P, the pre-shock placebo and the decision rule), to be registered
+  with `estimation` and `randomisation`;
 * `power`: the design's power simulation, the realised regressors read and kept inside it.
 
 These need the analysis packages (`requirements-analysis.txt`: pandas, matplotlib, DuckDB, the notebook kernel);

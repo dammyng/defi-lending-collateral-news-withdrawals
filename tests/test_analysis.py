@@ -13,9 +13,10 @@ pytest.importorskip("duckdb")
 import numpy as np  # noqa: E402
 import pyarrow as pa  # noqa: E402
 
-from ch1runs.analysis import blinding, data, estimation, panel, power, randomisation, style  # noqa: E402
+from ch1runs.analysis import blinding, confirmatory, data, estimation, panel, power, randomisation, style  # noqa: E402
 
 USDC, WETH = "0x" + "a0" * 20, "0x" + "c0" * 20
+WBTC, LINK = "0x" + "b0" * 20, "0x" + "d0" * 20
 START, END = pd.Timestamp("2023-10-01", tz="UTC"), pd.Timestamp("2024-04-01", tz="UTC")
 HOURS = int((END - START) / pd.Timedelta(hours=1))
 DAYS = HOURS // 24                                 # 183
@@ -31,33 +32,44 @@ def _write(store, table, df, month_col=True):
                     store.partition(table, market=mk, month=mo), name=table.split("/")[1])
 
 
-def _world(store, kept=True, listed=0, gap=(), w7_gap=()):
+def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False):
     """Two lending pools of Aave Core over the pilot window (and the week before, for the lags): S1 equal to the
     hours since the window's start, the outflow to that over 1,000 (kept out: over 4,000), utilisation 0.5.
     `listed`: the hours of the window before Core WETH has any row (a pool listed late); `gap`: the hours in which
     its S1 has no market price (S1, the favourable move and S2 empty, the other shock columns not); `w7_gap`: the
-    hours in which its S1 with the shares of seven days before is empty (S1 not)."""
-    pools = pd.DataFrame({"market": ["aave_core", "aave_core"], "reserve": [USDC, WETH], "symbol": ["USDC", "WETH"],
-                          "class": ["lending", "lending"],
-                          "enters_utc": [START, START + pd.Timedelta(days=31)]})
+    hours in which its S1 with the shares of seven days before is empty (S1 not). `low`: two more pools, Core WBTC
+    and Core LINK, of the class low utilisation; `noisy`: each pool's utilisation (about 0.5, or 0.05 in the
+    low-utilisation pools), S1 (the hours times the pool's own factor) and outflow (with noise of its own) move
+    apart, so that equation (1) can be estimated. In every pool utilisation is above 99% in one hour."""
+    spec = [(USDC, "USDC", "lending", START), (WETH, "WETH", "lending", START + pd.Timedelta(days=31))]
+    if low:
+        spec += [(WBTC, "WBTC", "low utilisation", START), (LINK, "LINK", "low utilisation", START)]
+    pools = pd.DataFrame({"market": "aave_core", "reserve": [x[0] for x in spec], "symbol": [x[1] for x in spec],
+                          "class": [x[2] for x in spec], "enters_utc": [x[3] for x in spec]})
     _write(store, "derived/D6_pools.parquet", pools, month_col=False)
     hours = pd.date_range(START - pd.Timedelta(days=8), END - pd.Timedelta(hours=1), freq="h", tz="UTC")
     rows = []
-    for reserve, symbol in ((USDC, "USDC"), (WETH, "WETH")):
+    for k, (reserve, symbol, cls, _) in enumerate(spec):
         f = pd.DataFrame({"market": "aave_core", "reserve": reserve, "hour_utc": hours, "symbol": symbol})
         f["n"] = (f["hour_utc"] - START) / pd.Timedelta(hours=1)
+        f["k"], f["low"] = k, cls == "low utilisation"
         rows.append(f)
     base = pd.concat(rows, ignore_index=True)
     state = base[(base["hour_utc"] >= START) & ((base["reserve"] != WETH) | (base["n"] >= listed))].copy()
     for c in panel.STATE:
         state[c] = 0.0
     state["utilisation"] = 0.5 + 0.495 * (state["n"] == 7)              # one hour above 99%
+    if noisy:
+        level, swing = np.where(state["low"], 0.05, 0.5), np.where(state["low"], 0.02, 0.1)
+        state["utilisation"] = level + swing * np.sin(state["n"] / 37 + state["k"])
+        state.loc[state["n"] == 7, "utilisation"] = 0.995
     for c in ("frozen_any", "paused_any", "governance_action"):
         state[c] = False
     state.loc[(state["reserve"] == USDC) & (state["hour_utc"] == GOV), "governance_action"] = True
     state["rate_regime"] = "vote"
-    _write(store, "derived/D6_state", state.drop(columns="n"))
+    _write(store, "derived/D6_state", state.drop(columns=["n", "k", "low"]))
     out = []
+    rng = np.random.default_rng(7)
     for group in ("pure", "levered"):
         o = base.copy()
         o["group"] = group
@@ -65,15 +77,19 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=()):
             o[c] = 0.0
         o["balance"] = 100.0
         o["outflow_24h"] = o["n"] / 1000 + (0.5 if group == "levered" else 0.0)
+        if noisy:
+            o["outflow_24h"] += 0.01 * rng.standard_normal(len(o))
         o["outflow_168h"] = o["n"] / 2000
         o["outflow_24h_kept_out"] = o["n"] / 4000
         out.append(o)
-    out = pd.concat(out).drop(columns="n")
+    out = pd.concat(out).drop(columns=["n", "k", "low"])
     _write(store, "derived/D6_outcomes", out if kept else out.drop(columns="outflow_24h_kept_out"))
     shocks = state[["market", "reserve", "hour_utc"]].copy()
     for c in panel.SHOCKS:
         shocks[c] = 0.0
     shocks["s1"] = ((shocks["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(float)
+    if noisy:
+        shocks["s1"] *= 1 + 0.5 * state["k"].to_numpy()
     shocks["own_depeg"] = [0.001 if r == USDC else float("nan") for r in shocks["reserve"]]
     unpriced = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in gap])
     no_w7 = (shocks["reserve"] == WETH) & shocks["s1"].isin([float(h) for h in w7_gap])
@@ -379,6 +395,135 @@ def test_the_estimator_against_dummies_and_driscoll_kraay_by_hand():
     assert np.allclose(res.residuals, e, atol=1e-10)
 
 
+def test_the_hours_above_99_percent_are_left_out(settings, store):
+    """A5: in a full pool nobody can withdraw, so the hours above 99% utilisation leave the sample (decided on 27
+    October 2026); the robustness check keeps them."""
+    _world(store)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    n = (df["hour_utc"] - START) // pd.Timedelta(hours=1)
+    est, kept = estimation.sample(df), estimation.sample(df, keep_full=True)
+    full = (est["hour_utc"] - START) // pd.Timedelta(hours=1) == 7
+    assert not full.any() and est.attrs["full_hours_left_out"] == 2 and len(kept) == len(est) + 2
+    assert ((kept["hour_utc"] - START) // pd.Timedelta(hours=1) == 7).sum() == 2
+    assert df.loc[n == 7, "u_above_99"].all() and kept.attrs["full_hours_left_out"] == 0
+
+
+def test_a_regressor_with_no_variation_left_is_left_out_and_named():
+    """A term with nothing left once the fixed effects are out (constant within each pool-month, all zero, or a
+    copy of another) is left out and named; the rest is the regression without it, and its covariance is kept."""
+    rng = np.random.default_rng(3)
+    f = _random_panel(rng)
+    f["x1"], f["x2"] = rng.standard_normal((2, len(f)))
+    f["month_level"] = f["pool_month"].factorize()[0].astype(float)     # absorbed by the pool-month effects
+    f["zero"], f["twice"] = 0.0, 2 * f["x1"]
+    f["y"] = 0.5 * f["x1"] - 0.2 * f["x2"] + rng.standard_normal(len(f))
+    res = estimation.fit(f, ["x1", "month_level", "zero", "x2", "twice"], bandwidth=5)
+    plain = estimation.fit(f, ["x1", "x2"], bandwidth=5)
+    assert res.dropped == ("month_level", "zero", "twice") and list(res.cov.index) == ["x1", "x2"]
+    assert res.table.loc[["month_level", "zero", "twice"]].isna().all().all()
+    assert np.allclose(res.table.loc[["x1", "x2"]], plain.table, rtol=1e-10) and res.dof == plain.dof
+    assert np.allclose(np.sqrt(np.diag(res.cov)), plain.table["se"], rtol=1e-12) and res.hours == f["h"].max() + 1
+    value, se = res.combination({"x1": 1.0, "x2": 3.0})
+    V = res.cov.to_numpy()
+    assert np.isclose(value, plain.table.loc["x1", "coefficient"] + 3 * plain.table.loc["x2", "coefficient"])
+    assert np.isclose(se, np.sqrt(V[0, 0] + 9 * V[1, 1] + 6 * V[0, 1]))
+    with pytest.raises(ValueError, match="no coefficient for zero"):
+        res.combination({"zero": 1.0})
+
+
+def test_the_fixed_b_critical_values():
+    """The module's simulation is notebook 03's: the pilot's 1.995 at 48 of 4,223 hours, and with almost no
+    smoothing the normal's 1.96; one draw serves both levels."""
+    both = estimation.fixed_b_critical_values(48 / 4223, (0.95, 0.90))
+    assert round(both[0.95], 3) == 1.995 and both[0.90] < both[0.95]
+    few = estimation.fixed_b_critical_values(48 / 4223, (0.95, 0.90), reps=10_000)
+    assert estimation.fixed_b_critical_value(48 / 4223, 0.90, reps=10_000) == few[0.90]
+    assert abs(estimation.fixed_b_critical_value(1 / 1000, reps=20_000) - 1.96) < 0.04
+
+
+def test_the_placebo_takes_the_outcome_from_before_the_shock(settings, store):
+    """The pre-shock placebo's outcome is the outflow over hours t-24 to t-1 (y 25 hours earlier, the panel's
+    y_prev24), and its outcome-based controls are those of 25 hours earlier; the shock terms stay at t."""
+    _world(store, noisy=True)
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    d = confirmatory.placebo_frame(df)
+    usdc = d[d["pool"] == "Core USDC"].set_index("hour_utc")
+    t, before = START + pd.Timedelta(hours=500), START + pd.Timedelta(hours=475)
+    assert usdc.loc[t, "y_pre"] == usdc.loc[before, "y"] == usdc.loc[t, "y_prev24"]
+    assert usdc.loc[t, "y_prev24_before"] == usdc.loc[before, "y_prev24"]
+    assert usdc.loc[t, "y_prev168_before"] == usdc.loc[before, "y_prev168"]
+    assert usdc.loc[t, "log_balance_before"] == usdc.loc[before, "log_balance"]
+    assert usdc.loc[t, "s_u"] == df.set_index(["pool", "hour_utc"]).loc[("Core USDC", t), "s_u"]
+    assert usdc["y_pre"].iloc[:25].isna().all() and len(d) == len(df)
+
+
+def test_the_equivalence_test():
+    """H1-P: equivalent to zero when the response's 90% interval lies inside the bound; significantly positive when
+    its 95% interval lies above zero."""
+    eq = confirmatory.Equivalence
+    assert eq(0.0, 0.001, 0.00174, 1.65, 1.97, 0.5).equivalent                    # 0 +/- 0.00165
+    assert not eq(0.0, 0.0011, 0.00174, 1.65, 1.97, 0.5).equivalent               # 0 +/- 0.00182
+    assert not eq(0.001, 0.0005, 0.00174, 1.65, 1.97, 0.5).equivalent             # up to 0.00183
+    assert eq(-0.0005, 0.0005, 0.00174, 1.65, 1.97, 0.5).equivalent
+    assert eq(0.003, 0.001, 0.00174, 1.65, 1.97, 0.5).positive                    # 0.003 - 0.00197 > 0
+    assert not eq(0.0019, 0.001, 0.00174, 1.65, 1.97, 0.5).positive
+
+
+def test_the_decision_rule_in_every_case():
+    """Every outcome of the design's table, and the three cases it leaves open as decided on 27 October 2026."""
+    sesoi = 0.00174
+    est = confirmatory.Estimate
+    pre_ok, pre_bad = est("placebo", 0.0001, 0.001, 2.0), est("placebo", 0.005, 0.001, 2.0)
+    eq_ok = confirmatory.Equivalence(0.0, 0.0005, sesoi, 1.65, 1.97, 0.5)
+    eq_wide = confirmatory.Equivalence(0.0, 0.002, sesoi, 1.65, 1.97, 0.5)
+    eq_pos = confirmatory.Equivalence(0.004, 0.001, sesoi, 1.65, 1.97, 0.5)
+
+    def outcome(beta, ri_p=0.01, eq=eq_ok, pre=pre_ok):
+        return confirmatory.decide(beta, ri_p, eq, pre, sesoi)
+
+    big, small = est("beta", 0.004, 0.001, 2.0), est("beta", 0.001, 0.0002, 2.0)       # 0.002-0.006; 0.0006-0.0014
+    near_zero, negative = est("beta", 0.0002, 0.0005, 2.0), est("beta", -0.003, 0.001, 2.0)
+    wide = est("beta", 0.001, 0.001, 2.0)                                              # -0.001 to 0.003
+    assert outcome(big).outcome == "Support" and outcome(big).why == "every condition met"
+    assert outcome(big, ri_p=0.2).outcome == "Inconclusive"                            # case 1
+    assert "randomisation" in outcome(big, ri_p=0.2).why
+    assert outcome(big, eq=eq_wide).outcome == "Inconclusive"                          # case 2
+    assert "H1-P is not shown equivalent" in outcome(big, eq=eq_wide).why
+    assert outcome(small).outcome == "Support, below the smallest effect of interest"   # case 3
+    assert outcome(small, ri_p=0.2).outcome == "Precise null"
+    assert outcome(near_zero).outcome == "Precise null" and outcome(negative).outcome == "Precise null"
+    assert outcome(wide).outcome == "Inconclusive" and "both zero" in outcome(wide).why
+    for beta in (big, small, wide):                                                    # the override, first
+        assert outcome(beta, eq=eq_pos).outcome == "Not supported (override)"
+        assert outcome(beta, pre=pre_bad).outcome == "Not supported (override)"
+    d = outcome(big)
+    assert d.reading == confirmatory.READINGS["Support"] and len(d.conditions) == 6
+    assert d.conditions["holds"].iloc[:5].all() and not d.conditions["holds"].iloc[5]  # not below the SESOI
+
+
+def test_the_registered_test_runs_on_the_pilot_and_waits_for_g2(settings, store, monkeypatch):
+    """The whole test on a world with two lending and two low-utilisation pools: it runs blinded on the pilot, and
+    the confirmatory window waits for the tag of G2."""
+    _world(store, low=True, noisy=True)
+    blinding.draw(settings)
+    r = confirmatory.run(settings, "pilot")
+    assert r.decision.outcome in confirmatory.READINGS and len(r.null) == DAYS - 60
+    assert r.samples["hours above 99% left out"] == 2 and r.samples["low utilisation"] > 8000
+    assert {"s2", "s2_u", "log_balance"} <= set(r.fit.dropped) and "s_u" not in r.fit.dropped
+    assert np.isclose(r.sesoi, 0.10 * estimation.sample(panel.load_panel(settings, window="pilot",
+                                                                           pools="lending"))["y"].mean())
+    assert r.h1p.bound == r.sesoi and 0.3 < r.h1p.u_bar < 0.7                     # utilisation near 5%
+    assert np.isclose(r.beta.value, confirmatory.beta_t(panel.load_panel(settings, window="pilot",
+                                                                           pools="lending")) * r.beta.se)
+    assert confirmatory.summary(r).index[0] == "smallest effect of interest"
+    with pytest.raises(PermissionError, match="waits for gate G2"):
+        confirmatory.run(settings, "confirmatory")
+    monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
+    confirmatory.check_window(settings, "confirmatory")                            # after G2: allowed
+
+
 def _simulation(rng):
     """A Simulation on a hand-made sample (its constructor reads the data; this skips that)."""
     f = _random_panel(rng, pools=("Core USDC", "Core WETH", "Prime WETH", "Core USDS"), hours=24 * 30, drop=0.05)
@@ -423,6 +568,44 @@ def test_the_noise_comes_a_week_at_a_time_from_the_right_pools():
     assert sim.lenders(pd.DataFrame(E, columns=["Core USDC", "Core WETH"])).loc["Prime WETH", "kind"] == "WETH"
 
 
+def test_a_contrast_and_the_regressors_left_out_follow_estimation():
+    """H1-P's simulation: the same draws for phi + beta x U-bar, with a regressor that has no variation left out
+    as estimation.fit leaves it out; the noise of a pool with none of its kind in the pilot comes from any pool."""
+    rng = np.random.default_rng(5)
+    f = _random_panel(rng, pools=("Core WBTC", "Core LINK", "Core cbBTC", "Core RLUSD"), hours=24 * 30, drop=0.05)
+    for c in power.REGRESSORS:
+        f[c] = rng.standard_normal(len(f))
+    f["net_issuance_24h"] = 0.0                                          # none in these pools
+    f["u10"] = 0.5 + 0.1 * rng.standard_normal(len(f))
+    f.attrs["start"] = pd.Timestamp("2024-01-01", tz="UTC")
+    sim = power.Simulation.__new__(power.Simulation)
+    sim._prepare(f, bandwidth=6, contrast="response")
+    u_bar = f["u10"].mean()
+    assert sim.dropped == ("net_issuance_24h",) and sim.contrast == {"s": 1.0, "s_u": u_bar}
+    noise = pd.DataFrame(rng.standard_normal((24 * 20, 2)), columns=["Core WBTC", "Core LINK"])
+    with pytest.raises(ValueError, match="RLUSD's kind"):
+        sim._noise(noise.to_numpy(), list(noise.columns), rng)
+    eps, col = sim._noise(noise.to_numpy(), list(noise.columns), rng, any_kind=True)
+    assert (col[np.array(sim.pools)[sim._pool] == "Core cbBTC"] == 0).all()           # BTC lends to BTC
+    error, se = sim._stats(eps)
+    fit = estimation.fit(f.assign(y=eps), power.REGRESSORS, bandwidth=6)
+    value, se_fit = fit.combination({"s": 1.0, "s_u": u_bar})
+    assert fit.dropped == ("net_issuance_24h",) and abs(value - error) < 1e-10 and abs(se - se_fit) < 1e-10
+    assert "none of its kind" in sim.lenders(noise, any_kind=True).loc["Core RLUSD", "noise from"]
+    assert power.kind("Core wstETH") == "staked ETH" and power.kind("Core LINK") == "other"
+
+
+def test_the_power_of_the_two_one_sided_tests():
+    z = np.random.default_rng(6).standard_normal(200_000)
+    draws = pd.DataFrame({"error": 0.001 * z, "se": 0.001})
+    # inside +/-0.003 with a 90% interval of +/-0.00165: |error| < 0.00135, a probability of 2 x Phi(1.35) - 1
+    assert abs(power.equivalence_power(draws, 0.003, 1.65) - 0.823) < 0.005
+    assert power.equivalence_power(draws, 0.0015, 1.65) == 0.0                     # the interval alone is wider
+    bound = power.equivalence_bound(draws, 1.65)
+    assert abs(bound - 0.001 * (1.65 + 1.2816)) < 0.00002                         # |Z| < 1.2816 four times in five
+    assert abs(power.equivalence_power(draws, bound, 1.65) - 0.8) < 0.002
+
+
 def test_power_and_the_minimum_detectable_effect():
     z = np.random.default_rng(4).standard_normal(200_000)
     draws = pd.DataFrame({"error": 0.002 * z, "se": 0.002})
@@ -442,7 +625,8 @@ def test_the_realised_regressors_read_no_outcome(settings, store):
     n = ((usdc["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(int)
     assert (usdc["s"] == n).all()                                        # S1 at its true alignment
     assert list(est.columns) == ["pool", "hour_utc", "pool_month", *power.REGRESSORS]
-    assert len(usdc) == HOURS - 25                                       # less the excluded hours (A6)
+    assert len(usdc) == HOURS - 25 - 1                                   # less the excluded hours (A6) and
+    assert est.attrs["full_hours_left_out"] == 2                         # the hour above 99% (A5), both pools
 
 
 def test_the_exploration_views_leave_the_shocks_out(settings, store):

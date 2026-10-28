@@ -20,6 +20,11 @@ v3's lending pools join the primary sample at G2). Decided on 27 October 2026 (d
   significant at 5%, two-sided.
 * Because the effect enters linearly, beta's estimate is beta plus a term from the noise alone (`error`), and
   neither that term nor the standard error depends on beta: one set of noise draws gives power at every beta.
+* H1-P's precision (decided on 27 October 2026): the same draws for a combination of the coefficients
+  (`contrast`), the low-utilisation pools' response at their mean utilisation, phi + beta x U-bar; regressors
+  with no variation once the fixed effects are out are left out, as in estimation.fit; and the pools the pilot
+  lacked take the noise of a pilot pool of their kind (BTC, staked ETH), or of any pilot pool if it has none of
+  theirs (`any_kind`). The two one-sided tests' power is `equivalence_power`.
 """
 
 from __future__ import annotations
@@ -35,18 +40,25 @@ STATE_COLUMNS = ["symbol", "utilisation", "net_issuance_24h", "frozen_any", "pau
 SHOCK_COLUMNS = ["s1", "s2", "s1_prev24", "own_depeg"]
 STABLECOINS = {"DAI", "USDC", "USDS", "USDT", "USDe", "PYUSD", "GHO", "RLUSD", "USDG", "USDtb", "crvUSD", "LUSD",
                "FRAX", "mUSD", "EURC"}
+BTC = {"WBTC", "cbBTC", "tBTC", "FBTC", "LBTC", "eBTC"}
+STAKED_ETH = {"wstETH", "rETH", "weETH", "rsETH", "osETH", "ETHx", "cbETH", "ezETH"}
 BLOCK_DAYS = 7
 DAY = pd.Timedelta(days=1)
 
 
 def kind(pool: str) -> str:
-    """A pool's kind for lending noise: `stablecoin` or `WETH`, from its name's last word (its token)."""
+    """A pool's kind for noise, from its name's last word (its token): `stablecoin` or `WETH` for the lending pools;
+    `BTC`, `staked ETH` or `other` for the low-utilisation pools."""
     token = pool.split()[-1]
     if token == "WETH":
         return "WETH"
     if token in STABLECOINS:
         return "stablecoin"
-    raise ValueError(f"no kind for pool {pool!r}")
+    if token in BTC:
+        return "BTC"
+    if token in STAKED_ETH:
+        return "staked ETH"
+    return "other"
 
 
 def noise_matrix(pools: pd.Series, hours: pd.Series, residuals, seed: int = 20261027) -> pd.DataFrame:
@@ -98,16 +110,31 @@ class Simulation:
     draws noise as often as asked (`draws`); the regressors stay inside."""
 
     def __init__(self, settings, *, window: str = "confirmatory", pools="lending", markets=AAVE_V3,
-                 bandwidth: int = estimation.BANDWIDTH):
-        self._prepare(_regressors(settings, window, pools, markets), bandwidth)
+                 bandwidth: int = estimation.BANDWIDTH, contrast: dict | str | None = None):
+        self._prepare(_regressors(settings, window, pools, markets), bandwidth, contrast)
 
-    def _prepare(self, est: pd.DataFrame, bandwidth: int) -> None:
+    def _prepare(self, est: pd.DataFrame, bandwidth: int, contrast: dict | str | None = None) -> None:
+        """`contrast`: the combination of the coefficients to follow, as weights by regressor; None for beta alone,
+        "response" for phi + beta x U-bar, U-bar the sample's mean utilisation (H1-P)."""
         self._proj = estimation.Projection(est)
-        X = self._proj(est[REGRESSORS].to_numpy(dtype=float))
+        raw = est[REGRESSORS].to_numpy(dtype=float)
+        X = self._proj(raw)
+        keep = estimation.independent(X, raw)               # as estimation.fit: no variation left, left out
+        self.regressors = [c for c, k in zip(REGRESSORS, keep, strict=True) if k]
+        self.dropped = tuple(c for c in REGRESSORS if c not in self.regressors)
+        X = X[:, keep]
         self._X = X
         self._A = np.linalg.inv(X.T @ X)
-        self._j = REGRESSORS.index(estimation.TARGET)
-        self._w = X @ self._A[:, self._j]                    # beta's weight on each pool-hour
+        if contrast is None:
+            contrast = {estimation.TARGET: 1.0}
+        elif contrast == "response":
+            contrast = {"s": 1.0, estimation.TARGET: float(est["u10"].mean())}
+        missing = [c for c in contrast if c not in self.regressors]
+        if missing:
+            raise ValueError(f"the contrast needs {', '.join(missing)}, left out for want of variation")
+        self.contrast = dict(contrast)
+        self._c = np.array([self.contrast.get(r, 0.0) for r in self.regressors])
+        self._w = X @ (self._A @ self._c)                    # each pool-hour's weight in the contrast's estimate
         hours = pd.to_datetime(est["hour_utc"], utc=True)
         start = est.attrs.get("start", hours.min().floor("D"))
         n = ((hours - start) // pd.Timedelta(hours=1)).to_numpy()
@@ -121,6 +148,7 @@ class Simulation:
         self.bandwidth = bandwidth
         self.n = len(est)
         self.hours = int(est["hour_utc"].nunique())
+        self.span = self._T                                  # the hours the scores span: fixed-b's T
 
     def concentration(self) -> pd.Series:
         """Where beta's precision comes from, with the same noise everywhere: each pool-hour's weight in beta's
@@ -137,20 +165,21 @@ class Simulation:
         w2 = pd.Series(self._w ** 2).groupby(np.asarray(self.pools)[self._pool]).sum()
         return (w2 / w2.sum()).rename("share of beta's precision")
 
-    def lenders(self, noise: pd.DataFrame) -> pd.DataFrame:
-        """Where each pool's noise comes from: its own residuals, or those of the noise's pools of its kind."""
+    def lenders(self, noise: pd.DataFrame, any_kind: bool = False) -> pd.DataFrame:
+        """Where each pool's noise comes from: its own residuals, or those of the noise's pools of its kind (with
+        `any_kind`, any of the noise's pools if none is of its kind)."""
         rows = []
         for p in self.pools:
             if p in noise.columns:
                 rows.append((p, kind(p), "its own, the week shared with the others that have their own"))
             else:
-                same = [c for c in noise.columns if kind(c) == kind(p)]
-                if not same:
-                    raise ValueError(f"the noise has no pool of {p}'s kind ({kind(p)})")
-                rows.append((p, kind(p), "one of " + ", ".join(same) + " at random, a week drawn for it alone"))
+                same = _lenders(p, list(noise.columns), any_kind)
+                note = "" if any(kind(c) == kind(p) for c in noise.columns) else " (none of its kind)"
+                rows.append((p, kind(p), "one of " + ", ".join(same) + f" at random{note}, a week drawn for it alone"))
         return pd.DataFrame(rows, columns=["pool", "kind", "noise from"]).set_index("pool")
 
-    def _noise(self, E: np.ndarray, columns: list[str], rng, block_days: int = BLOCK_DAYS) -> tuple:
+    def _noise(self, E: np.ndarray, columns: list[str], rng, block_days: int = BLOCK_DAYS,
+               any_kind: bool = False) -> tuple:
         """One draw of noise for every pool-hour kept, and the column of `E` each value came from."""
         days = E.shape[0] // 24
         own = np.array([columns.index(p) if p in columns else -1 for p in self.pools])
@@ -160,7 +189,7 @@ class Simulation:
         lent = np.full((len(self.pools), nb), -1)
         for i, p in enumerate(self.pools):
             if own[i] < 0:
-                lent[i] = rng.choice([columns.index(c) for c in columns if kind(c) == kind(p)], size=nb)
+                lent[i] = rng.choice([columns.index(c) for c in _lenders(p, columns, any_kind)], size=nb)
         has_own = own[self._pool] >= 0
         row = np.where(has_own, 0, 1 + self._pool)
         col = np.where(has_own, own[self._pool], lent[self._pool, block])
@@ -168,24 +197,25 @@ class Simulation:
         return E[day * 24 + self._hod, col], col
 
     def _stats(self, eps: np.ndarray) -> tuple[float, float]:
-        """What the noise adds to beta's estimate, and beta's Driscoll-Kraay standard error."""
+        """What the noise adds to the contrast's estimate (beta's, by default), and its Driscoll-Kraay standard
+        error."""
         e = self._proj(eps)
         c = self._A @ (self._X.T @ e)                        # what the noise adds to each coefficient
         res = e - self._X @ c
-        g = np.bincount(self._t, weights=self._w * res, minlength=self._T)     # beta's score, hour by hour
+        g = np.bincount(self._t, weights=self._w * res, minlength=self._T)     # the contrast's score, by hour
         M = self.bandwidth
         lrv = g @ g + 2 * sum((1 - lag / M) * (g[lag:] @ g[:-lag]) for lag in range(1, M))
-        return float(c[self._j]), float(np.sqrt(lrv))
+        return float(self._c @ c), float(np.sqrt(lrv))
 
     def draws(self, noise: pd.DataFrame, reps: int = 1000, *, sd: dict | None = None, stress: float = 1.0,
-              seed: int = 20261027, block_days: int = BLOCK_DAYS) -> pd.DataFrame:
+              seed: int = 20261027, block_days: int = BLOCK_DAYS, any_kind: bool = False) -> pd.DataFrame:
         """`reps` draws of noise (the module's head): for each, what it adds to beta's estimate (`error`) and beta's
         Driscoll-Kraay standard error (`se`). Two sensitivities: `sd`, each pool's noise rescaled to this standard
         deviation (pools left out keep the noise's own spread); `stress`, the noise multiplied by this in the 1% of
         pool-hours with the largest adverse moves (S1)."""
         E = noise.to_numpy(dtype=float)
         columns = list(noise.columns)
-        self.lenders(noise)                                  # every pool has noise of its kind
+        self.lenders(noise, any_kind)                        # every pool has noise of its kind
         own_sd = E.std(axis=0)
         scale = np.ones((len(self.pools), len(columns)))
         for i, p in enumerate(self.pools):
@@ -195,9 +225,20 @@ class Simulation:
         rng = np.random.default_rng(seed)
         out = np.empty((reps, 2))
         for r in range(reps):
-            eps, col = self._noise(E, columns, rng, block_days)
+            eps, col = self._noise(E, columns, rng, block_days, any_kind)
             out[r] = self._stats(eps * scale[self._pool, col] * top)
         return pd.DataFrame(out, columns=["error", "se"])
+
+
+def _lenders(pool: str, columns: list[str], any_kind: bool) -> list[str]:
+    """The noise's pools a pool without its own may borrow from: those of its kind, or with `any_kind` all of them
+    if none is."""
+    same = [c for c in columns if kind(c) == kind(pool)]
+    if same:
+        return same
+    if any_kind:
+        return list(columns)
+    raise ValueError(f"the noise has no pool of {pool}'s kind ({kind(pool)})")
 
 
 def power(draws: pd.DataFrame, beta: float, critical_value: float) -> float:
@@ -215,3 +256,15 @@ def mde(draws: pd.DataFrame, critical_value: float, target: float = 0.8) -> floa
         mid = (lo + hi) / 2
         lo, hi = (mid, hi) if power(draws, mid, critical_value) < target else (lo, mid)
     return hi
+
+
+def equivalence_power(draws: pd.DataFrame, bound: float, critical_value: float, theta: float = 0.0) -> float:
+    """The share of draws in which the two one-sided tests show the response inside +/- `bound` (its interval at
+    `critical_value`, the 90% one for tests at 5%), if the response is `theta`."""
+    value, half = theta + draws["error"], critical_value * draws["se"]
+    return float(((value - half > -bound) & (value + half < bound)).mean())
+
+
+def equivalence_bound(draws: pd.DataFrame, critical_value: float, target: float = 0.8) -> float:
+    """The narrowest bound the two one-sided tests reach with probability `target` when the response is zero."""
+    return float(np.quantile(np.abs(draws["error"]) + critical_value * draws["se"], target))
