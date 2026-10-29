@@ -4,9 +4,10 @@
 choices below. None of those in the first table changes a
 hypothesis, an estimating equation or a variable definition. Those that change what the design says about data
 collection should be entered in its deviations log before the design is registered (gate G0); the first table
-is written in the log's own columns for that purpose. The second table, decided on 24 and 25 October 2026
-before and while the derived tables of chunk 9 were built, does change variable definitions and, in its fifth
-row, the model: it is for the deviations log too, and for the supervisors to confirm before gate G2.
+is written in the log's own columns for that purpose. The second table, decided from 24 to 29 October 2026,
+before, while and after the derived tables of chunk 9 were built, the outcomes still blinded, does change
+variable definitions and, in its fifth row, the model (a covariate that its last row, of 29 October, keeps out
+of equation (1)): it is for the deviations log too, and for the supervisors to confirm before gate G2.
 
 On 26 October 2026 it was decided that nothing is registered or published while the work is under way: the
 design's gates are internal milestones, recorded by git tags and the data's checksums, and one replication package
@@ -66,7 +67,8 @@ registration made at the time, it is the record a reader has of what was decided
 
 Taken before D4 to D6 were built and before any outcome was examined, on the facts of the stored tables given
 in each row. Rows 1, 4 and 5 change a variable definition or the model, so they are deviations from the design;
-row 5 is to be confirmed with the supervisors before gate G2. Rows 6 to 16 were decided on 25 October, after D3
+row 5's covariate was kept out of equation (1) by the author on 29 October 2026 (the table's last row), its
+robustness check kept. Rows 6 to 16 were decided on 25 October, after D3
 was built: rows 6, 8, 9 and 10 change who counts as a pure supplier or add an outcome, so they are deviations to
 log (row 6 by 0.07% of supply, logged without a separate confirmation); row 16 adds episodes by the design's own
 rule that oracle incidents enter the episode list; the others settle what the design leaves open. Rows 17 to 30
@@ -74,8 +76,9 @@ were decided later on 25 October, while D4 to D6 were built and checked and befo
 outcome: rows 18 and 22 refine a variable's definition, rows 27, 28 and 30 change the pool list or add a check
 (deviations to log, as is row 29, which applies the design's own rule), and the others settle what the design
 leaves open or implement it. The rows of 27 to 29 October were decided before G2, the outcomes still blinded; of
-those of 29 October, the primary sample, H1-P's part in the decision, the hours of cover and the reason for fixed-b
-critical values change the design and are in its deviations log.
+those of 29 October, the primary sample, H1-P's part in the decision, the hours of cover, the reason for fixed-b
+critical values, A5's reading of R14, the horizons of 12 and 48 hours and the covariate kept out change the design
+and are in its deviations log.
 
 | Date | Section | Change | Reason |
 | --- | --- | --- | --- |
@@ -118,7 +121,7 @@ critical values change the design and are in its deviations log.
 | 26 Oct 2026 | Derived tables: D6 (deposit addresses: the hand check's pass rule) | The forwarding rule passes its hand check if at least 45 of the 50 sampled deposit addresses (90%) behave as deposit addresses (tools/hand_checks/README.md); otherwise the rule is tightened and a new sample drawn before G1 | Fixed before the check is made. Passing bounds the share of true deposit addresses above 80% (one-sided 95%, Clopper-Pearson); a rule right for 95% of addresses passes 96% of the time, one right for 90% only 62%, so in effect it asks for about 95%. Exchanges are one class of a secondary outcome |
 | 26 Oct 2026 | Secondary outcome (where withdrawn funds go: back into the same pool, 2a) | A seventh class, `same_pool`: what a wallet puts back within the hour into the pool it withdrew from, in later transactions. `lending` now means another venue, as the design says (another of the study's pools among them) (0.10.2) | In the run of 26 October, 34% of what Aave Core's withdrawals sent to lending venues within the hour went back into the same pool (39% across the Aave-family markets in the trial before the probes); counted as another venue, it would have read as funds moved where they were not |
 | 26 Oct 2026 | Secondary outcome (where withdrawn funds go: recognisable contracts, 3a) | Converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter) and redemption queues (Lido's, Kelp's) count as `swap`: exchanged for another asset. MEV bots, bridges, Sky's own contracts and flash lenders are named in `config/destinations.yaml` (`named:`) and stay `unidentified`, counted by kind in each month's manifest; so is collateral posted to the study's Comets (a token sent to a Comet that is not its base asset is not lent) (0.10.2) | No new classes beyond the seventh: a bridge or a bot is neither another venue, nor an exchange, nor held, but counted apart its share is no longer opaque. Of the 30 contracts not recognised that received the most in the run ($98.6bn), these covered $75bn |
-| 26 Oct 2026 | Secondary outcome (ether after a withdrawal, 1a, reopening 25 October) | Ether paid out for withdrawn WETH (Aave's gateways, Compound's bulker) is followed: the owner's own transactions that send ether within the hour after the withdrawal (BigQuery's `transactions`, with `receipts` for their status), first in, first out as for tokens. Ether a contract owner moves is in no transaction of its own and stays unobserved; that the gateway paid the owner is checked from the endpoint on a sample. Scanned after 1 November, when the free allowance is fresh (0.11.0) | 37% of the WETH withdrawn net of round trips, and 67% of pure suppliers', was paid out as ether: without it the WETH pools' destinations would be mostly unobserved. About 6 GiB a month, 210 GiB in all |
+| 26 Oct 2026 | Secondary outcome (ether after a withdrawal, 1a, reopening 25 October) | Ether paid out for withdrawn WETH (Aave's gateways, Compound's bulker) is followed: the owner's own transactions that send ether within the hour after the withdrawal (BigQuery's `transactions`, with `receipts` for their status), first in, first out as for tokens. Ether a contract owner moves is in no transaction of its own and stays unobserved; that the gateway paid the owner is checked from the endpoint on a sample. Scanned after 1 November, when the free allowance is fresh (0.11.0); in the end scanned on 26 October (0.11.1) | 37% of the WETH withdrawn net of round trips, and 67% of pure suppliers', was paid out as ether: without it the WETH pools' destinations would be mostly unobserved. About 6 GiB a month, 210 GiB in all |
 | 26 Oct 2026 | Sample (MEV bots: a falsification test, (a)) | The confirmatory sample stays the pure suppliers. A falsification test is added for G2: β without the wallets linked to the MEV bots named in `config/destinations.yaml` (D6's group `pure_no_bots`, 0.12.0), beside `pure_direct`, which drops the vaults and contracts among them. Linked: the bots, the accounts that sent the transactions creating them, and funders, whose withdrawal was paid to a named bot or who sent the withdrawn token (or ether) to one in the block of the withdrawal (R12; D6_bot_links). A funder leaves the group only in the months in which it is known as one from another month, so that no wallet leaves it because of where that month's withdrawals went. Complementarity predicts that β survives; parked arbitrage capital, that it falls | Bots park idle capital where yields are high, at high utilisation, and pull it when prices move to fund arbitrage or liquidations: that composition alone gives β > 0 with nobody reacting to scarcity. H1-P does not separate it, nor probably H1-S (bots are large balances); H4 and the destinations test do. Leaving the bots' wallets out of the primary sample would select on an outcome, where withdrawals went. In the run of 26 October 1,641 wallets sent withdrawn funds to the nine named bots, 1,448 of them to one that also fills 1inch Fusion orders, most once or twice: makers swapping, not funders. The 103 wallets that paid a bot in the block of their withdrawal carried 98.8% of the dollars (80 contracts, 18 plain accounts, 5 vaults; pure in 76% of their wallet-hours). The month rule leaves 6.7% of those dollars in the group (32 funders seen in one month only); none of the bots' creators ever supplied |
 | 26 Oct 2026 | Blinding (the secret shift, (b)) | Until G2 every column of D6_shocks is moved forward by one secret whole number of days, drawn once uniformly among 30 to 153, for all pools together, circularly within the analysis window (`ch1runs blind`, or notebook 02; `ch1runs.analysis.blinding`). The number and a random salt are kept in `<data>/blinding/s1_shift.json` (readable by its owner only), outside the repository; the SHA-256 of the salt and the number goes into `docs/blinding_fingerprint.txt`, committed and e-mailed to the supervisors the day it is drawn. The blinded loader (`ch1runs.analysis.panel.load_panel`) stops if the file no longer matches the fingerprint, and unblinds only once the repository has the tag of the registered code, `code-g2` | The design blinds S1 until the analysis code is registered. Moving every shock column together keeps their joint shape (S1 with S2, each with its lags) and their size and clustering, so the code is written and checked on realistic data while no shock sits beside the withdrawals after it. At least 30 days, so that no episode, which lasts days, overlaps its own withdrawals; at most 153, so that the pilot's 183 days, wrapped round, stay 30 days or more from the true alignment. The fingerprint shows at unblinding that the number was not drawn again; it cannot stop the file being opened, or the blinded shocks being compared with D6_shocks read on their own, which rest on the author's word |
 | 26 Oct 2026 | Outcomes (robustness: what is put back within a day, (b)) | A robustness outcome, beside the primary one, which is unchanged, and to be registered with the analysis code at G2: `outflow_24h_kept_out` (D6_outcomes, 0.15.0), the 24-hour outflow without what each wallet puts back. Each withdrawal counts net of the deposits the same wallet makes into the same pool after it, in its hour or the 24 hours after (each deposit goes to the wallet's earliest withdrawals from the pool still open, first in first out, once; both net of same-transaction round trips), each wallet's counted up to its balance at the start of hour t; its window runs to t + 48. The lagged outflows among the controls stay the primary's, since the kept-out outflow at t - 25 would use deposits made after t. D6_outcomes is rebuilt (data v2.1); D6_state, D6_pools and every other table are unchanged | Looking at the frozen data (notebook 01, section 9) showed that much of what is withdrawn comes back within a day. Of all wallets' withdrawals over the confirmatory window, 62% came back within 24 hours in Aave Core USDC, 63% in Core WETH, 64% in Core USDS and 46% in Core USDT. In Core USDC one plain wallet, a pure supplier, withdrew $33bn from December 2025, 30% of the pool's withdrawals over the window, almost always at 23:00 UTC, and put 99% of it back within 24 hours. Over October 2023 to September 2026 the pure suppliers' mean 24-hour outflow in Core USDC is 2.90% of their balance, of which 1.12% stays out (`qa panel`). A withdrawal put back within a day is not a run: counting it adds noise to the outcome, inflates the smallest effect of interest (10% of the mean daily outflow), and the pilot, which ends before December 2025, understates that noise. Decided while S1 is blinded, before any shock was set against an outcome |
@@ -152,9 +155,10 @@ critical values change the design and are in its deviations log.
 | 29 Oct 2026 | Inference (H1-P: the override alone) | H1-P counts in the decision only through the design's override, on every low-utilisation pool (`estimation.sample(..., keep_few=True)`): its response significantly positive means Not supported. Its equivalence to zero is no longer a condition of Support. The decision's table reports it, with the narrowest band the two one-sided tests show the response inside (`Equivalence.band`, the farther end of its 90% interval from zero), on every low-utilisation pool and on those with 100 or more suppliers (`Result.h1p_few`); its column `read` marks the conditions the rule reads (`confirmatory.decide`, 0.22.0). A change to the decision rule: a deviation to log | With the pilot's noise and no response, the two one-sided tests at ±0.00173 succeed 78% of the time on all eleven low-utilisation pools, whose precision lies half in the eight with fewer than 100 suppliers (Core RLUSD's 18% on noise borrowed from pools of other kinds), and 1% on the three with 100 or more (2.3 times the bound for 80%); the override catches a response the size of the bound 82% of the time on all eleven and 27% on the three, with false alarms 1.6% and 2.5% of the time. A required equivalence would have made Support rest on the thin pools, or put it out of reach; in the override a thin pool can only count against H1. Decided with the author |
 | 29 Oct 2026 | Robustness (the sample rows, and A1 on the primary sample) | The robustness set's row for the pools of few suppliers becomes β with them, the primary sample of 28 October, and the row without the USDS pools goes, the primary sample having left them out (`robustness.samples`, 0.22.0). A1's report and the collateral left out are read on the primary sample's pools (`robustness.shock_variance`, `variants.heavy_collateral`): in the confirmatory window S1 keeps 44% of its variance after the hour effects and 36% after both sets, carried by about 174 effective days of 913 (40%, 32.5% and 220 with every lending pool), and five collaterals back 10% or more of some pool's debt, wstETH, weETH, WETH, WBTC and cbBTC (sUSDe and USDS backed Core USDS's and Core USDe's) | Follows the row above: the checks ask whether β keeps its sign and rough size on the sample that carries the claim |
 | 29 Oct 2026 | Data collection: R14 (the withdrawals that failed) | The code's reading of the design's R14 ("BigQuery transactions with failed status, and traces; months with any pool above 95%"): the calls, at any depth, to each Aave-family market's Pool with withdraw(address,uint256,address) and to each Compound v3 market with withdraw, withdrawTo or withdrawFrom, from BigQuery's `traces`, kept when the call failed (the trace's error) or its transaction did (receipt status 0), with the transaction's sender and target; the months those of the extraction window in which some lending or low-utilisation pool passed 95% utilisation in an hour (D6_state: 31 of 36); the revert data (the calls' output) read only with `--revert-data` (`failed.py`, 0.23.0); and the limit per query (`bigquery.max_gib_per_query`) raised from 200 to 400 GiB, as the dry run (29 October) puts the months from September 2025 on at 203 to 328 GiB, 359 with the revert data (0.23.1) | A failed withdrawal sent straight to a pool is in R13 already; one through a router, a gateway or a wallet contract left no log and is a call inside its transaction, so only traces show it. Traces are partitioned by month and not clustered, so each month's query pays for its columns over the whole month: the dry run (`ch1runs failed-withdrawals --dry-run`, free) prices every month, with and without the revert data, before anything runs. The design's rule keeps 31 of the 36 months, so it saves little. The limit per query is there to stop a query that reads far more than its plan (one over the whole of `traces` would read tens of TiB); 400 GiB still does, and the limit on a command ($40) and each job's own cap (its estimate plus 10%) stay |
-| 29 Oct 2026 | Robustness: A5, the withdrawals that failed for want of cash (with the author) | The outflow wanted replaces the outcome in two checks of the robustness set, and in a third with the hours above 99% kept (`outflow_24h_with_failed`, `outflow_24h_with_failed_strict`; D6_outcomes, 0.24.0). A withdrawal failed for want of cash when it was a call to an Aave-family Pool that failed itself with `Panic(0x11)` (R14). Each wallet counts once in an outcome's window, at its largest attempt in hours t + 1 to t + 24, net of what it withdrew from the pool from the window's first attempt's hour to t + 24 (that hour's earlier withdrawals too: the netting errs low), up to its balance at t as the outflow is, so that an attempt at "all of it" asks for the whole balance; a router's call counts for its transaction's sender when the router holds nothing in the pool and the sender does. The strict variant keeps only the attempts whose amount was above the pool's spare cash at the start of their hour ("all of it" states none: left out), netted from the same first attempt as the other, so that it is never above it (0.24.1). Compound v3's failed calls, and the months without R14 (no pool above 95%), add nothing | R14's revert data (0.23.2): 7,533 of the 18,956 calls that failed are the Aave-family Pools' `Panic(0x11)`, and 79% of those with a stated amount asked for more than D6_state's spare cash at the hour's start, against 0 to 2% of the refusals for health factor (3,911), balance (2,259) or a zero amount (1,500), the owners' own and not censoring; no failed call on Compound v3 asked for more than its spare cash. Bots retry: the 7,533 calls are 2,674 owner-pool-hours, up to 233 in one hour, so counting calls would let one bot weigh most. Without the netting, an owner who failed and then got out within the day would count twice. None failed for want of cash in the pilot window, so A5's rows are rehearsed on a constructed world and run on real failures once, after G2. R14 sees only the calls made: a front-end that caps a withdrawal at the cash there is leaves none, so the outflow wanted is a floor under the demand that went unmet, and a β that does not move is no proof that the cap did not bind |
+| 29 Oct 2026 | Robustness: A5, the withdrawals that failed for want of cash (with the author) | The outflow wanted replaces the outcome in two checks of the robustness set, and in a third with the hours above 99% kept (`outflow_24h_with_failed`, `outflow_24h_with_failed_strict`; D6_outcomes, 0.24.0). A withdrawal failed for want of cash when it was a call to an Aave-family Pool that failed itself with `Panic(0x11)` (R14). Each wallet counts once in an outcome's window, at its largest attempt in hours t + 1 to t + 24, net of what it withdrew from the pool from the window's first attempt's hour to t + 24 (that hour's earlier withdrawals too: the netting errs low), up to its balance at t as the outflow is, so that an attempt at "all of it" asks for the whole balance; a router's call counts for its transaction's sender when the router holds nothing in the pool and the sender does. The strict variant keeps only the attempts whose amount was above the pool's spare cash at the start of their hour ("all of it" states none: left out), netted from the same first attempt as the other, so that it is never above it (0.24.1). Compound v3's failed calls, and the months without R14 (no pool above 95%), add nothing | R14's revert data (0.23.2): 7,533 of the 18,956 calls that failed are the Aave-family Pools' `Panic(0x11)`, and 78% of those with a stated amount (5,193 of 6,619) asked for more than D6_state's spare cash at the hour's start, against 0 to 2% of the refusals for health factor (3,911), balance (2,259) or a zero amount (1,500), the owners' own and not censoring; no failed call on Compound v3 asked for more than its spare cash. Bots retry: the 7,533 calls are 2,674 owner-pool-hours, up to 233 in one hour, so counting calls would let one bot weigh most. Without the netting, an owner who failed and then got out within the day would count twice. None failed for want of cash in the pilot window, so A5's rows are rehearsed on a constructed world and run on real failures once, after G2. R14 sees only the calls made: a front-end that caps a withdrawal at the cash there is leaves none, so the outflow wanted is a floor under the demand that went unmet, and a β that does not move is no proof that the cap did not bind |
 | 29 Oct 2026 | The horizons: 12 and 48 hours (with the author) | D6_outcomes gains the outflow over 12 and 48 hours (0.24.0), and the secondary horizons (notebook 04, section 25) are 1, 6, 12, 24, 48 and 72, each at a bandwidth of twice its horizon: the design's figure of "the response over 1 to 48 hours" spans it at five points, with 72 beside them, rather than at every hour. Logged in the design's deviations log | D6_outcomes held 1, 6, 24, 72 and 168 hours: nothing between 6 and 24, and no 48, the end of the design's span. Every hour would be 44 more columns a group in every market-month for a figure whose shape five points already show, and A5's change rebuilt D6_outcomes anyway |
 | 29 Oct 2026 | Secondary horizons and replications (notebook 04, part 4) | The code's reading of the design (`analysis/replication.py`, 0.23.0): the horizons of 1, 6 and 72 hours, with 24 beside them, each at a bandwidth of twice its horizon; the figure at those horizons, D6_outcomes holding none between them; the replication on SparkLend's and Compound v3's lending pools together, by the primary sample's rule (Spark PYUSD, with no non-intermediated supplier before entry, left out), each protocol's pools beside, and the design's rule: the primary beta's sign, and a 90% interval that excludes zero; the paused pools left out of their whole episode (24 October) as the replication's check, only Compound v3 having paused; and the second look on every market's lending pools, read only after an Inconclusive outcome | In the blinded pilot the replication's standard error is nearly four times the primary sample's; on the confirmatory window, with the pilot's noise, the replication would pass 69% of the time at the smallest effect of interest (minimum detectable effect 1.16 times it), so a failure to replicate is weak evidence. The second look, on eight pools, has power of 100% (0.47 times) |
+| 29 Oct 2026 | The model (the uncovered-loss covariate of row 5; with the author) | Kept out of equation (1), whose terms (`estimation.EQ1`) never held it; row 5's robustness check stays: β without the pool-hours whose uncovered loss passes 0.5% of supply (the robustness set, notebook 04, section 20), the analysis of those hours apart not run, as they are one pool's (`robustness.NOT_RUN`). Logged in the design's deviations log | In the pilot the loss is zero in every hour (the first deficit in an Aave v3 lending pool is recorded on 26 February 2025), so the covariate could be neither estimated nor checked where the code is written: with it the estimator stopped with a singular matrix (27 October). In the confirmatory window it is dust (at most 0.003% of supply) in every Aave v3 lending pool but Core WETH, where it is about 2.6% to 2.8% from 18:00 UTC on 6 May 2026 to the window's end, nearly constant within each pool-month and so mostly absorbed by the pool-month fixed effects; the check that sets those 3,533 pool-hours apart says more than the covariate could |
 
 ## Further choices (no change to the design)
 
@@ -578,226 +582,233 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
 
 ## Open questions
 
-* **S2's line, and where the frozen pool rules and the design's sample table differ.** Answered on 25 October
-  2026: S2 is the design's band (second table, row 17), and the frozen rules govern the pool list (rows 27 to 30).
-* **Rebuilding R13 without a Google Cloud account.** Anyone can rebuild the other tables with an archive
-  endpoint alone; R13 needs a Google Cloud project (and pays beyond the free tier). The stored answers and
-  R13 itself will be deposited, so the analysis is reproducible from them; a rebuild from the endpoint alone
-  would need some 9 million calls and is not written. To revisit if a reviewer asks.
+* **The supervisors' confirmation (before G2).** The second table is for the supervisors to confirm before gate G2
+  (its introduction), and its row of 27 October on randomisation inference's shifts asks it in so many words, with
+  the alternative of every shift once S1 is unblinded (the code keeps the 30 days either side of the truth after
+  unblinding too, so that the test run is the one rehearsed on the pilot). To do at G2, before the tag `code-g2`,
+  which registers what docs/g2_record.json holds (docs/pipeline.md, gate G2).
+* **Rebuilding R13 without a Google Cloud account.** Anyone can rebuild the other tables with an archive endpoint
+  alone; R13 needs a Google Cloud project (and pays beyond the free tier). The stored answers and R13 itself will be
+  deposited, so the analysis is reproducible from them; a rebuild from the endpoint alone would need some 9 million
+  calls and is not written. To revisit if a reviewer asks.
+* **Oracle parameters outside R4 and R6 (H4, H5).** Aave's risk oracle also sets the parameters of price adapters
+  (CAPO's snapshot ratio and growth cap) through BGD's AgentHub. These are not reserve configuration events, so R18's
+  action table does not see them; the wstETH incident of 10 March 2026 was one. The adapters' own events could be
+  added to R18 cheaply. To decide whether H4's or H5's analysis needs them (chunk 12).
+* **Aave's WETH deficit after the window (before the prospective run).** The deficit of 52,964 WETH that Aave Core
+  recorded on 6 May 2026 is uncovered on 30 September (24 October, row 5). Whether and when it was covered after the
+  window (by Umbrella, the treasury or a restitution) is to be read on Aave's governance forum: it bears on the
+  prospective run and on how the hours after 6 May are read, not on the registered test, whose robustness check sets
+  those hours apart whatever the answer (the uncovered-loss covariate was kept out of equation (1) on 29 October,
+  below). (Answered on 24 October: the rsETH positions on Compound v3, 26,000 rsETH in the WETH Comet and 9,000 in
+  the wstETH Comet against 11,962.6 WETH and 3,905.8 wstETH borrowed on 18 April 2026, were absorbed on 9 May with
+  rsETH valued at nil, and the Comets' reserves were made good within two hours.)
+* **Data deposit size.** Data v2.2 hold 7.6 GB in the 7,306 files CHECKSUMS.sha256 lists (raw 3.9 GB, derived 1.9 GB,
+  source 1.8 GB; measured on 29 October 2026). OSF Storage allows 5 GB for a private project and 50 GB for a public
+  one: the whole deposit fits a public project, and without `source/` (5.8 GB; the code rebuilds it, from an endpoint
+  and BigQuery) it would still not fit a private one. To decide at the deposit: OSF alone, public, or a data
+  repository linked from OSF.
+* **Licence for the data.** CC BY 4.0 is suggested for the deposited data and documentation; to confirm with the
+  supervisors and the university's research data policy. Binance's data come under CC BY-NC-SA 4.0, whose share-alike
+  terms would reach the tables built from them (exchange prices, below).
+
+## Answered questions
+
+Newest first, each with its answer, then what was asked.
+
+* **The uncovered-loss covariate in equation (1).** Answered on 29 October 2026 by the author (second table, last
+  row): kept out of equation (1), whose terms (`estimation.EQ1`) never had it; row 5's robustness check stays, β
+  without the pool-hours whose uncovered loss passes 0.5% of supply (Core WETH's 3,533, from 6 May 2026). Asked:
+  decided on 24 October (row 5, to be confirmed with the supervisors), the covariate is zero in every pilot hour (the
+  first deficit in an Aave v3 lending pool is recorded on 26 February 2025), so with it the estimator stopped on the
+  pilot with a singular matrix (27 October), and the code has since left out, and named, a term with no variation
+  (0.18.0). In the confirmatory window it is dust (at most 0.003% of supply) in every Aave v3 lending pool but Core
+  WETH, where it is about 2.6% to 2.8% from 18:00 UTC on 6 May 2026 to the end; nearly constant within each
+  pool-month, it is mostly absorbed by the pool-month fixed effects, and the robustness check says more than the
+  covariate can.
 * **R14 from BigQuery (chunk 11).** Answered on 29 October 2026 by the author: run over the design's 31 months with
   the revert data, 6.28 TiB billed, $39.28 at the list price before the free TiB a month (its dry run: 5,866 GiB,
   $35.80, or 6,443 GiB, $39.33, with the revert data). 15,466 of the 18,956 calls that failed carry revert data,
-  which names the pools' own refusals (health factor, balance, a zero amount, a pause) apart from the rest; how A5
-  reads them is the next question. Before: failed withdrawals through routers need `traces`, a large table, to be
-  dry-run with the same guards before choosing (R12's transfers, the other half of this question, come from
-  `token_transfers`: 25 October, first table); the scan was written in 0.23.0 (second table).
+  which names the pools' own refusals (health factor, balance, a zero amount, a pause) apart from the rest; A5's
+  reading of them is the next answer, and `qa failed` checks R14 and that reading (0.25.0). Asked: failed withdrawals
+  through routers need `traces`, a large table, to be dry-run with the same guards before choosing (R12's transfers,
+  the other half of this question, come from `token_transfers`: 25 October, first table); the scan was written in
+  0.23.0 (second table).
 * **A5: the withdrawals that failed for want of cash.** Answered on 29 October 2026 by the author (second table;
   0.24.0): `Panic(0x11)` on an Aave-family Pool, with the amount above the hour's spare cash as a stricter variant;
   each owner once in an outcome's window, at its largest attempt; an "all of it" valued at the owner's balance; the
   failed amount added to the outflow, net of what the owner withdrew later in the window. Asked: R14 holds 36,000
-  calls, 17,044 that went through in a transaction that failed for another reason and 18,956 that failed
-  themselves, 7,533 of them the Aave-family Pools' `Panic(0x11)` (79% of those with a stated amount above D6_state's
-  spare cash at the hour's start, against 0 to 2% of the other refusals); none on Compound v3, nor any in the pilot
-  window, asked for more than the spare cash.
-* **The response at every hour from 1 to 48.** Answered on 29 October 2026 by the author: D6_outcomes gains 12 and
-  48 hours, so the figure shows 1, 6, 12, 24, 48 and 72, not every hour (second table; 0.24.0). Asked: the design
-  shows "the response over 1 to 48 hours" as a figure, and D6_outcomes held the outflow over 1, 6, 24, 72 and 168
-  hours.
-* **Ether after a withdrawal (R12).** Answered on 26 October 2026 (1a): the owners' own payments of ether within
-  the hour are followed, from BigQuery's `transactions` after 1 November (second table). First answered on 25
-  October: reported as unobserved. Following
-  it would need BigQuery's `transactions` (an owner's own payments; about the size of a month's token transfers
-  again) or `traces` (contracts' payments too; far more). **Reopened on 26 October (before G1):** the answer
-  rested on "about 9% of WETH withdrawn by value", which counted gross withdrawals; flash loans are most of
-  those. Net of round trips, the trial of 0.10.0 on the Mac's data (Aave Core, Prime and SparkLend, October 2023
-  to September 2026) finds 37% of the $150bn of WETH withdrawn paid out as ether, and 67% of pure suppliers'
-  WETH (one wallet took 266,000 WETH out through Aave's gateway in November 2023 alone): 8.6% of all $649bn
-  withdrawn. To decide: keep it unobserved and report WETH's destinations apart, or follow the owners' own
-  payments of ether within the hour (`transactions`, one more scan a month).
-* **Recognisable contracts that fit none of the six classes (D6_destinations).** Answered on 26 October 2026 (3a;
-  second table). Of the 30 contracts
-  not recognised that received the most in the run of 26 October ($98.6bn), the venues and swap contracts are
-  named in `config/destinations.yaml` (0.10.1). The rest are recognisable but are none of the classes as defined:
-  converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter; $5.7bn), redemption queues (Lido's,
-  Kelp's; $4bn), bridges (USDT0's adapter, Ethena's USDe bridge, Plasma's USD vault; $4.1bn), MEV bots (six
-  labelled so on Etherscan and three unlabelled contracts that look like bots: payments from block builders, or
-  a labelled bot's creator; $45.6bn), Sky's AllocatorBuffer ($11.5bn, nearly all from SparkLend's USDS pool) and
-  flash lenders repaid in position unwinds ($2.4bn). To decide: converters and redemptions as
-  swaps (exchanged for another asset), the rest named and counted apart within `unidentified`; or classes of
-  their own; or left unidentified.
-* **Trading bots among the pure suppliers (before G2).** Answered on 26 October 2026 ((a); second table: a
-  falsification test without the bots' wallets, the sample unchanged). The 1,631 wallets that sent withdrawn
-  funds to those MEV bots are pure suppliers in 48% of their wallet-hours; most are contracts (R15's
-  `contract`), some are bots themselves. A bot withdraws when an arbitrage opens, which is when prices move: its withdrawals could look like
-  runs in shock hours. `pure_direct` leaves out contracts and so most of them; whether the confirmatory sample
-  should leave out wallets that fund MEV bots, or label bots in R15, is to be decided before G2.
-* **Back into the same pool (D6_destinations).** Answered on 26 October 2026 (2a; second table). The same trial finds 39% of the $63bn sent to lending venues
-  within the hour went back into the pool it was withdrawn from (in later transactions: same-transaction round
-  trips are netted out already). It is counted as `lending`, and apart in each month's manifest. To decide
-  before G1: a class of its own, so that `lending` means another venue as the design says, or a column beside
-  `lending` for the analysis to subtract.
-
-* **Oracle parameters outside R4 and R6 (H4, H5).** Aave's risk oracle also sets the parameters of price
-  adapters (CAPO's snapshot ratio and growth cap) through BGD's AgentHub. These are not reserve
-  configuration events, so R18's action table does not see them; the wstETH incident of 10 March 2026 was
-  one. The adapters' own events could be added to R18 cheaply. To decide whether H4's or H5's analysis needs
-  them.
-* **The reason for fixed-b critical values (before G2).** The design gives "the variation comes from about a dozen
+  calls, 17,044 that went through in a transaction that failed for another reason and 18,956 that failed themselves,
+  7,533 of them the Aave-family Pools' `Panic(0x11)` (78% of those with a stated amount above D6_state's spare cash
+  at the hour's start, against 0 to 2% of the other refusals); none on Compound v3, nor any in the pilot window,
+  asked for more than the spare cash.
+* **The response at every hour from 1 to 48.** Answered on 29 October 2026 by the author: D6_outcomes gains 12 and 48
+  hours, so the figure shows 1, 6, 12, 24, 48 and 72, not every hour (second table; 0.24.0). Asked: the design shows
+  "the response over 1 to 48 hours" as a figure, and D6_outcomes held the outflow over 1, 6, 24, 72 and 168 hours.
+* **The reason for fixed-b critical values.** Answered on 29 October 2026 (second table): the reason is reworded in
+  the design, and the critical values stay. Asked: the design gives "the variation comes from about a dozen
   episodes". With the realised regressors of the confirmatory window, β's precision spreads over about 229 effective
-  days of 913 with every lending pool and about 156 on the primary sample (the top 20 days give 21% and 26%;
-  notebook 03, section 20), and at a 48-hour bandwidth the correction is small (1.971 against 1.96). Answered on 29
-  October 2026 (second table): the reason is reworded in the design, and the critical values stay.
-* **The bandwidth (before G2).** The design sets 48 hours; Lazarus, Lewis, Stock and Watson (2018) recommend a
-  longer one with fixed-b critical values (about 85 hours in the pilot and 190 in the confirmatory window), or the
-  equal-weighted cosine estimator. On the blinded pilot, since the number was drawn again, β's standard error is
-  still rising at 48 hours (0.00165, and 0.00178 at five days and a week; notebook 03, section 8; at a week the
-  fixed-b interval is 12% wider, notebook 04, section 18), where with the first number it had levelled off at 48 to
-  72 hours: the curve moves with where the shocks sit, so its median over the
-  randomisation's shifts would be the steadier guide. To decide with the reason for fixed-b critical values.
-  Answered on 29 October 2026 (second table, the reason for fixed-b critical values): the bandwidth stays twice
-  the horizon, 48 hours, and the longer ones are reported as checks (notebook 04, section 18).
-* **H1-P's power (before G2).** Support needed H1-P's equivalence. With the pilot's noise, the two one-sided
-  tests at ±0.00173 succeed on the confirmatory window 78% of the time if the low-utilisation pools' response is
-  exactly zero (57% at ±0.00145, 1% at ±0.00087; the narrowest bound reached four times in five is 0.00177, just
-  above the registered one; 80% under the wider exclusion, before 28 October), and less
-  often if the confirmatory window is noisier than the pilot, as it is for the lending pools, or the response small
-  but not zero. Core LINK carries 38% of the response's precision and Core RLUSD 18%, its noise borrowed from pools
-  of other kinds (notebook 04, section 7; 1,000 draws, 28 October 2026, `power.Simulation`: no outcome beside a
-  shock). So the test could end in Support at most a little under four times in five even if H1 were true. Options:
-  accept it and say so; widen the bound; add SparkLend's low-utilisation pools to H1-P; or let H1-P count only
-  through its override. The sensitivity notebook 03 ran for the lending pools, each pool's noise at its own spread
-  in the confirmatory window, would read the low-utilisation pools' confirmatory outcomes with no shock, so it
-  waits for the author's agreement. The options simulated on 29 October (1,000 draws each, the same noise):
-  power is 93% at ±1.25 times the bound and 98% at ±1.5 times (the bound reached 90% of the time is 1.17 times,
-  95% 1.30 times), and 48% at the registered bound if the response is half of it; a week's bandwidth changes
-  nothing (78%); SparkLend's four low-utilisation pools raise it to 92%, but they have 1 to 19 non-intermediated
-  suppliers each and take the noise of well-populated pools; the three low-utilisation pools with 100 or more
-  (Core LINK, WBTC and wstETH) give 1% (2.3 times the bound for 80%). The override alone catches a response the size
-  of the bound 82% of the time (27% on the three pools), with false alarms of 1.6%. Answered on 29 October 2026
-  (second table): H1-P counts through its override alone, on every low-utilisation pool, and its equivalence is
-  reported with its narrowest band, on all of them and on the three with 100 or more suppliers.
-* **The pre-shock placebo's specification (before G2).** The code's reading of the design (`confirmatory.placebo`,
-  0.18.0): equation (1) with its outcome-based terms taken 25 hours earlier, so that the outcome is the outflow over
-  hours t − 24 to t − 1 and the lagged outflows and the balance are those before that day; the shock terms at t,
+  days of 913 with every lending pool and about 156 on the primary sample (the top 20 days give 21% and 26%; notebook
+  03, section 20), and at a 48-hour bandwidth the correction is small (1.971 against 1.96).
+* **The bandwidth.** Answered on 29 October 2026 (second table, the reason for fixed-b critical values): the
+  bandwidth stays twice the horizon, 48 hours, and the longer ones are reported as checks (notebook 04, section 18).
+  Asked: the design sets 48 hours; Lazarus, Lewis, Stock and Watson (2018) recommend a longer one with fixed-b
+  critical values (about 85 hours in the pilot and 190 in the confirmatory window), or the equal-weighted cosine
+  estimator. On the blinded pilot, since the number was drawn again, β's standard error is still rising at 48 hours
+  (0.00165, and 0.00178 at five days and a week; notebook 03, section 8; at a week the fixed-b interval is 12% wider,
+  notebook 04, section 18), where with the first number it had levelled off at 48 to 72 hours: the curve moves with
+  where the shocks sit, so its median over the randomisation's shifts would be the steadier guide.
+* **H1-P's power.** Answered on 29 October 2026 (second table): H1-P counts through its override alone, on every
+  low-utilisation pool, and its equivalence is reported with its narrowest band, on all of them and on the three with
+  100 or more suppliers. The override alone catches a response the size of the bound 82% of the time (27% on the
+  three pools), with false alarms of 1.6%. Asked: Support needed H1-P's equivalence. With the pilot's noise, the two
+  one-sided tests at ±0.00173 succeed on the confirmatory window 78% of the time if the low-utilisation pools'
+  response is exactly zero (57% at ±0.00145, 1% at ±0.00087; the narrowest bound reached four times in five is
+  0.00177, just above the registered one; 80% under the wider exclusion, before 28 October), and less often if the
+  confirmatory window is noisier than the pilot, as it is for the lending pools, or the response small but not zero.
+  Core LINK carries 38% of the response's precision and Core RLUSD 18%, its noise borrowed from pools of other kinds
+  (notebook 04, section 7; 1,000 draws, 28 October 2026, `power.Simulation`: no outcome beside a shock). So the test
+  could end in Support at most a little under four times in five even if H1 were true. The options simulated on 29
+  October (1,000 draws each, the same noise): power is 93% at ±1.25 times the bound and 98% at ±1.5 times (the bound
+  reached 90% of the time is 1.17 times, 95% 1.30 times), and 48% at the registered bound if the response is half of
+  it; a week's bandwidth changes nothing (78%); SparkLend's four low-utilisation pools raise it to 92%, but they have
+  1 to 19 non-intermediated suppliers each and take the noise of well-populated pools; the three low-utilisation
+  pools with 100 or more (Core LINK, WBTC and wstETH) give 1% (2.3 times the bound for 80%). Not run: the sensitivity
+  notebook 03 ran for the lending pools, each pool's noise at its own spread in the confirmatory window, would read
+  the low-utilisation pools' confirmatory outcomes with no shock, so it waits for the author's agreement.
+* **The pre-shock placebo's specification.** Answered on 29 October 2026 (second table): both, utilisation at t read
+  by the override and at t − 25 reported beside it. Asked: the code's reading of the design (`confirmatory.placebo`,
+  0.18.0) is equation (1) with its outcome-based terms taken 25 hours earlier, so that the outcome is the outflow
+  over hours t − 24 to t − 1 and the lagged outflows and the balance are those before that day; the shock terms at t,
   S1's own 24-hour sum among them ("lagged S and S × U controlled in both regressions"); utilisation at t, as in
   equation (1), although withdrawals in the placebo's window raise it (that mechanical link loads on utilisation's
-  own coefficient, not on S1 × U, as long as S1 is not anticipated). Answered on 29 October 2026 (second table):
-  both, utilisation at t read by the override and at t − 25 reported beside it.
-* **The placebo of collateral elsewhere moves with S1 (before G2).** Answered on 28 October 2026 (second table):
-  the test is read on the WETH pools, with every pool's placebo beside it. In the pilot the placebo and S1
-  correlate 0.61 to 0.84 in the stablecoin pools and 0.30 in WETH (notebook 04, section 10; the pair moves together
-  under the blinding, so these are the data's): half or more of the stablecoin pools' baskets is other stablecoins
-  (USDT, DAI, USDC, sDAI), whose moves against the pool's dollar are near nil, and the rest (cbETH, MKR, AAVE) moves
-  with ether, as the pools' own collateral does. With every pool's placebo β's standard error rises by half; with
-  WETH's alone it does not.
-* **The rate gaps hold the pool's own rate (before G2).** Answered on 28 October 2026 (second table): the
-  registered gaps stay, and a check with the outside rates themselves is the one read for yield-chasing. Each gap
-  is an outside rate less the pool's supply rate, which rises with utilisation along the rate curve: within
-  pool-months, utilisation and its square explain 8% to 45% of the rival gap's variation in the pilot and 41% to
-  60% of the Sky gap's, against 1% to 14% of the outside rates' (notebook 04, section 11).
-* **What the destinations can show (before G2).** Answered on 28 October 2026 (second table): out of lending is
-  exchange and held, the statistic is out of lending less lending, and swaps and the unidentified are not read. In
-  the pilot 41% of the withdrawals went to unidentified addresses and 18% were swapped into another asset. The
-  destinations' total is not y: it counts each withdrawal by its wallet's group in its own hour, so wallets that
-  join after t count, and it is uncapped (2.27% of balance a day against y's 1.73%).
-* **What moves the USDS pools' utilisation, and which sample is primary (before G2).** With the realised regressors,
-  Core USDS and Prime USDS carry 67% of β's precision (48% and 19%): their utilisation moves far more than the other
-  pools'. To look at what moves it (Sky's allocations, perhaps) and whether β is also to be reported without them;
-  without them the power at the smallest effect of interest stays 100% (minimum detectable effect 0.49 times it,
-  from the pilot's noise), and 84% (0.93 times) with each pool's noise at the spread of its own outcome in the
-  confirmatory window. Both pools fall below the design's line of 100 suppliers of their own, with Core USDe (Prime
-  USDS has a median of nine pure suppliers once it has entered). Without those three, power is 94% (0.76 times) from
-  the pilot's noise and 88% (0.86 times) at the confirmatory spread, β's precision then spread over the five pools
-  that remain (25% at most); the widened sample without its four such pools (Spark PYUSD too, which carries 63% of
-  the precision once the USDS pools are out) gives 100% and 99% (0.52 and 0.61 times). The pools whose utilisation
-  swings most are those with the fewest suppliers of their own. To decide which sample is primary and which a
-  registered robustness check (500 draws each, 28 October 2026, on the pilot's noise as it is since the number was
+  own coefficient, not on S1 × U, as long as S1 is not anticipated).
+* **What moves the USDS pools' utilisation, and which sample is primary.** Answered on 29 October 2026 (second
+  table): the pools with 100 or more non-intermediated suppliers are the primary sample and every lending pool the
+  registered robustness check, so the primary estimate no longer rests on what moves the USDS pools. With each pool's
+  spread measured on the primary sample's own fixed effects, its power at the confirmatory spread is 97% (0.73
+  times), against the 88% below, measured with all eight pools'. Asked: with the realised regressors, Core USDS and
+  Prime USDS carry 67% of β's precision (48% and 19%): their utilisation moves far more than the other pools'. What
+  moves it (Sky's allocations, perhaps), and should β also be reported without them? Without them the power at the
+  smallest effect of interest stays 100% (minimum detectable effect 0.49 times it, from the pilot's noise), and 84%
+  (0.93 times) with each pool's noise at the spread of its own outcome in the confirmatory window. Both pools fall
+  below the design's line of 100 suppliers of their own, with Core USDe (Prime USDS has a median of nine pure
+  suppliers once it has entered). Without those three, power is 94% (0.76 times) from the pilot's noise and 88% (0.86
+  times) at the confirmatory spread, β's precision then spread over the five pools that remain (25% at most); the
+  widened sample without its four such pools (Spark PYUSD too, which carries 63% of the precision once the USDS pools
+  are out) gives 100% and 99% (0.52 and 0.61 times). The pools whose utilisation swings most are those with the
+  fewest suppliers of their own (500 draws each, 28 October 2026, on the pilot's noise as it is since the number was
   drawn again, with the hours above 99% left out (0.18.0) and A6 as the design writes it (0.20.0);
   `power.Simulation`: no outcome beside a shock). On the window's own state (D6_state, after entry): the median
   number of pure suppliers is 169 in Core USDS and 501 in Core USDe (22 and 16 non-intermediated before entry, the
-  rule's measure) and nine in Prime USDS; the ten largest hold 78% of Core USDS's pure balance, 100% of Prime
-  USDS's, 66% of Core WETH's and 35% of Core USDC's; Sky's accounts make 99% of Prime USDS's hourly moves in
-  supply, while Core USDS's utilisation moves mostly with borrowing (77% of the variance of its moves within
-  months). Answered on 29 October 2026 (second table): the pools with 100 or more non-intermediated suppliers are
-  the primary sample and every lending pool the registered robustness check, so the primary estimate no longer
-  rests on what moves the USDS pools. With each pool's spread measured on the primary sample's own fixed effects,
-  its power at the confirmatory spread is 97% (0.73 times), against the 88% above, measured with all eight pools'.
-* **The scope of A6's exclusion (before G2).** Answered on 28 October 2026 (second table): A6 as the design writes
-  it is primary, freezes, pauses and cap changes, each "from its start to 24 hours after it ends" (`excluded`,
-  0.20.0), and the panel's rule of 0.14.0, the 24 hours after any change to the pool's configuration that R18
-  records, by any caller, is a robustness check (`excluded_wide`). That rule adds interest-rate curves (some 460 of
-  the 601 actions on Aave v3's lending pools in the confirmatory window touch one), LTVs and liquidation
-  parameters, the risk oracle's automatic updates (230, 194 of them on Prime WETH) and the rest; over the
-  confirmatory window it removes 8.8% of those pools' hours, against 1.3% under A6 as written, and 26% of Prime
-  WETH's, against 0.8%. Freezes are left out, as A6 writes, which corrects the row of 24 October on paused hours (a
-  difference of under 0.2% of the hours).
-* **The uncovered-loss covariate in equation (1) (before G2).** Decided on 24 October (row 5, to be confirmed with
-  the supervisors) but not yet among equation (1)'s terms (`estimation.EQ1`). It is zero in every pilot hour (the
-  first deficit in an Aave v3 lending pool is recorded on 26 February 2025), so with it the estimator stops on the
-  pilot with a singular matrix (tried on 27 October): the registered code needs a rule for a term with no variation
-  (left out, and said so), tested on synthetic data. The rule is in the code since 0.18.0 (above); whether the
-  covariate joins equation (1) is still to be confirmed with the supervisors. In the confirmatory window it is
-  dust (at most 0.003% of
-  supply) in every Aave v3 lending pool but Core WETH, where it is about 2.6% to 2.8% from 18:00 UTC on 6 May 2026
-  to the end; nearly constant within each pool-month, it is mostly absorbed by the pool-month fixed effects. The
-  robustness check of the same row, which leaves out the pool-hours above 0.5% (Core WETH's 3,533, from 6 May), says
-  more than the covariate can.
-* **Aave's WETH deficit after the window (before G2).** The deficit of 52,964 WETH that Aave Core recorded on
-  6 May 2026 is uncovered on 30 September (above, 24 October, row 5). Whether and when it was covered after
-  the window (by Umbrella, the treasury or a restitution) is to be read on Aave's governance forum: it bears on
-  the prospective run and on how the hours after 6 May are read. (Answered on 24 October: the rsETH positions on
-  Compound v3, 26,000 rsETH in the WETH Comet and 9,000 in the wstETH Comet against 11,962.6 WETH and 3,905.8
-  wstETH borrowed on 18 April 2026, were absorbed on 9 May with rsETH valued at nil, and the Comets' reserves
-  were made good within two hours.)
-* **Naming the unnamed contracts (chunk 8).** R15 labels as `contract` every contract of no kind it names: protocols,
-  routers, strategies and wallets of other makes (Argent, Summer.fi's DPM accounts, Gearbox's credit accounts,
-  among others). `qa labels` lists those with the most events, and the minimal proxies among them by
-  implementation. Which to name, and by what source, belongs with the hand checks of the 500 largest
-  suppliers (chunk 8), since they carry most of the balances.
-* **Compound v3 borrow positions (chunk 8).** Answered on 25 October 2026: rebuilt from the events in
-  D1_comet_debt (first table), the transfers that name no account kept apart (known gaps), and checked by
-  `qa positions` against `userBasic` for a sample of accounts.
-
-* **Data deposit size.** Raw logs dominate the volume (an estimate of 10 to 20 GB for chunks 1 to 3).
-  OSF Storage allows 5 GB for a private project and 50 GB for a public one; depositing the R-tables
-  without `source/` (which the code rebuilds) may fit, otherwise the data go to a data repository linked
-  from OSF. To decide after the full run, when the sizes are known.
-* **Staking tokens whose liquidity left the venues searched (chunk 5).** By 2026 the Uniswap v3 and Curve
-  pools found for ezETH and osETH hold a few thousand dollars at most, and rsETH's last deep pool (against
-  wstETH) emptied in the summer. Balancer was added in 0.3.2 as a separate table (decided 12 Oct 2026); its
-  run covered osETH and eBTC but left ezETH (from 3 November 2025) and rsETH (from late June 2026) without a
-  market price in material hours, so Uniswap v4 was added the same way in 0.3.3. What remains is declared
-  without a market where the data confirm it (ezETH until its v4 pool began to set the price on 22 August
-  2026, and five stretches of rsETH's from 28 June 2026), and D5's treatment applies (decided on 24 October
-  2026: row 4 of the table of that date).
-* **rsETH's discount after the exploit, and the episode's dates (before G2).** The design's episode of 18 and
-  19 April 2026 (`rseth_exploit_2026_04`) dates the run on Aave: WETH's spare cash fell from $689m to $1.5m in
-  two hours, Core's by $4bn in 29. rsETH's market price stayed below its oracle well after that: about 20%
-  below from 21 to 24 April, about 10% to 28 April (all 161 hours 10% or more apart outside named episodes
-  fall between 21 and 28 April), about 6% to 1 May, and within 1% from 2 May, with dips past 5% until 10 May
-  and past 2% until 14 May (from the data of 17 October 2026). `qa prices` lists such hours; it does not gate
-  them. Whether the discount becomes a stress episode of its own (20 April to 1 May, say), and for what (the
-  robustness check that drops each episode in turn, D9's episode blocks for H5, D5's hours in which the oracle
-  sits far above the market), is a design decision to take before G2, by a rule stated in the design rather
-  than read off this listing. Answered on 25 October 2026 by the rule in the second table (oracle divergence),
-  applied when D5 is built (chunk 9); until then `config/episodes.yaml` keeps the design's dates.
-* **Exchange prices in the deposit (R10).** Answered on 26 October 2026 (the author's decision, (c)): everything
-  is deposited, R10 included, at the end of the work (in about 18 months), as the university allows. The
-  exchanges' own terms, read on 26 October, ask more: Binance Vision licenses its data under CC BY-NC-SA 4.0,
-  with terms that bar hosting the datasets themselves and ask that derived works carry the attribution and the
-  same licence ([terms](https://data.binance.vision/Binance_Vision-Terms_of_Use.pdf)); Coinbase's market-data
-  terms allow personal and research use and require its prior written consent to redistribute or display the
-  data or work derived from it ([terms](https://www.coinbase.com/legal/market_data)). Both are to be read again
-  at the deposit, and Coinbase asked for its consent then. The code rebuilds R10 from the sources, and the
-  manifests record each Binance file's SHA-256.
-* **Hours of cover where most hours have no withdrawal (before G2).** The design's hours of cover divide spare cash
-  by the median hourly withdrawal of the 90 days before. Where fewer than half of those hours have a withdrawal the
-  median is zero and the variable is empty: in November 2023 (the trial), in every hour of 23 of Aave Core's 25
-  pools, all but USDC and WETH (DAI and USDT among them). Over the confirmatory window, after each pool enters, it
-  is empty in every hour of Core DAI, Prime USDS, Comet WETH and Spark PYUSD, and in 53% to 92% of the hours of Core
-  USDS, Core USDe, Prime WETH, Comet USDC and Spark WETH; only Core USDC, Core USDT and Core WETH have it throughout
-  (D6_state, 27 October). Answered on 29 October 2026 (second table): the median day's withdrawals over 24,
-  defined in every hour of every lending pool but Prime USDS and Spark PYUSD.
-* **Licence for the data.** CC BY 4.0 is suggested for the deposited data and documentation; to confirm
-  with the supervisors and the university's research data policy. Binance's data come under CC BY-NC-SA 4.0,
-  whose share-alike terms would reach the tables built from them (exchange prices, above).
+  rule's measure) and nine in Prime USDS; the ten largest hold 78% of Core USDS's pure balance, 100% of Prime USDS's,
+  66% of Core WETH's and 35% of Core USDC's; Sky's accounts make 99% of Prime USDS's hourly moves in supply, while
+  Core USDS's utilisation moves mostly with borrowing (77% of the variance of its moves within months).
+* **Hours of cover where most hours have no withdrawal.** Answered on 29 October 2026 (second table): the median
+  day's withdrawals over 24, defined in every hour of every lending pool but Prime USDS and Spark PYUSD. Asked: the
+  design's hours of cover divide spare cash by the median hourly withdrawal of the 90 days before. Where fewer than
+  half of those hours have a withdrawal the median is zero and the variable is empty: in November 2023 (the trial),
+  in every hour of 23 of Aave Core's 25 pools, all but USDC and WETH (DAI and USDT among them). Over the confirmatory
+  window, after each pool enters, it is empty in every hour of Core DAI, Prime USDS, Comet WETH and Spark PYUSD, and
+  in 53% to 92% of the hours of Core USDS, Core USDe, Prime WETH, Comet USDC and Spark WETH; only Core USDC, Core
+  USDT and Core WETH have it throughout (D6_state, 27 October).
+* **The placebo of collateral elsewhere moves with S1.** Answered on 28 October 2026 (second table): the test is read
+  on the WETH pools, with every pool's placebo beside it. In the pilot the placebo and S1 correlate 0.61 to 0.84 in
+  the stablecoin pools and 0.30 in WETH (notebook 04, section 10; the pair moves together under the blinding, so
+  these are the data's): half or more of the stablecoin pools' baskets is other stablecoins (USDT, DAI, USDC, sDAI),
+  whose moves against the pool's dollar are near nil, and the rest (cbETH, MKR, AAVE) moves with ether, as the pools'
+  own collateral does. With every pool's placebo β's standard error rises by half; with WETH's alone it does not.
+* **The rate gaps hold the pool's own rate.** Answered on 28 October 2026 (second table): the registered gaps stay,
+  and a check with the outside rates themselves is the one read for yield-chasing. Each gap is an outside rate less
+  the pool's supply rate, which rises with utilisation along the rate curve: within pool-months, utilisation and its
+  square explain 8% to 45% of the rival gap's variation in the pilot and 41% to 60% of the Sky gap's, against 1% to
+  14% of the outside rates' (notebook 04, section 11).
+* **What the destinations can show.** Answered on 28 October 2026 (second table): out of lending is exchange and
+  held, the statistic is out of lending less lending, and swaps and the unidentified are not read. In the pilot 41%
+  of the withdrawals went to unidentified addresses and 18% were swapped into another asset. The destinations' total
+  is not y: it counts each withdrawal by its wallet's group in its own hour, so wallets that join after t count, and
+  it is uncapped (2.27% of balance a day against y's 1.73%).
+* **The scope of A6's exclusion.** Answered on 28 October 2026 (second table): A6 as the design writes it is primary,
+  freezes, pauses and cap changes, each "from its start to 24 hours after it ends" (`excluded`, 0.20.0), and the
+  panel's rule of 0.14.0, the 24 hours after any change to the pool's configuration that R18 records, by any caller,
+  is a robustness check (`excluded_wide`). That rule adds interest-rate curves (some 460 of the 601 actions on Aave
+  v3's lending pools in the confirmatory window touch one), LTVs and liquidation parameters, the risk oracle's
+  automatic updates (230, 194 of them on Prime WETH) and the rest; over the confirmatory window it removes 8.8% of
+  those pools' hours, against 1.3% under A6 as written, and 26% of Prime WETH's, against 0.8%. Freezes are left out,
+  as A6 writes, which corrects the row of 24 October on paused hours (a difference of under 0.2% of the hours).
+* **Ether after a withdrawal (R12).** Answered on 26 October 2026 (1a; second table): the owners' own payments of
+  ether within the hour are followed, from BigQuery's `transactions` (scanned on 26 October, 0.11.1). Asked: first
+  answered on 25 October as unobserved (following it needs BigQuery's `transactions`, an owner's own payments, about
+  the size of a month's token transfers again, or `traces`, contracts' payments too, far more), it was reopened on 26
+  October, before G1: the answer rested on "about 9% of WETH withdrawn by value", which counted gross withdrawals;
+  flash loans are most of those. Net of round trips, the trial of 0.10.0 on the Mac's data (Aave Core, Prime and
+  SparkLend, October 2023 to September 2026) finds 37% of the $150bn of WETH withdrawn paid out as ether, and 67% of
+  pure suppliers' WETH (one wallet took 266,000 WETH out through Aave's gateway in November 2023 alone): 8.6% of all
+  $649bn withdrawn. The choice was to keep it unobserved and report WETH's destinations apart, or to follow the
+  owners' own payments of ether within the hour (`transactions`, one more scan a month).
+* **Recognisable contracts that fit none of the six classes (D6_destinations).** Answered on 26 October 2026 (3a;
+  second table): converters at par and redemption queues count as `swap`, exchanged for another asset; MEV bots,
+  bridges, Sky's own contracts and flash lenders are named in `config/destinations.yaml` and stay `unidentified`,
+  counted by kind in each month's manifest; no class beyond the seventh (the next answer but one). Asked: of the 30
+  contracts not recognised that received the most in the run of 26 October ($98.6bn), the venues and swap contracts
+  are named in `config/destinations.yaml` (0.10.1). The rest are recognisable but are none of the classes as defined:
+  converters at par (Spark's USDS–USDC PSM wrapper, Sky's DAI–USDS converter; $5.7bn), redemption queues (Lido's,
+  Kelp's; $4bn), bridges (USDT0's adapter, Ethena's USDe bridge, Plasma's USD vault; $4.1bn), MEV bots (six labelled
+  so on Etherscan and three unlabelled contracts that look like bots: payments from block builders, or a labelled
+  bot's creator; $45.6bn), Sky's AllocatorBuffer ($11.5bn, nearly all from SparkLend's USDS pool) and flash lenders
+  repaid in position unwinds ($2.4bn). The options were converters and redemptions as swaps, the rest named and
+  counted apart within `unidentified`; or classes of their own; or left unidentified.
+* **Trading bots among the pure suppliers.** Answered on 26 October 2026 ((a); second table): the confirmatory sample
+  stays the pure suppliers, and a falsification test runs β without the wallets linked to the named MEV bots (D6's
+  group `pure_no_bots`, 0.12.0; notebook 04, section 12). Asked: the 1,631 wallets that sent withdrawn funds to those
+  MEV bots are pure suppliers in 48% of their wallet-hours; most are contracts (R15's `contract`), some are bots
+  themselves. A bot withdraws when an arbitrage opens, which is when prices move: its withdrawals could look like
+  runs in shock hours. `pure_direct` leaves out contracts and so most of them; the question was whether the
+  confirmatory sample should leave out wallets that fund MEV bots, or label bots in R15.
+* **Back into the same pool (D6_destinations).** Answered on 26 October 2026 (2a; second table): a seventh class,
+  `same_pool`, so that `lending` means another venue, as the design says (0.10.2). Asked: the same trial finds 39% of
+  the $63bn sent to lending venues within the hour went back into the pool it was withdrawn from (in later
+  transactions: same-transaction round trips are netted out already); it was counted as `lending`, and apart in each
+  month's manifest. The options, before G1: a class of its own, or a column beside `lending` for the analysis to
+  subtract.
+* **Exchange prices in the deposit (R10).** Answered on 26 October 2026 (the author's decision, (c)): everything is
+  deposited, R10 included, at the end of the work (in about 18 months), as the university allows. The exchanges' own
+  terms, read on 26 October, ask more: Binance Vision licenses its data under CC BY-NC-SA 4.0, with terms that bar
+  hosting the datasets themselves and ask that derived works carry the attribution and the same licence
+  ([terms](https://data.binance.vision/Binance_Vision-Terms_of_Use.pdf)); Coinbase's market-data terms allow personal
+  and research use and require its prior written consent to redistribute or display the data or work derived from it
+  ([terms](https://www.coinbase.com/legal/market_data)). Both are to be read again at the deposit, and Coinbase asked
+  for its consent then. The code rebuilds R10 from the sources, and the manifests record each Binance file's SHA-256.
+* **Naming the unnamed contracts (chunk 8).** Answered on 26 October 2026 with the hand checks of the 500 largest
+  suppliers (0.8.3): 68 wallets named by hand in `config/labels.yaml`, each with its source; the other contracts keep
+  R15's `contract`, and the group without vaults and contracts (`pure_direct`) is the check on them. Asked: R15
+  labels as `contract` every contract of no kind it names: protocols, routers, strategies and wallets of other makes
+  (Argent, Summer.fi's DPM accounts, Gearbox's credit accounts, among others). `qa labels` lists those with the most
+  events, and the minimal proxies among them by implementation. Which to name, and by what source, belonged with the
+  hand checks of the 500 largest suppliers, since they carry most of the balances.
+* **S2's line, and where the frozen pool rules and the design's sample table differ.** Answered on 25 October 2026:
+  S2 is the design's band (second table, row 17), and the frozen rules govern the pool list (rows 27 to 30).
+* **Compound v3 borrow positions (chunk 8).** Answered on 25 October 2026: rebuilt from the events in D1_comet_debt
+  (first table), the transfers that name no account kept apart (known gaps), and checked by `qa positions` against
+  `userBasic` for a sample of accounts.
+* **rsETH's discount after the exploit, and the episode's dates.** Answered on 25 October 2026 by the rule in the
+  second table (oracle divergence: a material collateral asset whose market price stays 5% or more below its oracle
+  for six hours or more in a row opens an episode), applied when D5 was built (chunk 9, 0.8.0): D5's episodes table
+  holds the named episodes and those the rule adds, which `qa returns` lists. Asked: the design's episode of 18 and
+  19 April 2026 (`rseth_exploit_2026_04`) dates the run on Aave: WETH's spare cash fell from $689m to $1.5m in two
+  hours, Core's by $4bn in 29. rsETH's market price stayed below its oracle well after that: about 20% below from 21
+  to 24 April, about 10% to 28 April (all 161 hours 10% or more apart outside named episodes fall between 21 and 28
+  April), about 6% to 1 May, and within 1% from 2 May, with dips past 5% until 10 May and past 2% until 14 May (from
+  the data of 17 October 2026). `qa prices` lists such hours; it does not gate them. Whether the discount becomes a
+  stress episode of its own (20 April to 1 May, say), and for what (the robustness check that drops each episode in
+  turn, D9's episode blocks for H5, D5's hours in which the oracle sits far above the market), was a design decision
+  to take before G2, by a rule stated in the design rather than read off this listing.
+* **Staking tokens whose liquidity left the venues searched (chunk 5).** Answered on 24 October 2026 (second table,
+  row 4): an hour in which assets without a market price make up more than 5% of a pool's exposure has no S1 or S2,
+  and below that they are computed over the priced assets, the oracle's price the robustness check. Asked: by 2026
+  the Uniswap v3 and Curve pools found for ezETH and osETH hold a few thousand dollars at most, and rsETH's last deep
+  pool (against wstETH) emptied in the summer. Balancer was added in 0.3.2 as a separate table (decided 12 Oct 2026);
+  its run covered osETH and eBTC but left ezETH (from 3 November 2025) and rsETH (from late June 2026) without a
+  market price in material hours, so Uniswap v4 was added the same way in 0.3.3. What remains is declared without a
+  market where the data confirm it (ezETH until its v4 pool began to set the price on 22 August 2026, and five
+  stretches of rsETH's from 28 June 2026).

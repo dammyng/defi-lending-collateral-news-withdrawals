@@ -1011,6 +1011,14 @@ def cmd_qa(settings: Settings, args) -> int:
             finally:
                 if client is not None:
                     client.close()
+    if args.which in ("failed", "all"):
+        from ch1runs.failed import R14
+        from ch1runs.qa_failed import qa_failed
+
+        if args.which == "all" and not store.files(R14):
+            print("chunk 11 (R14, the withdrawals that failed) not run yet: its checks are skipped")
+        else:
+            ok &= qa_failed(settings, store)
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -1047,18 +1055,42 @@ def cmd_failed_withdrawals(settings: Settings, args) -> int:
 
 def cmd_report(settings: Settings, args) -> int:
     """The data report for the freeze (G1): reports/data_report.md, from the QA reports, the manifests and the hand
-    checks; reads no table."""
-    from ch1runs.report import build_report
+    checks; reads no table. Refuses to write over the report a data tag records, unless --force."""
+    from ch1runs.report import build_report, refuse_frozen
 
+    refuse_frozen(settings, settings.reports_dir / "data_report.md", args.force)
     out = build_report(settings, _store(settings))
     _print(out)
     return 0 if out["ready_to_freeze"] else 1
 
 
 def cmd_checksums(settings: Settings, args) -> int:
-    path = _store(settings).write_checksums(exclude=("source/",) if args.without_source else ())
+    from ch1runs.report import refuse_frozen
+
+    store = _store(settings)
+    refuse_frozen(settings, store.root / "CHECKSUMS.sha256", args.force)
+    path = store.write_checksums(exclude=("source/",) if args.without_source else ())
     print(f"wrote {path}")
     return 0
+
+
+def cmd_g2(settings: Settings, args) -> int:
+    """Gate G2: write the record of the registered analysis (docs/g2_record.json), or check it."""
+    try:
+        from ch1runs.analysis import g2
+    except ImportError as exc:
+        raise SystemExit(f"`ch1runs g2` needs the analysis packages (requirements-analysis.txt): {exc}") from exc
+    if args.write:
+        _print(g2.write(settings))
+        return 0
+    checks = g2.check(settings)
+    for c in checks:
+        state = "pending" if c.get("pending") else ("pass" if c["pass"] else "FAIL")
+        print(f"{state:>7}  {c['check']}\n         {c['detail']}")
+    failed = [c for c in checks if not c["pass"] and not c.get("pending")]
+    print(f"G2 {'FAIL' if failed else 'PASS'}" + ("" if failed else
+          (" (the tag still to come)" if any(c.get("pending") for c in checks) else "")))
+    return 1 if failed else 0
 
 
 # ---------------------------------------------------------------------------- parser
@@ -1290,7 +1322,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
                                      "governance", "ledger", "labels", "transfers", "positions", "returns",
-                                     "exposure", "panel", "shocks", "destinations", "all"])
+                                     "exposure", "panel", "shocks", "destinations", "failed", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("blind", help="chunk 11: draw the blinding's secret number of days once (the shocks are moved "
@@ -1325,11 +1357,21 @@ def build_parser() -> argparse.ArgumentParser:
                                       "eleven checks, the QA reports (and whether each is current), the hand checks, "
                                       "the tables and the open questions; reads no table; exits 1 until the data may "
                                       "be frozen")
+    s.add_argument("--force", action="store_true",
+                   help="write over the report even where a data tag records it (the data must then be frozen "
+                        "again under a new tag)")
     s.set_defaults(func=cmd_report)
     s = sub.add_parser("checksums", help="write CHECKSUMS.sha256 in the data folder, for a deposit")
     s.add_argument("--without-source", action="store_true",
                    help="leave out source/ (raw logs), when the deposit does not include them")
+    s.add_argument("--force", action="store_true",
+                   help="write over CHECKSUMS.sha256 even where a data tag records it")
     s.set_defaults(func=cmd_checksums)
+    s = sub.add_parser("g2", help="gate G2: check the record of the registered analysis (docs/g2_record.json) "
+                                  "against the code, the data, the blinding and the tag code-g2")
+    s.add_argument("--write", action="store_true",
+                   help="write the record from the committed code (before the tag code-g2 only)")
+    s.set_defaults(func=cmd_g2)
     return p
 
 

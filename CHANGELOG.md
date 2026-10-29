@@ -3,6 +3,40 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.25.0, 29 Oct 2026
+
+Gate G2's record and its check, R14's checks, and a guard on the files a data tag records; the uncovered-loss
+covariate kept out of equation (1) (decided with the author on 29 October 2026).
+
+- `analysis/g2.py` and `ch1runs g2 [--write]`: the record of the registered analysis, `docs/g2_record.json`: the data
+  tag and the hashes it records, the blinding's fingerprint, the registered test as the code states it (the windows,
+  equation (1), the sample rule, H1-P, the pre-shock placebo, randomisation inference, the decision rule, the
+  secondary settings), the smallest effect of interest computed from the pilot, the power the notebooks report with
+  the widening rule's verdict, and the SHA-256 of every file the test is made of: the analysis package and notebooks
+  03 and 04, every ch1runs module they import at any remove, the configuration and requirements-analysis.txt (a
+  notebook by its cells' sources, notebook 04's window aside). `ch1runs g2` checks the record against the code, the
+  data folder, the blinding, the pilot and, once it exists, the tag `code-g2`. `--write` is refused with files of the
+  record not committed, on data no tag records, or once the tag exists.
+- `qa_failed.py` and `ch1runs qa failed` (reports/qa/chunk11_failed.md): R14's months are the design's; each is built
+  from its stored answer under the current rules, and every answer is the code's query with the revert data; no row
+  is malformed, every row is a failed withdrawal, and only a call that failed itself has revert data; A5's reading
+  holds (on the Aave-family Pools, `Panic(0x11)` above the hour's spare cash at least half the time, each of the
+  owner's own refusals at most a tenth). The data report counts it (`chunk11_failed`) from the next freeze.
+- `ch1runs report` and `ch1runs checksums` refuse to write over the report or the checksums a data tag records
+  (`report.refuse_frozen`; `--force` writes them all the same); `util.data_tags` reads the data tags and their
+  hashes.
+- A5's share above the spare cash is 78% (5,193 of the 6,619 `Panic(0x11)` calls with a stated amount, as `qa
+  failed` computes it), not the 79% 0.24.0's notes gave (a rounded share rounded again): corrected in failed.py,
+  notebook 04 (section 20), decisions.md and the design's deviations log.
+- Notebook 04: section 18 and the closing notes say what was decided and what G2's record allows (`WINDOW`, once);
+  notebook 03's guide: what stays open before G2.
+- Docs: decisions.md (the covariate kept out, a row of the second table; the open questions apart from those
+  answered, each answer first, and a new one, the supervisors' confirmation before G2; Aave's deficit after the
+  window is for the prospective run; the deposit's size; R12's ether scan of 26 October), pipeline.md (gate G2,
+  R14's checks, the module map), the README, the notebooks' README; the design's deviations log (the covariate).
+- Tests: the record written, checked and tagged on a repository made for the test, the files it holds (the modules
+  imported at any remove, notebook 04's window), the guard, R14's checks passing and failing. 366 tests.
+
 ## 0.24.1, 29 Oct 2026
 
 `qa panel` failed on the rebuilt outcomes: A5's strict outflow stood above the other in 92 of 9.5 million rows, all

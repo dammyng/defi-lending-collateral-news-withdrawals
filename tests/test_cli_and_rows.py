@@ -62,7 +62,7 @@ def test_parser_lists_every_command():
                             "morpho-borrows", "stablecoin-supply", "governance", "labels", "transfers", "ledger",
                             "ledger-audit", "positions", "returns", "exposure", "panel", "shocks", "bot-links",
                             "exchange-wallets", "destination-probes", "destinations", "qa", "blind",
-                            "failed-withdrawals", "report", "checksums"}
+                            "failed-withdrawals", "report", "checksums", "g2"}
 
 
 def test_a_used_up_allowance_ends_the_command_cleanly(settings, monkeypatch, caplog):

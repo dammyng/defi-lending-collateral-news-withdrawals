@@ -472,7 +472,7 @@ def build_month(settings, store, month: str, tgts: list[Target], *, force: bool 
 def cash_failures(store, market: str, months: list[str]) -> pa.Table | None:
     """A5's withdrawals that failed for want of cash (decided with the author on 29 October 2026, docs/decisions.md):
     the calls to the Pool of the Aave-family `market` that failed themselves with `Panic(0x11)`, the pool's checked
-    subtraction of the amount from its cash going below zero (79% of them asked for more than D6_state's spare cash
+    subtraction of the amount from its cash going below zero (78% of them asked for more than D6_state's spare cash
     at the hour's start, against 0 to 2% of the refusals for health factor, balance or a zero amount). From R14's
     months among `months`; None when it has none of them (the months without a pool above 95%). Columns: owner,
     sender, block_number, block_timestamp, asset, amount (text) and withdraw_all."""

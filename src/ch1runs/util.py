@@ -1,11 +1,13 @@
-"""Small helpers shared by every chunk: time, months, hex and naming."""
+"""Small helpers shared by every chunk: time, months, hex, naming and the data freezes' git tags."""
 
 from __future__ import annotations
 
 import datetime as dt
 import logging
 import re
+import subprocess
 from collections.abc import Iterable
+from pathlib import Path
 
 UTC = dt.UTC
 ZERO_ADDRESS = "0x" + "0" * 40
@@ -154,3 +156,31 @@ def bytes32_text(value: str) -> str:
     except UnicodeDecodeError:
         return value
     return text if text.isprintable() and text else value
+
+
+DATA_TAGS = "data-v*"      # the data freezes' tags (docs/pipeline.md, the freeze)
+
+
+def git(root: Path | str, *args: str) -> str | None:
+    """A git command's output in the repository at `root`, or None (no git, not a repository, or it failed)."""
+    try:
+        out = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, timeout=60,
+                             check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout if out.returncode == 0 else None
+
+
+def data_tags(root: Path | str) -> list[dict]:
+    """The data freezes' tags in the repository at `root`, newest first: each with its commit and the SHA-256s its
+    message records, of CHECKSUMS.sha256 and of reports/data_report.md (None where it records neither). Empty
+    without git or outside a repository."""
+    out = []
+    for name in (git(root, "tag", "--list", DATA_TAGS) or "").split():
+        message = git(root, "tag", "--list", "--format=%(contents)", name) or ""
+        sums = re.search(r"CHECKSUMS\.sha256\s+([0-9a-f]{64})", message)
+        report = re.search(r"data_report\.md\s+([0-9a-f]{64})", message)
+        out.append({"tag": name, "commit": (git(root, "rev-list", "-n", "1", name) or "").strip() or None,
+                    "checksums_sha256": sums.group(1) if sums else None,
+                    "data_report_sha256": report.group(1) if report else None})
+    return sorted(out, key=lambda t: [int(x) for x in re.findall(r"\d+", t["tag"])], reverse=True)

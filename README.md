@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.24.1 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
-the code passes 358 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.25.0 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 366 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -55,7 +55,10 @@ equivalence reported with the narrowest band it shows. 0.23.0 adds notebook 04's
 the replications, and R14's scan of BigQuery's traces for the withdrawals that failed, run on 29 October with the
 revert data (0.23.2 decodes their reasons in full). 0.24.0 makes A5's check read R14, with the outflow wanted,
 and adds the horizons of 12 and 48 hours to D6_outcomes: data v2.2, frozen on 29 October 2026 (git tag
-`data-v2.2`). The rest of chunk 11 and chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+`data-v2.2`). 0.25.0 writes gate G2's record and its check (`ch1runs g2`), adds R14's checks (`qa failed`) and
+stops `report` and `checksums` writing over the files a data tag records; the uncovered-loss covariate stays out
+of equation (1) (decided with the author). The rest of chunk 11 and chunk 12 are planned in
+[docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -69,7 +72,7 @@ and adds the horizons of 12 and 48 hours to D6_outcomes: data v2.2, frozen on 29
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
-| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.24.1): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, and data v2.2 frozen (29 Oct 2026), git tag `data-v2.2` |
+| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, and G2's record and its check (0.25.0) |
 | 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
 
 ## Contents
@@ -91,7 +94,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 358 offline tests, a few minutes, no network (the analysis's 51 skip without its packages)
+make test         # 366 offline tests, a few minutes, no network (the analysis's 57 skip without its packages)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
@@ -155,7 +158,9 @@ ch1-liquidity-runs/
 ├── docs/
 │   ├── pipeline.md         the 12 chunks: inputs, outputs, commands, schedule
 │   ├── data_dictionary.md  every table and column, with types and units
-│   └── decisions.md        choices that differ from, or add to, the design
+│   ├── decisions.md        choices that differ from, or add to, the design
+│   ├── blinding_fingerprint.txt  the blinding's fingerprint (the secret stays in the data folder)
+│   └── g2_record.json      gate G2's record of the registered analysis (`ch1runs g2`)
 ├── data/                   created by the pipeline (git ignores it; see data/README.md)
 └── reports/                QA reports (git ignores it; see reports/README.md)
 ```
@@ -571,6 +576,11 @@ A5's check (notebook 04, section 20) reads R14 through D6_outcomes: after `faile
 rebuilds the Aave-family markets' outcomes (R14 is in their digest), and the data are frozen again (data v2.2,
 frozen on 29 October 2026: docs/pipeline.md).
 
+`ch1runs qa failed` checks R14 (0.25.0): its months the design's, each built from its stored answer under the
+current rules, every answer the code's query with the revert data, the rows well formed, and A5's reading of them
+(the `Panic(0x11)` calls above the hour's spare cash at least half the time, the owner's own refusals at most a
+tenth).
+
 ### Governance actions and incidents (chunk 6, 0.6.1)
 
 R18 reads the governance contracts in `config/governance.yaml` over the whole hour index, and joins them to
@@ -679,9 +689,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|all`
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|failed|all`
 reads the data, never changes it, and writes `reports/qa/<check>.md` (to read) and `.json` (for scripts). The
-command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 10 until they have data.
+command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 11 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -703,6 +713,7 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 | 9, D4 | every month current; shares summing to one per pool-day; each pool's debt equal to the protocol's total to 10^-9; the hourly zones shares; the largest collateral of the main pools on five dates listed for the hand check |
 | 9, D6 | (`qa panel`) every month current, one row per pool and hour (and group); supply less borrows within 0.01% of the cash or virtual balance; stored indexes and rates equal to the last ReserveDataUpdated log (sample months); the published figures of February and April 2026 within 1%; balances adding up to supply, groups partitioning them; utilisation in range; the outcomes shares, growing with the horizon, empty exactly where their window runs out; withdrawals net of same-transaction round trips, recomputed from D1 in sample months; the 5-minute timing outcome consistent with the 24-hour outflow. (`qa shocks`) every month current and complete; S1 recomputed apart from the build; the shocks in range and missing together; the 5-minute bar where founded |
 | 10, D6_destinations | the exchanges' wallets built from the reference files as they are now; every address that received withdrawn funds probed at the extraction's last block (at most 1% of reads failed); the deposit addresses current; every month current; each row's classes adding up to its withdrawals, none below zero; the groups' withdrawals adding up to D6_state's, pool by pool and month by month; every withdrawal with its R12 window; no shock or exposure table among the inputs; 50 deposit addresses drawn for the hand check |
+| 11, R14 | the months those in which a lending or low-utilisation pool passed 95% utilisation, and no other; every month built from its stored answer under the current rules; every answer the code's query (its SQL for one of the layouts of `traces`, the dataset, the pools and selectors, the month's bounds) with the revert data; no row malformed; every row a failed withdrawal; revert data and reasons only on the calls that failed; A5's reading: on the Aave-family Pools, `Panic(0x11)` above the hour's spare cash at least half the time, each of the owner's own refusals at most a tenth of the time (where it has 20 calls) |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check
@@ -713,7 +724,9 @@ from the QA reports, every table's manifest, the hand checks and docs/decisions.
 the design's eleven checks stands and which QA checks carry it, whether each QA report passes and is current (no
 file it checks built after it), the hand checks against their pass rules, every table's files, rows, size, months
 and the code that built it, and the open questions. It exits 1 until the data may be frozen; then `ch1runs
-checksums` and a git tag freeze them (docs/pipeline.md, the freeze).
+checksums` and a git tag freeze them (docs/pipeline.md, the freeze). Once frozen, `report` and `checksums` refuse
+to write over the report or the checksums a data tag records (`--force` writes them all the same, and the data
+are then frozen again under a new tag; 0.25.0).
 
 ## Reproducibility and blinding
 
@@ -740,6 +753,11 @@ checksums` and a git tag freeze them (docs/pipeline.md, the freeze).
   needs the git tag of the registered code, `code-g2`.
   Confirmatory outcomes stay unexamined until the analysis code is frozen at G2 (a tagged release; nothing is
   registered while the work is under way); the trial uses the pilot window.
+* **Gate G2.** `ch1runs g2 --write` records what is registered in `docs/g2_record.json`: the data tag and its
+  hashes, the blinding's fingerprint, the registered test as the code states it, the smallest effect of interest
+  from the pilot, the power the notebooks report, and the SHA-256 of every file the test is made of. `ch1runs g2`
+  checks the record against the code, the data, the blinding and the tag `code-g2`, which carries the record's
+  SHA-256 and lifts the blinding (docs/pipeline.md, gate G2).
 
 Choices that differ from, or add to, the design document are explained in
 [docs/decisions.md](docs/decisions.md) and should be copied into the design's deviations log.

@@ -18,6 +18,10 @@ What it says:
 * the open questions and known gaps of docs/decisions.md;
 * whether the data may be frozen: every QA report passes and is current, the eleven checks are met and the hand
   checks pass. Then `ch1runs checksums` and a git tag freeze them (docs/pipeline.md, the freeze).
+
+Once frozen, the report and CHECKSUMS.sha256 are what the data tag's message records: `ch1runs report` and `ch1runs
+checksums` refuse to write over either while a tag records it (`refuse_frozen`; `--force` writes all the same, and
+the data are then frozen again under a new tag).
 """
 
 from __future__ import annotations
@@ -33,7 +37,8 @@ from pathlib import Path
 from typing import Any
 
 from ch1runs import __version__
-from ch1runs.storage import code_identity
+from ch1runs.storage import code_identity, sha256_file
+from ch1runs.util import data_tags
 
 log = logging.getLogger("ch1runs.report")
 
@@ -65,6 +70,7 @@ REPORTS: dict[str, tuple[str, ...]] = {
     "chunk10_destinations": ("raw/R12_exchange_wallets", "raw/R12_destination_probes", "raw/R12_ether_",
                              "source/bigquery_transfers/hop=3/", "derived/D6_deposit_addresses",
                              "derived/D6_destinations/"),
+    "chunk11_failed": ("raw/R14_", "source/bigquery_failed/"),
 }
 
 # The design's eleven checks (Data collection, part 2), each with the QA checks that carry it: (report, the start
@@ -218,6 +224,21 @@ def open_items(settings) -> tuple[list[str], list[str]]:
     questions = [title(b) for b in _sections(text, "Open questions") if not re.search(r"(?<!\()Answered on", b)]
     gaps = [title(b) for b in _sections(text, "Known gaps in the data")]
     return questions, gaps
+
+
+def refuse_frozen(settings, path: Path, force: bool = False) -> None:
+    """Stop before writing over a file whose SHA-256 a data tag's message records (CHECKSUMS.sha256 and
+    reports/data_report.md once frozen), unless `force`: the tag would be left naming a file that no longer
+    exists."""
+    if force or not Path(path).is_file():
+        return
+    digest = sha256_file(Path(path))
+    for t in data_tags(settings.root):
+        if digest in (t["checksums_sha256"], t["data_report_sha256"]):
+            raise SystemExit(f"{Path(path).name} is the file the tag {t['tag']} records (sha256 {digest[:12]}...): "
+                             "written again, it would leave the tag naming a file that no longer exists. Leave it, "
+                             "or pass --force and freeze the data again under a new tag (docs/pipeline.md, the "
+                             "freeze)")
 
 
 def build_report(settings, store) -> dict[str, Any]:

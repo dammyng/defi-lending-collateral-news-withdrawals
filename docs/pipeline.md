@@ -1295,7 +1295,9 @@ shasum -a 256 ~/ch1-data/CHECKSUMS.sha256 ~/ch1-data/reports/data_report.md
 git tag -a data-v2.0 -m "Data v2.0 (G1): CHECKSUMS.sha256 <hash>, data_report.md <hash>"
 ```
 
-The tag ties the code to the data: the checksums name every file, and the report the checks they passed.
+The tag ties the code to the data: the checksums name every file, and the report the checks they passed. From
+0.25.0 `ch1runs report` and `ch1runs checksums` refuse to write over a report or checksums that a data tag records
+(`report.refuse_frozen`); `--force` writes them all the same, and the data are then frozen again under a new tag.
 
 ## Chunk 11, begun: notebooks, the blinding and the blinded panel (0.14.0)
 
@@ -1513,11 +1515,63 @@ Frozen on 29 October 2026 from 0.24.1's code (0f91343), once `qa panel` passed: 
 `CHECKSUMS.sha256` 92cead0ecb59fbc9aba49f2f827182918ca230faa7f940e76e5c84e329282b43 (7,306 files),
 `data_report.md` dbe4959788a1a7ebaf604fc886e4a4fbe491638ea4e0ab597f0465752182eabb.
 
+**R14's checks (0.25.0).** `ch1runs qa failed` (`qa_failed.py`, reports/qa/chunk11_failed.md) checks R14 as frozen
+in data v2.2: its months are the design's (those in which a lending or low-utilisation pool passed 95% utilisation,
+and no other); each is built from its stored answer under the current rules, and every answer is the code's query
+(its SQL for one of the column layouts `traces` can have, the dataset, every market's pool and selectors, the
+month's bounds) with the revert data; no row is malformed, every row is a failed withdrawal, and only a call that
+failed itself has revert data and a reason; and A5's reading holds on the Aave-family Pools: the calls that failed
+with `Panic(0x11)` and stated an amount asked for more than D6_state's spare cash at the hour's start at least half
+the time, and each of the owner's own refusals (health factor, balance, a zero amount, the LTV) at most a tenth of
+the time where it has 20 such calls. Its tables pool the months by protocol and cause; nothing is shown by pool or
+hour. The data report counts it (`chunk11_failed`) from the next freeze; data v2.2's, frozen, does not.
+
+## Gate G2: the registered analysis (0.25.0)
+
+The design registers the analysis code and the pilot-based numbers at G2. Nothing is published while the work is
+under way, so G2 is a git tag, `code-g2`, and a record the tag carries, `docs/g2_record.json` (`analysis/g2.py`):
+
+* the data: the data tag whose message records the data folder's CHECKSUMS.sha256 (data-v2.2), its commit and the
+  two SHA-256s;
+* the blinding's fingerprint, which the number and salt must match at unblinding;
+* the registered test as the code states it: the windows; equation (1)'s terms, β's term, the fixed effects, the
+  Driscoll-Kraay errors at 48 hours with fixed-b critical values, the 5% level; the primary sample (Aave v3's lending
+  pools with 100 or more non-intermediated suppliers before entry, the hours above 99% utilisation and A6's
+  exclusions left out); H1-P (its override on every low-utilisation pool, its equivalence reported); the pre-shock
+  placebo; randomisation inference (every whole-day shift 30 days or more from the true alignment); the decision rule
+  and its readings; the secondary horizons and the checks on the errors;
+* the pilot-based numbers: the smallest effect of interest, computed from the pilot (10% of the mean 24-hour
+  outflow), and the power the notebooks report (94% at the smallest effect of interest on the primary sample, so the
+  widening rule is not triggered), which the check does not recompute;
+* the SHA-256 of every file the test is made of: the analysis package and notebooks 03 and 04, every ch1runs module
+  they import at any remove (most of the pipeline, since the robustness set recomputes S1 with shocks.py), the
+  configuration and requirements-analysis.txt. A notebook counts by its cells' sources, so running it changes
+  nothing, and notebook 04's `WINDOW = "pilot"`, which becomes "confirmatory" for its one run after G2, does not
+  count.
+
+`ch1runs g2` checks that the record is what the code and the files give now, that the data folder is the tagged data,
+that the blinding's secret matches the fingerprint, that the smallest effect of interest comes out the same from the
+pilot and, once the tag exists, that it holds the record and its files and carries the record's SHA-256. The steps:
+
+```bash
+git status                           # the code committed
+ch1runs g2 --write                   # docs/g2_record.json, from the committed code; prints its SHA-256
+git add docs/g2_record.json && git commit -m "G2 record"
+ch1runs g2                           # every check passing, the tag's pending
+git tag -a code-g2 -m "G2: the analysis code and the pilot-based numbers registered; docs/g2_record.json sha256 <hash>; data-v2.2"
+ch1runs g2                           # the tag's check passing too
+```
+
+The tag lifts the blinding (`blinding.may_unblind`): from then on the loader unblinds and notebook 04 runs on the
+confirmatory window, and a change to any file of the record is a deviation, for the design's deviations log, which
+`ch1runs g2` names. Before it, the supervisors confirm the decisions of 24 to 29 October (docs/decisions.md, open
+questions).
+
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above); data v2.2 frozen on 29 October. To come: the code and the
-  pilot-based numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification tests,
-  checks and robustness set; decision recorded (G3).
+* **11. Confirmatory analysis.** Begun (above); data v2.2 frozen on 29 October; G2's record and its check written
+  (0.25.0). To come: the tag `code-g2`, which freezes the code and the pilot-based numbers (G2); equation (1) once
+  on the confirmatory window, with its falsification tests, checks and robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
@@ -1525,12 +1579,12 @@ Frozen on 29 October 2026 from 0.24.1's code (0f91343), once `qa panel` passed: 
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.24.1)
+## Module map (version 0.25.0)
 
 | Module | Role |
 | --- | --- |
 | `config.py` | Reads `config/study.yaml`, `config/markets.yaml`, `config/prices.yaml`, `config/episodes.yaml`, `config/sources.yaml`, `config/governance.yaml`, `config/incidents.yaml`, `config/labels.yaml` and `.env` into frozen settings (`config/destinations.yaml` is read by `destinations.py` and `bots.py`) |
-| `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging |
+| `util.py` | Time helpers (UTC), month iteration, hex and address helpers, logging, and the data freezes' git tags with the hashes they record (0.25.0) |
 | `rpc.py` | JSON-RPC client: batches, rate limit in calls per second, retries, error classes, URL redaction; every `eth_call` from the zero address (a static call); an endpoint whose allowance is used up (HTTP 402) stops the command with exit status 75, never recorded as a failed read |
 | `storage.py` | Atomic Parquet writes, manifests, completeness checks, checksums for deposit |
 | `timeindex.py` | R01 and `HourIndex` (block ↔ hour) |
@@ -1579,10 +1633,11 @@ Frozen on 29 October 2026 from 0.24.1's code (0f91343), once `qa panel` passed: 
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
-| `report.py` | `ch1runs report`: the data report for the freeze (G1), from the QA reports, the manifests, the hand checks and docs/decisions.md (0.13.0) |
+| `report.py` | `ch1runs report`: the data report for the freeze (G1), from the QA reports, the manifests, the hand checks and docs/decisions.md (0.13.0); the guard on the files a data tag records (0.25.0) |
 | `bots.py` | D6_bot_links: the wallets linked to the named MEV bots (the bots, their creators, and wallets that paid one in the block of their withdrawal), for D6's group `pure_no_bots` (chunk 10, 0.12.0) |
 | `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
 | `failed.py` | R14: the withdrawals that failed, calls at any depth to the pools with a withdrawal's selector, from BigQuery's `traces`, `transactions` and `receipts`, in the months with a pool above 95% utilisation; its dry run, and its reasons decoded (chunk 11, 0.23.0; rules 2, 0.23.2); A5's failures for want of cash, `cash_failures` (0.24.0) |
+| `qa_failed.py` | Checks and report for R14 and A5's reading of it, `qa failed` (chunk 11, 0.25.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
@@ -1598,4 +1653,5 @@ Frozen on 29 October 2026 from 0.24.1's code (0f91343), once `qa panel` passed: 
 | `analysis/robustness.py` | The robustness set, one change at a time (outcome, shock, sample, group, collateral left out), A2's split of utilisation, S1's variance left by the fixed effects, and the checks not run, with why (chunk 11, 0.20.0; A5's outflow wanted, 0.24.0) |
 | `analysis/replication.py` | The secondary horizons (1, 6, 12, 48 and 72 hours, each at twice its bandwidth; 12 and 48 from 0.24.0), the replication on SparkLend and Compound v3 with the design's rule, Compound v3's paused pools left out of their whole episode, and the second look on every market's pools (chunk 11, 0.23.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from; for a combination of coefficients too, such as H1-P's response, and the power of two one-sided tests; the primary sample's pools, or every pool (chunk 11, 0.17.0; 0.18.0; 0.22.0) |
+| `analysis/g2.py` | Gate G2: the record of the registered analysis, `docs/g2_record.json` (the data, the blinding's fingerprint, the registered test, the pilot-based numbers, every file's SHA-256), and its check, `ch1runs g2` (chunk 11, 0.25.0) |
 | `cli.py` | The `ch1runs` command |

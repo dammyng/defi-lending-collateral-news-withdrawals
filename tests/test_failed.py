@@ -327,3 +327,96 @@ def test_the_query_on_duckdb(world):
     assert (first["trace_address"], first["caller"], first["target"], first["sender"], first["tx_target"],
             first["status"], first["output"], first["block_number"], first["transaction_index"]) == (
         "[0,1]", GATEWAY, core, USER, GATEWAY, 1, "0xdead", 101, 2)
+
+
+# ---------------------------------------------------------------------------- the checks (qa_failed.py)
+
+@pytest.fixture()
+def a5world(s, store):
+    """D6_pools and D6_state with the hours' spare cash (Aave Core's USDC above 95% in October, Compound v3's USDC
+    in December), and the registry's decimals."""
+    pools = [("aave_core", USDC, "USDC", "lending"), ("comet_usdc", USDC, "USDC", "lending")]
+    store.write(pa.Table.from_pylist([dict(zip(("market", "reserve", "symbol", "class"), p, strict=True))
+                                      for p in pools]), store.file(*F.POOLS_FILE), name="D6_pools")
+    schema = pa.schema([("reserve", pa.string()), ("hour_utc", pa.timestamp("s", tz="UTC")),
+                        ("utilisation", pa.float64()), ("spare_cash", pa.float64())])
+    for month, market, day, peak in ((OCT, "aave_core", 5, 0.97), (DEC, "comet_usdc", 1, 0.96)):
+        y, m = int(month[:4]), int(month[5:])
+        rows = [{"reserve": USDC, "hour_utc": dt.datetime(y, m, d, 12, tzinfo=dt.UTC), "utilisation": 0.5,
+                 "spare_cash": 1_000.0} for d in range(1, 20)]
+        rows[day - 1]["utilisation"] = peak
+        store.write(pa.Table.from_pylist(rows, schema=schema), store.partition(F.D6_STATE, market=market,
+                                                                               month=month), name="D6_state")
+    store.write(pa.Table.from_pylist([{"market": "aave_core", "reserve": USDC, "decimals": 6}]),
+                store.file("registry", "reserves.parquet"), name="registry_reserves")
+    store.write(pa.Table.from_pylist([{"market": "comet_usdc", "base_token": USDC, "base_decimals": 6}]),
+                store.file("registry", "comet_markets.parquet"), name="registry_comet_markets")
+    return SimpleNamespace(settings=s, store=store)
+
+
+def _a5_answers(s, panic_amounts, own=("32", 200)):
+    """Aave Core's calls in October: Panic(0x11) at each amount (USDC), one refusal for the owner's balance, one call
+    that went through in a failed transaction; Compound v3's in December: one that failed with no revert data."""
+    core, comet = s.markets["aave_core"].pool.lower(), s.comets["comet_usdc"].comet.lower()
+    panic = F.PANIC + encode(["uint256"], [0x11]).hex()
+    rows = [row((10, 2 + i), 1 + i, core, _call(["address", "uint256", "address"], [USDC, a * 10**6, USER], WITHDRAW),
+                output=panic) for i, a in enumerate(panic_amounts)]
+    code, amount = own
+    rows.append(row((10, 15), 50, core, _call(["address", "uint256", "address"], [USDC, amount * 10**6, USER],
+                                              WITHDRAW), output=F.ERROR_STRING + encode(["string"], [code]).hex()))
+    rows.append(row((10, 16), 51, core, _call(["address", "uint256", "address"], [USDC, 5, USER], WITHDRAW),
+                    error=None, status=0, output="0x" + encode(["uint256"], [5]).hex()))
+    return {OCT: rows, DEC: [row((12, 3), 60, comet, _call(["address", "uint256"], [USDC, 7], COMET_WITHDRAW),
+                                 output="0x")]}
+
+
+def test_the_checks_pass_on_r14_as_built_and_read_a5_s_cause(a5world):
+    """qa_failed: the design's months, current, one query with the revert data, the rows well formed; A5's reading
+    (two of three Panic(0x11) calls above the hour's spare cash of 1,000, the balance refusal below it)."""
+    from ch1runs.qa_failed import qa_failed, sql_hashes
+
+    s, store = a5world.settings, a5world.store
+    F.build_failed(s, store, FakeTraces(_a5_answers(s, [5_000, 2_000, 500])), revert_data=True)
+    assert qa_failed(s, store)
+    out = json.loads((s.reports_dir / "qa" / "chunk11_failed.json").read_text())
+    assert out["pass"] and all(c["pass"] for c in out["checks"]) and len(out["checks"]) == 8
+    a5 = next(c for c in out["checks"] if c["check"].startswith("A5's reading"))
+    assert a5["detail"].startswith("Panic(0x11): 67% of 3 above") and "balance 0% of 1" in a5["detail"]
+    months = {r["month"]: r for r in out["tables"]["R14 month by month"]}
+    assert set(months) == {OCT, DEC} and months[OCT]["calls"] == 5 and months[OCT]["failed themselves"] == 4
+    assert months[OCT]["only the transaction failed"] == 1 and months[OCT]["pools above 95%"] == "aave_core USDC"
+    causes = {(r["protocol"], r["cause"]): r for r in out["tables"][
+        "the calls that failed themselves, by protocol and cause (all months)"]}
+    assert causes[("Aave family", "Panic(0x11)")]["above the spare cash"] == "67%"
+    assert causes[("Aave family", "balance")]["matched to D6_state"] == 1
+    assert causes[("Compound v3", "no revert data")]["calls"] == 1
+    key = store.manifest(store.partition(F.SOURCE, month=OCT))["params"]["query_key"]
+    assert key["sql_sha256"] in sql_hashes(key["dataset"], True) and key["sql_sha256"] not in sql_hashes(
+        key["dataset"], False)
+
+
+def test_the_checks_fail_on_a_month_missing_stale_or_without_the_revert_data_and_on_a5_s_reading(a5world):
+    from ch1runs.qa_failed import qa_failed
+
+    s, store = a5world.settings, a5world.store
+    F.build_failed(s, store, FakeTraces(_a5_answers(s, [500, 600, 5_000], own=("35", 4_000))), revert_data=True)
+    oct_r14, dec_r14 = store.partition(F.R14, month=OCT), store.partition(F.R14, month=DEC)
+    m = json.loads(store.manifest_path(oct_r14).read_text())
+    m["params"]["rules"] = F.RULES - 1                                        # built under older rules
+    store.manifest_path(oct_r14).write_text(json.dumps(m))
+    src = store.partition(F.SOURCE, month=OCT)
+    m = json.loads(store.manifest_path(src).read_text())
+    m["params"]["query_key"]["revert_data"] = False                           # answered without the revert data
+    store.manifest_path(src).write_text(json.dumps(m))
+    dec_r14.unlink()                                                          # December's R14 gone
+    assert not qa_failed(s, store)
+    out = {c["check"].split(":")[0][:40]: c for c in json.loads(
+        (s.reports_dir / "qa" / "chunk11_failed.json").read_text())["checks"]}
+    failing = {k for k, c in out.items() if not c["pass"]}
+    assert any(k.startswith("R14's months are the design's") for k in failing)
+    assert any(k.startswith("every month of R14 is built from its st") for k in failing)
+    assert any(k.startswith("every answer has the revert data") for k in failing)
+    assert any(k.startswith("every answer is the code's query") for k in failing)       # its SQL had the output
+    assert any(k.startswith("A5's reading") for k in failing)
+    a5 = next(c for k, c in out.items() if k.startswith("A5's reading"))
+    assert "Panic(0x11): 33% of 3 above" in a5["detail"] and "health factor 100% of 1" in a5["detail"]

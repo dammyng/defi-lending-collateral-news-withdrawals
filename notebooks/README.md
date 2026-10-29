@@ -76,6 +76,9 @@ no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 Oct
   repository has the tag `code-g2`: the design computes no confirmatory outcome before the analysis code is
   registered. Notebook 04 is rehearsed on the pilot and run once on the confirmatory window after G2.
 * **Unblinding** (`load_panel(..., unblind=True)`) works only once the repository has the tag `code-g2`.
+* **Gate G2's record.** `ch1runs g2` checks that notebooks 03 and 04 (by their cells' sources: running them
+  changes nothing), the analysis package and the modules it imports are those `docs/g2_record.json` registers;
+  notebook 04's `WINDOW` is the one setting that changes after G2 (docs/pipeline.md, gate G2).
 
 ## Outputs and git
 
