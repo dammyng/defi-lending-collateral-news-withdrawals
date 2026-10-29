@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.23.2): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.24.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1462,8 +1462,8 @@ diagnostics and the narrower groups' shares follow the primary sample.
 
 **The secondary horizons and the replications (notebook 04, part 4, 0.23.0).** The design's evidence beside the
 registered test (`analysis/replication.py`), none of it read by the decision rule: β at 1, 6 and 72 hours with 24
-beside them, each at a bandwidth of twice its horizon, as a table and a figure (D6_outcomes has no horizon between
-them, so the figure shows those four rather than every hour from 1 to 48, a choice left open before G1); the
+beside them, each at a bandwidth of twice its horizon, as a table and a figure (with 12 and 48 hours since 0.24.0:
+the figure spans the design's 1 to 48 hours at five points, not every hour; below); the
 replication on SparkLend's and Compound v3's lending pools together, by the primary sample's rule, with the design's
 rule (the primary β's sign and a 90% interval that excludes zero) and its power on the confirmatory window from the
 pilot's noise, 69% at the smallest effect of interest; Compound v3's paused pools left out of their whole episode;
@@ -1485,11 +1485,34 @@ data: 36,000 calls, 18,956 of which failed themselves; 6.28 TiB billed ($39.28 a
 (rules 2) a reason is read only for a call that failed, with `Panic(uint256)`'s code and the known custom errors
 named (`ERRORS`).
 
+**A5 and the horizons of 12 and 48 hours; data v2.2 (0.24.0).** Both decided with the author on 29 October 2026
+(docs/decisions.md). D6_outcomes gains the outflow over 12 and 48 hours, so that notebook 04's figure (section 25)
+spans the design's 1 to 48 hours at 1, 6, 12, 24 and 48, with 72 beside them; and A5's outflow wanted,
+`outflow_24h_with_failed`: the 24-hour outflow with the withdrawals that failed for want of cash added, from R14
+(`failed.cash_failures`: an Aave-family Pool's `Panic(0x11)`), each wallet once in the window at its largest
+attempt, net of what it withdrew from the window's first attempt's hour on, up to its balance at t, a router's call
+counted for its sender when the router holds nothing in the pool; `outflow_24h_with_failed_strict` keeps only the
+attempts above the hour's spare cash. The robustness set reads both, and the hours above 99% kept with the first.
+R14 enters the outcomes' digest of the Aave-family markets and D6_state's digest keeps its horizons, so the rebuild
+touches D6_outcomes alone (the last took about seven minutes), and R14 has to be built before it: from scratch,
+`ch1runs panel` runs before `failed-withdrawals` (which reads D6_state) and again after it. The data are then
+frozen again, the same steps as G1:
+
+```bash
+ch1runs failed-withdrawals --force   # R14 by its rules 2 (0.23.2), from the stored answers: no query
+ch1runs panel                        # D6_outcomes rebuilt: "built (outcomes only)"; D6_pools skipped
+ch1runs qa panel
+ch1runs report                       # "Ready to freeze: yes"
+ch1runs checksums
+shasum -a 256 ~/ch1-data/CHECKSUMS.sha256 ~/ch1-data/reports/data_report.md
+git tag -a data-v2.2 -m "Data v2.2: R14; D6_outcomes with 12 and 48 hours and A5's outflows; CHECKSUMS.sha256 <hash>, data_report.md <hash>"
+```
+
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above). To come: the check that reads R14 (A5; R14 was run on 29 October,
-  with the revert data); the code and the pilot-based numbers frozen (G2); equation (1) once on the confirmatory
-  window, with its falsification tests, checks and robustness set; decision recorded (G3).
+* **11. Confirmatory analysis.** Begun (above). To come: data v2.2 frozen (above); the code and the pilot-based
+  numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification tests, checks and
+  robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
@@ -1497,7 +1520,7 @@ named (`ERRORS`).
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.23.2)
+## Module map (version 0.24.0)
 
 | Module | Role |
 | --- | --- |
@@ -1547,14 +1570,14 @@ named (`ERRORS`).
 | `qa_returns.py` | Checks and report for D5 (chunk 9) |
 | `exposure.py` | D4: exposure shares at 00:00 and the debt entering the 5% band, liquidation and the underwater zone hour by hour (chunk 9) |
 | `qa_exposure.py` | Checks and report for D4, with the hand-check list of the largest collateral (chunk 9) |
-| `panel.py` | D6_state, D6_outcomes and D6_pools: the pool × hour state, suppliers by group, flows, outcomes (with the robustness outcome net of what is put back within a day, 0.15.0) and the pool list (chunk 9) |
+| `panel.py` | D6_state, D6_outcomes and D6_pools: the pool × hour state, suppliers by group, flows, outcomes (with the robustness outcome net of what is put back within a day, 0.15.0; the horizons of 12 and 48 hours and A5's outflows with the withdrawals that failed for want of cash, 0.24.0) and the pool list (chunk 9) |
 | `shocks.py` | D6_shocks: S1, S2 and their checks, controls and robustness versions, kept apart from the outcomes (chunk 9) |
 | `qa_panel.py` | Checks and reports for D6: `qa panel` (state, outcomes, pools; the design's index, spare-cash and published-figure checks) and `qa shocks`, which never read each other's tables (chunk 9) |
 | `destinations.py` | Where withdrawn funds go: the exchanges' wallets from the reference files, the destination probes, the deposit addresses and D6_destinations (chunk 10) |
 | `report.py` | `ch1runs report`: the data report for the freeze (G1), from the QA reports, the manifests, the hand checks and docs/decisions.md (0.13.0) |
 | `bots.py` | D6_bot_links: the wallets linked to the named MEV bots (the bots, their creators, and wallets that paid one in the block of their withdrawal), for D6's group `pure_no_bots` (chunk 10, 0.12.0) |
 | `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
-| `failed.py` | R14: the withdrawals that failed, calls at any depth to the pools with a withdrawal's selector, from BigQuery's `traces`, `transactions` and `receipts`, in the months with a pool above 95% utilisation; its dry run, and its reasons decoded (chunk 11, 0.23.0; rules 2, 0.23.2) |
+| `failed.py` | R14: the withdrawals that failed, calls at any depth to the pools with a withdrawal's selector, from BigQuery's `traces`, `transactions` and `receipts`, in the months with a pool above 95% utilisation; its dry run, and its reasons decoded (chunk 11, 0.23.0; rules 2, 0.23.2); A5's failures for want of cash, `cash_failures` (0.24.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
@@ -1567,7 +1590,7 @@ named (`ERRORS`).
 | `analysis/falsification.py` | The design's falsification tests, reported beside the decision rule: good news, utilisation 30 days earlier, collateral elsewhere, yield-chasing, β without the bots' wallets and without contracts, and where withdrawn funds go (chunk 11, 0.19.0) |
 | `analysis/variants.py` | The shock variants of the robustness set, from D4 and D5 alone: S1 without each collateral that backs 10% or more of some lending pool's debt, recomputed by shocks.py's own code, and ETH's realised volatility from its 5-minute returns (chunk 11, 0.20.0) |
 | `analysis/inference.py` | The design's checks on β's errors: the wild bootstrap over days with the null imposed, two-way clustering by pool and day with Student's t (the largest of its errors, 0.21.0), leaving out each episode, and the bandwidth (chunk 11, 0.20.0) |
-| `analysis/robustness.py` | The robustness set, one change at a time (outcome, shock, sample, group, collateral left out), A2's split of utilisation, S1's variance left by the fixed effects, and the checks not run, with why (chunk 11, 0.20.0) |
-| `analysis/replication.py` | The secondary horizons (1, 6 and 72 hours, each at twice its bandwidth), the replication on SparkLend and Compound v3 with the design's rule, Compound v3's paused pools left out of their whole episode, and the second look on every market's pools (chunk 11, 0.23.0) |
+| `analysis/robustness.py` | The robustness set, one change at a time (outcome, shock, sample, group, collateral left out), A2's split of utilisation, S1's variance left by the fixed effects, and the checks not run, with why (chunk 11, 0.20.0; A5's outflow wanted, 0.24.0) |
+| `analysis/replication.py` | The secondary horizons (1, 6, 12, 48 and 72 hours, each at twice its bandwidth; 12 and 48 from 0.24.0), the replication on SparkLend and Compound v3 with the design's rule, Compound v3's paused pools left out of their whole episode, and the second look on every market's pools (chunk 11, 0.23.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from; for a combination of coefficients too, such as H1-P's response, and the power of two one-sided tests; the primary sample's pools, or every pool (chunk 11, 0.17.0; 0.18.0; 0.22.0) |
 | `cli.py` | The `ch1runs` command |

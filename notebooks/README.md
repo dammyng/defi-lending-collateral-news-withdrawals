@@ -16,16 +16,17 @@ again.
 | `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval on the primary sample, H1-P's override and its band of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and what H1-P can show (part 1); the design's falsification tests (part 2); the checks on the errors and the robustness set (part 3); the secondary horizons and the replications, with the second look (part 4) | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
 | `05` onwards (to come) | The secondary hypotheses (chunk 12) | Blinded until G2 |
 
-The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
-Parquet files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the
-blinded panel, the only code that puts outcomes and shocks side by side. Its `y` is the 24-hour outflow, or with
+The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the Parquet
+files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the blinded
+panel, the only code that puts outcomes and shocks side by side. Its `y` is the 24-hour outflow, or with
 `outcome="outflow_24h_kept_out"` the robustness outcome of 26 October: the same outflow without what each wallet
-puts back into the pool within 24 hours (data v2.1). `randomisation.py` shifts S1 by whole days for randomisation
-inference; `estimation.py` is equation (1)'s estimator, to be registered at G2; `power.py` is the design's power
-simulation (all three decided on 27 October). `confirmatory.py` is the registered test and its decision rule,
-`falsification.py` the design's falsification tests, with the placebo of collateral elsewhere from `elsewhere.py`,
-`inference.py` the design's checks on the errors, and `robustness.py` its robustness set, with the shock variants
-of `variants.py` (S1 without one collateral, ETH's realised volatility).
+puts back into the pool within 24 hours (data v2.1), or with `outcome="outflow_24h_with_failed"` A5's outflow
+wanted, with the withdrawals that failed for want of cash added (data v2.2). `randomisation.py` shifts S1 by whole
+days for randomisation inference; `estimation.py` is equation (1)'s estimator, to be registered at G2; `power.py` is
+the design's power simulation (all three decided on 27 October). `confirmatory.py` is the registered test and its
+decision rule, `falsification.py` the design's falsification tests, with the placebo of collateral elsewhere from
+`elsewhere.py`, `inference.py` the design's checks on the errors, and `robustness.py` its robustness set, with the
+shock variants of `variants.py` (S1 without one collateral, ETH's realised volatility).
 
 ## Setting up (once)
 

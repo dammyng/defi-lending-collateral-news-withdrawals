@@ -130,12 +130,16 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
             o["outflow_24h"] = out[0]["outflow_24h"].to_numpy()             # as pure
         o["outflow_1h"], o["outflow_6h"], o["outflow_72h"] = (o["outflow_24h"] / 24, o["outflow_24h"] / 4,
                                                               3 * o["outflow_24h"])
+        o["outflow_12h"], o["outflow_48h"] = o["outflow_24h"] / 2, 2 * o["outflow_24h"]
+        o["outflow_24h_with_failed"] = o["outflow_24h_with_failed_strict"] = o["outflow_24h"]   # none, as in the pilot
         o["outflow_168h"] = o["n"] / 2000
         o["outflow_24h_kept_out"] = o["n"] / 4000
         o["outflow_24h_from_bar"] = [[v + (12 - k) / 12000 for k in range(12)] for v in o["outflow_24h"]]
         out.append(o)
     out = pd.concat(out).drop(columns=["n", "k", "low"])
-    _write(store, "derived/D6_outcomes", out if kept else out.drop(columns="outflow_24h_kept_out"))
+    _write(store, "derived/D6_outcomes", out if kept else out.drop(columns=[
+        "outflow_24h_kept_out", "outflow_12h", "outflow_48h", "outflow_24h_with_failed",
+        "outflow_24h_with_failed_strict"]))
     shocks = state[["market", "reserve", "hour_utc"]].copy()
     for c in panel.SHOCKS:
         shocks[c] = 0.0
@@ -292,6 +296,13 @@ def test_the_robustness_outcome_needs_the_rebuilt_outcomes(settings, store):
     assert panel.load_panel(settings, window="pilot", pools=["Core USDC"])["y"].notna().all()
     with pytest.raises(ValueError, match="rebuild it"):
         panel.load_panel(settings, window="pilot", outcome="outflow_24h_kept_out")
+    with pytest.raises(ValueError, match="rebuild it"):                    # a horizon of 0.24.0's
+        panel.load_panel(settings, window="pilot", horizon=12)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    row = robustness.fit_row("outcome", "A5", df, y="outflow_24h_with_failed")
+    assert np.isnan(row["beta"]) and row["left out"].startswith("not estimable: D6_outcomes has no column")
+    h = replication.horizons(settings, "pilot")
+    assert h.loc[12, "note"].startswith("not estimable") and "no column" not in h.loc[24, "note"]
 
 
 def test_unblinding_needs_gate_g2(settings, store):
@@ -1042,6 +1053,12 @@ def test_the_robustness_checks_run_on_the_pilot_and_wait_for_g2(settings, store,
     assert np.isfinite(t.loc["ETH's realised volatility in place of S1", "beta"])
     assert "s" in t.loc["ETH's realised volatility in place of S1", "left out"]                  # the hour's effect
     assert len(r["split"]) == 3 and r["not run"] == robustness.NOT_RUN
+    assert not any("A5" in k for k in robustness.NOT_RUN)                     # run since 0.24.0
+    for check in ("with the withdrawals that failed for want of cash (A5)",       # none in the pilot: the same
+                  "the same, only those above the hour's spare cash"):
+        assert np.isclose(t.loc[check, "beta"], t.loc["registered: the 24-hour outflow", "beta"])
+    assert np.isclose(t.loc["the hours above 99% kept, with the withdrawals that failed for want of cash", "beta"],
+                      t.loc["the hours above 99% utilisation kept", "beta"])
     v = r["shocks"]
     assert 0 < v["left once the pool-month's is out too"] <= v["left once the hour's mean is out"] <= 1
     assert 1 <= v["effective days"] <= v["days"]
@@ -1232,14 +1249,15 @@ def test_the_primary_sample_leaves_out_the_thin_pools(settings, store):
 
 
 def test_the_horizons_scale_with_their_outflows(settings, store):
-    """Beta at 1, 6, 24 and 72 hours, each at twice its horizon's bandwidth: the world's outflows over them are the
-    24-hour one times 1/24, 1/4 and 3, so beta is too, and the 24-hour row is the registered beta."""
+    """Beta at 1, 6, 12, 24, 48 and 72 hours, each at twice its horizon's bandwidth: the world's outflows over them
+    are the 24-hour one times 1/24, 1/4, 1/2, 2 and 3, so beta is too, and the 24-hour row is the registered beta."""
     _world(store, noisy=True)
     blinding.draw(settings)
     h = replication.horizons(settings, "pilot")
-    assert list(h.index) == [1, 6, 24, 72] and list(h["bandwidth"]) == [2, 12, 48, 144]
+    assert list(h.index) == [1, 6, 12, 24, 48, 72] and list(h["bandwidth"]) == [2, 12, 24, 48, 96, 144]
     b24 = float(h.loc[24, "beta"])
     assert np.isclose(h.loc[1, "beta"], b24 / 24) and np.isclose(h.loc[6, "beta"], b24 / 4)
+    assert np.isclose(h.loc[12, "beta"], b24 / 2) and np.isclose(h.loc[48, "beta"], 2 * b24)
     assert np.isclose(h.loc[72, "beta"], 3 * b24)
     beta, _ = confirmatory.h1(estimation.sample(panel.load_panel(settings, window="pilot", pools="lending")))
     assert np.isclose(b24, beta.value) and np.isclose(h.loc[24, "se"], beta.se) and np.isclose(h.loc[24, "c95"], beta.cv)
@@ -1286,6 +1304,6 @@ def test_the_paused_pools_are_left_out_of_their_whole_episode(settings, store):
     assert not (est["pool"].eq("Comet USDC") & est["hour_utc"].between(START + 1000 * HOUR, START + 1033 * HOUR)).any()
     out = replication.run(settings, "pilot", primary_beta=0.5)
     assert out["without paused episodes"]["pool-hours"] == len(kept) and out["not run"] == replication.NOT_RUN
-    assert out["replication"]["verdict"]["the primary beta"] == 0.5 and list(out["horizons"].index) == [1, 6, 24, 72]
+    assert out["replication"]["verdict"]["the primary beta"] == 0.5 and list(out["horizons"].index) == [1, 6, 12, 24, 48, 72]
     with pytest.raises(PermissionError, match="waits for gate G2"):
         replication.run(settings, "confirmatory")

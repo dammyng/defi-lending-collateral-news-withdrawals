@@ -6,9 +6,11 @@ side.
 
 The variables of equation (1) (Experimental design v2, "Estimating equations"), as columns:
 
-* `y`: the group's outflow over hours t+1 to t+h (h = 24 unless asked otherwise), a share of its balance at t; or
-  another of D6_outcomes' columns (`outcome=`), such as the robustness outcome `outflow_24h_kept_out` (decided on
-  26 October 2026, (b): the 24-hour outflow without what each wallet puts back into the pool within 24 hours);
+* `y`: the group's outflow over hours t+1 to t+h (h = 24 unless asked otherwise; 1, 6, 12, 24, 48, 72 or 168), a
+  share of its balance at t; or another of D6_outcomes' columns (`outcome=`), such as the robustness outcomes
+  `outflow_24h_kept_out` (decided on 26 October 2026, (b): the 24-hour outflow without what each wallet puts back
+  into the pool within 24 hours) and `outflow_24h_with_failed` (A5, 29 October 2026: with the withdrawals that
+  failed for want of cash, R14);
 * `s` (S1, per cent) and `u10` (utilisation at t in units of 10 percentage points), and `s_u` = s x u10;
 * the loss terms `s2` and `s2_u`;
 * the controls: `s_prev24` (S1 summed over the 24 hours before) and `s_prev24_u`; the group's own outflow over
@@ -59,8 +61,9 @@ STATE = ["utilisation", "spare_cash", "supply", "borrows", "price_usd", "supply_
          "rate_regime", "supply_rate", "rate_gap", "uncovered_loss_share", "net_issuance_24h", "pure_top10",
          "coverage_shortfall", "hours_of_cover", "intermediated_share", "withdrawn", "deposited", "du_borrow",
          "du_supply", "frozen_any", "paused_any", "governance_action"]
-OUTCOMES = ["balance", "count", "outflow_1h", "outflow_6h", "outflow_24h", "outflow_72h", "outflow_168h",
-            "outflow_24h_uncapped", "outflow_24h_kept_out", "exit_share_24h", "net_flow_24h",
+HORIZONS = (1, 6, 12, 24, 48, 72, 168)       # D6_outcomes' outflows (12 and 48 from 29 October 2026)
+OUTCOMES = ["balance", "count", *[f"outflow_{h}h" for h in HORIZONS], "outflow_24h_uncapped", "outflow_24h_kept_out",
+            "outflow_24h_with_failed", "outflow_24h_with_failed_strict", "exit_share_24h", "net_flow_24h",
             "outflow_over_spare_24h", "exits_by_borrowing_24h"]
 SHOCKS = ["s1", "favourable", "s1_oracle", "s1_w7", "s1_fill", "s2", "s2_liq", "s2_underwater", "s2_oracle",
           "s2_fill", "zone_share", "liq_share", "s1_prev24", "vol24", "own_depeg", "unpriced_share", "adverse_bar",
@@ -307,7 +310,7 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     if group not in GROUPS:
         raise ValueError(f"no group {group!r}: choose one of {', '.join(GROUPS)}")
     if f"outflow_{horizon}h" not in OUTCOMES:
-        raise ValueError(f"no outflow over {horizon} hours: choose one of 1, 6, 24, 72, 168")
+        raise ValueError(f"no outflow over {horizon} hours: choose one of {', '.join(map(str, HORIZONS))}")
     if outcome is not None and outcome not in OUTCOMES:
         raise ValueError(f"no outcome {outcome!r}: choose one of {', '.join(OUTCOMES[2:])}")
     start, end = data.windows(settings)[window]
@@ -325,8 +328,9 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     state = state.drop(columns="hours_of_cover").merge(hours_of_cover(settings, start, end, keys),
                                                         on=["market", "reserve", "hour_utc"], how="left")
     have = _columns(settings, "derived/D6_outcomes")
-    if outcome is not None and outcome not in have:
-        raise ValueError(f"D6_outcomes has no column {outcome!r}: rebuild it (`ch1runs panel`)")
+    for c in ((outcome,) if outcome is not None else (f"outflow_{horizon}h",)):
+        if c not in have:
+            raise ValueError(f"D6_outcomes has no column {c!r}: rebuild it (`ch1runs panel`)")
     if from_bar and "outflow_24h_from_bar" not in have:
         raise ValueError("D6_outcomes has no column 'outflow_24h_from_bar': rebuild it (`ch1runs panel`)")
     outc = _read(settings, "derived/D6_outcomes",

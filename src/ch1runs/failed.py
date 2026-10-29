@@ -87,6 +87,7 @@ ERRORS = {"0x" + selector(s).hex(): s for s in (
     "TransferOutFailed()", "InvalidUInt64()", "InvalidUInt104()", "InvalidUInt128()", "InvalidInt104()",
     "InvalidInt256()", "NegativeNumber()", "ERC20InsufficientBalance(address,uint256,uint256)",
     "SafeERC20FailedOperation(address)")}
+PANIC_UNDERFLOW = PANIC + f"{0x11:064x}"   # Panic(0x11): how an Aave-family Pool fails a withdrawal above its cash
 
 # What the query reads from `traces`: the first of these names the table has (Google's Blockchain Analytics keeps
 # a trace's call in the record `action`, and its result in `result`; Ethereum ETL's tables keep them at the top).
@@ -464,6 +465,29 @@ def build_month(settings, store, month: str, tgts: list[Target], *, force: bool 
     log.info("R14 %s: %d failed withdrawal calls, %d through contracts", month, stats["calls"],
              stats["through_contracts"])
     return {"month": month, "status": "built", "calls": stats["calls"], "through_contracts": stats["through_contracts"]}
+
+
+# ---------------------------------------------------------------------------- A5's reading of R14
+
+def cash_failures(store, market: str, months: list[str]) -> pa.Table | None:
+    """A5's withdrawals that failed for want of cash (decided with the author on 29 October 2026, docs/decisions.md):
+    the calls to the Pool of the Aave-family `market` that failed themselves with `Panic(0x11)`, the pool's checked
+    subtraction of the amount from its cash going below zero (79% of them asked for more than D6_state's spare cash
+    at the hour's start, against 0 to 2% of the refusals for health factor, balance or a zero amount). From R14's
+    months among `months`; None when it has none of them (the months without a pool above 95%). Columns: owner,
+    sender, block_number, block_timestamp, asset, amount (text) and withdraw_all."""
+    cols = ["market", "owner", "sender", "block_number", "block_timestamp", "asset", "amount", "withdraw_all",
+            "call_failed", "revert_data"]
+    tabs = []
+    for m in months:
+        p = store.partition(R14, month=m)
+        if not p.is_file():
+            continue
+        t = store.read(p, columns=cols)
+        panic = pc.equal(pc.utf8_lower(pc.fill_null(t["revert_data"], "")), PANIC_UNDERFLOW)
+        keep = pc.and_(pc.and_(pc.equal(t["market"], market), pc.fill_null(t["call_failed"], False)), panic)
+        tabs.append(t.filter(keep).select(cols[1:8]))
+    return pa.concat_tables(tabs) if tabs else None
 
 
 # ---------------------------------------------------------------------------- the command

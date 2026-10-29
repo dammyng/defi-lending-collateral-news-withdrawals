@@ -23,6 +23,8 @@ their raw inputs:
 * the outcomes are shares: within [0, 1] where capped, growing with the horizon, the uncapped at least the
   capped; empty exactly where the window runs past the data's last hour or nothing was held; the outcomes'
   balances are the state's;
+* A5's outflows with the withdrawals that failed for want of cash (29 October 2026): within [the 24-hour outflow,
+  1], the strict one between the two, empty exactly where the 24-hour outflow is;
 * the outflow kept out (26 October 2026, (b)): within [0, the 24-hour outflow], empty exactly where its 48-hour
   window runs past the data or nothing was held; what the build found put back within 24 hours, pool by pool,
   equals a recomputation from D1 apart from the build in sample months; a table of how much of the 24-hour
@@ -404,7 +406,8 @@ def qa_panel(settings, store, hour_index) -> bool:
             if not frame.H:
                 continue
             paths = P.month_inputs(settings, store, market, month, comet)
-            digest, o_digest = P.digests(store, paths, market, month, pools)
+            a5 = P.a5_inputs(store, month, frame.next_month) if comet is None else []     # R14, for A5
+            digest, o_digest = P.digests(store, paths, market, month, pools, a5)
             ps = store.partition(P.D6_STATE, market=market, month=month)
             po = store.partition(P.D6_OUTCOMES, market=market, month=month)
             if not (ps.is_file() and po.is_file()):
@@ -488,7 +491,8 @@ def qa_panel(settings, store, hour_index) -> bool:
             oh = unix_seconds(out.column("hour_utc"))
             ores = np.asarray(out.column("reserve").to_pylist(), dtype=object)
             bal = _f(out.column("balance"))
-            flows = {h: _f(out.column(f"outflow_{h}h")) for h in P.HORIZONS}
+            flows = {h: _f(out.column(f"outflow_{h}h")) if f"outflow_{h}h" in out.column_names
+                     else np.full(out.num_rows, np.nan) for h in P.HORIZONS}     # a horizon missing: rebuild
             for h, v in flows.items():
                 oc["out_of_range"] += int(((v < -1e-12) | (v > 1 + 1e-9)).sum())
                 late = oh + (h + 1) * P.HOUR > frame.last
@@ -499,6 +503,17 @@ def qa_panel(settings, store, hour_index) -> bool:
                 oc["not_growing"] += int((flows[b] < flows[a] - 1e-12).sum())
             unc = _f(out.column("outflow_24h_uncapped"))
             oc["uncapped_below"] += int((unc < flows[24] - 1e-12).sum())
+            # A5's outflows with the withdrawals that failed for want of cash (29 October 2026)
+            if "outflow_24h_with_failed" in out.column_names:
+                wf, ws = _f(out.column("outflow_24h_with_failed")), _f(out.column("outflow_24h_with_failed_strict"))
+                oc["a5_above"] += int((wf > flows[24] + 1e-12).sum())
+                oc["a5_above_strict"] += int((ws > flows[24] + 1e-12).sum())
+                oc["a5_out_of_range"] += int(((wf < flows[24] - 1e-12) | (wf > 1 + 1e-9) | (ws < flows[24] - 1e-12)
+                                              | (ws > wf + 1e-12)).sum())
+                oc["a5_null_mismatch"] += int((np.isnan(wf) != np.isnan(flows[24])).sum()
+                                              + (np.isnan(ws) != np.isnan(flows[24])).sum())
+            else:
+                oc["a5_missing"] += out.num_rows
             # the outflow kept out (26 October 2026, (b))
             ko = _f(out.column("outflow_24h_kept_out")) if "outflow_24h_kept_out" in out.column_names \
                 else np.full(out.num_rows, np.nan)
@@ -632,6 +647,13 @@ def qa_panel(settings, store, hour_index) -> bool:
                    "detail": f"{oc['out_of_range']} out of range, {oc['not_growing']} shrinking with the horizon, "
                              f"{oc['uncapped_below']} uncapped below capped, {oc['exit_out_of_range']} exits out of "
                              f"range, of {oc['rows']:,} rows"})
+    checks.append({"check": "A5's outflows with the withdrawals that failed for want of cash: within [the 24-hour "
+                            "outflow, 1], the strict one between the two, empty exactly where the 24-hour outflow is",
+                   "pass": not (oc["a5_out_of_range"] or oc["a5_null_mismatch"] or oc["a5_missing"]),
+                   "detail": f"{oc['a5_above']:,} rows above the 24-hour outflow ({oc['a5_above_strict']:,} strict); "
+                             f"{oc['a5_out_of_range']} out of range, {oc['a5_null_mismatch']} empty where the outflow "
+                             f"is not (or the other way), {oc['a5_missing']:,} rows without the columns (rebuild: "
+                             "`ch1runs panel`)"})
     checks.append({"check": "outflows are empty exactly where the window runs past the data's last hour or the "
                             "group held nothing", "pass": not (oc["empty_wrongly"] or oc["filled_wrongly"]),
                    "detail": f"{oc['empty_wrongly']} empty with a full window and a balance, {oc['filled_wrongly']} "

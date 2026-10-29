@@ -8,7 +8,8 @@ At X = 1 October + 100 h: P1 withdraws 600; at X + 1 h, L1 withdraws 1,000 and r
 transaction; at X + 2 h, N deposits 200; at X + 3 h, P1 deposits 500; at X + 5 h, P1 withdraws 600 again. At RT =
 X + 290 h, P2 deposits 2,000 and withdraws it in the same transaction (a round trip: its balance stays 500); at TM =
 X + 300 h, P2 withdraws 100 in the hour's 200th block, 39 minutes 48 seconds in (5-minute bar 7). R13 times every
-October transaction (block j of an hour is 12 (j - 1) seconds after its start).
+October transaction (block j of an hour is 12 (j - 1) seconds after its start). `write_r14` adds R14's failed
+withdrawals (A5) for October, which `build` leaves out.
 """
 
 from __future__ import annotations
@@ -33,6 +34,7 @@ WETH = addr("p-weth")
 X = OCT + 100 * HOUR
 RT, TM = X + 290 * HOUR, X + 300 * HOUR
 P1, P2, V, K, T, L1, Bw, N = (addr(f"p-{k}") for k in ("p1", "p2", "v", "k", "t", "l1", "b", "n"))
+GATEWAY = addr("p-gateway")                  # a router: it holds nothing in the pools
 U6, U18 = 10**6, 10**18
 
 
@@ -63,6 +65,31 @@ def _d1(store, rows: list[tuple]) -> None:
                for i, (t, j, tx, o, res, tt, ch, sc) in enumerate(mine)]
         store.write(pa.Table.from_pylist(out, schema=D1_SCHEMA), store.partition(D1, market="aave_core", month=m),
                     name="D1", params={})
+
+
+def write_r14(store, calls: list[dict]) -> None:
+    """R14 for October: each call a dict of hour, owner and amount (USDC, or "all"), and optionally block (in the
+    hour), sender, direct, call_failed and revert (the revert data; Panic(0x11) unless given)."""
+    from ch1runs import failed as F
+
+    rows = []
+    for i, c in enumerate(calls):
+        t, j, direct, failed = c["hour"], c.get("block", 5), c.get("direct", True), c.get("call_failed", True)
+        every = c["amount"] == "all"
+        rows.append({"market": "aave_core", "block_number": blk(t, j),
+                     "block_timestamp": dt.datetime.fromtimestamp(t + 12 * (j - 1), dt.UTC),
+                     "transaction_hash": "0x" + f"{9_000 + i:064x}", "transaction_index": 1,
+                     "trace_address": "[]" if direct else "[0]", "depth": 0 if direct else 1, "direct": direct,
+                     "sender": c.get("sender", c["owner"]),
+                     "tx_target": addr("pool-aave_core") if direct else c["owner"],
+                     "caller": c["owner"], "target": addr("pool-aave_core"), "function": "withdraw", "asset": USDC,
+                     "amount": str(F.MAX_UINT if every else int(c["amount"] * U6)), "withdraw_all": every,
+                     "owner": c["owner"], "receiver": c["owner"], "base_asset": True, "call_failed": failed,
+                     "tx_failed": True, "error": "Reverted" if failed else None,
+                     "revert_data": c.get("revert", F.PANIC_UNDERFLOW) if failed else None, "reason": None,
+                     "malformed": False})
+    store.write(pa.Table.from_pylist(rows, schema=F.R14_SCHEMA), store.partition(F.R14, month="2023-10"),
+                name="R14_failed_withdrawals", params={})
 
 
 def _usdc_supply(t: int) -> int:

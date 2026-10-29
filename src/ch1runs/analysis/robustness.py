@@ -8,12 +8,16 @@ Outcomes (y replaced; the lagged outflows stay the 24-hour and 7-day outflows be
 * without what each wallet puts back within a day (`outflow_24h_kept_out`; decided on 26 October 2026, (b));
 * uncapped (25 October); over spare cash (A5); with the exits made by borrowing against the deposit (A5's "exits by
   borrowing counted in a check": the outflow plus `exits_by_borrowing_24h`);
-* timed to the 5-minute bar of the hour's largest adverse move (A5; `y_from_bar`, panel.py).
+* timed to the 5-minute bar of the hour's largest adverse move (A5; `y_from_bar`, panel.py);
+* with the withdrawals that failed for want of cash added (A5, decided with the author on 29 October 2026:
+  `outflow_24h_with_failed`, D6_outcomes, from R14), and with only those whose amount was above the hour's spare
+  cash (`outflow_24h_with_failed_strict`). The pilot window has none, so on it both equal the registered outcome.
 Shocks (the variant replaces S1, or S2, wherever it enters: its own term and its product with U, and for S1 its
 24-hour sum, taken over the panel's hours, and that sum's product with U):
 * S1 with the shares of seven days before (A1); S1 and S2 at the oracles' prices (the design's check); S1 and S2
   with each unpriced asset moved by its oracle (24 October, row 4); S2 into liquidation and underwater (25 October).
-Samples: the hours above 99% utilisation kept (A5); the wider exclusion, 24 hours after any configuration change
+Samples: the hours above 99% utilisation kept (A5), and kept with the failed withdrawals added, where the censoring
+of a full pool bites; the wider exclusion, 24 hours after any configuration change
 (A6's rule until 28 October); with the pools that had fewer than 100 non-intermediated suppliers before entry, which
 the primary sample leaves out since 29 October (the check of 25 October turned round); without the pool-hours whose
 uncovered loss passes 0.5% of supply (24 October, row 5); the stablecoin pools alone (A1). The check without the
@@ -42,8 +46,6 @@ from ch1runs.analysis import confirmatory, data, estimation, panel, variants
 
 COLS = ["kind", "check", "beta", "se", "t", "lower", "upper", "significant", "pool-hours", "left out"]
 NOT_RUN = {
-    "failed withdrawals through routers (A5)": "R14's scan of BigQuery's traces (failed.py) is priced by its dry run "
-    "(29 October 2026) and waits for its run; the check that reads it is written after",
     "Morpho Blue debt among the pure suppliers (A4)": "R19, optional, was not collected",
     "debt over 30 days rather than 24 hours (A4)": "not among D6's groups",
     "the paused pools left out of the whole episode (24 October)": "only Compound v3 paused withdrawals: run with "
@@ -56,7 +58,12 @@ NOT_RUN = {
 def fit_row(kind: str, check: str, df: pd.DataFrame, columns=estimation.EQ1, y: str = "y",
             keep_full: bool = False, term: str = estimation.TARGET, keep_few: bool = False) -> dict:
     """Equation (1) (or `columns`) on the pool-hours of `df` that the sample rule keeps: one row of the table. A
-    sample with nothing left to estimate (one pool alone under the hour effects) gives an empty row that says so."""
+    sample with nothing left to estimate (one pool alone under the hour effects), or an outcome D6_outcomes lacks,
+    gives an empty row that says so."""
+    if y not in df.columns:
+        return dict.fromkeys(COLS, np.nan) | {"kind": kind, "check": check, "significant": False, "pool-hours": 0,
+                                               "left out": f"not estimable: D6_outcomes has no column {y!r}: rebuild "
+                                                           "it (`ch1runs panel`)"}
     est = estimation.sample(df, columns, y=y, keep_full=keep_full, keep_few=keep_few)
     try:
         f = estimation.fit(est, columns, y=y)
@@ -108,7 +115,9 @@ def outcomes(df: pd.DataFrame) -> list[dict]:
         ("uncapped", "outflow_24h_uncapped"),
         ("over spare cash", "outflow_over_spare_24h"),
         ("with the exits made by borrowing", "y_with_exits"),
-        ("from the 5-minute bar of the adverse move", "y_from_bar"))]
+        ("from the 5-minute bar of the adverse move", "y_from_bar"),
+        ("with the withdrawals that failed for want of cash (A5)", "outflow_24h_with_failed"),
+        ("the same, only those above the hour's spare cash", "outflow_24h_with_failed_strict"))]
 
 
 def shocks(df: pd.DataFrame) -> list[dict]:
@@ -129,6 +138,8 @@ def samples(settings, df: pd.DataFrame) -> list[dict]:
     loss = df["uncovered_loss_share"].fillna(0.0) > 0.005
     return [
         fit_row("sample", "the hours above 99% utilisation kept", df, keep_full=True),
+        fit_row("sample", "the hours above 99% kept, with the withdrawals that failed for want of cash", df,
+                y="outflow_24h_with_failed", keep_full=True),
         fit_row("sample", "the wider exclusion: any configuration change", df.assign(excluded=df["excluded_wide"])),
         fit_row("sample", "with the pools with fewer than 100 suppliers", df, keep_few=True),
         fit_row("sample", "without uncovered loss above 0.5% of supply", df[~loss]),

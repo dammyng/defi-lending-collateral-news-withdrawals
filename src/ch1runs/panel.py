@@ -40,14 +40,24 @@ D6_outcomes (`derived/D6_outcomes/market=<m>/month=YYYY-MM/`), one row per pool,
 in the group at the start of hour t (the decisions of 25 October):
 
 * `outflow_<h>h`: their withdrawals in hours t + 1 to t + h, each wallet's counted up to its balance at the
-  start of hour t, as a share of their balance then (token units; h = 1, 6, 24, 72, 168); `outflow_24h_uncapped`
-  without the cap. Levered wallets' withdrawals are net of the repayments the same wallet makes in the same
-  transaction in the same market (shared out pro rata by dollar value when it withdraws from several pools);
+  start of hour t, as a share of their balance then (token units; h = 1, 6, 12, 24, 48, 72, 168, 12 and 48 from 29
+  October 2026, for the design's figure over 1 to 48 hours); `outflow_24h_uncapped` without the cap. Levered
+  wallets' withdrawals are net of the repayments the same wallet makes in the same transaction in the same market
+  (shared out pro rata by dollar value when it withdraws from several pools);
 * `outflow_24h_kept_out` (the robustness outcome of 26 October 2026, (b)): the 24-hour outflow without what each
   wallet puts back: each withdrawal counts only net of the deposits the same wallet makes into the same pool after
   it, in its hour or the 24 hours after (matched to the wallet's earliest withdrawals still open, first in first
   out, each deposit once), each wallet's counted up to its balance at the start of hour t. Its window runs to hour
   t + 48;
+* `outflow_24h_with_failed` and `outflow_24h_with_failed_strict` (A5's check, decided with the author on 29 October
+  2026): the 24-hour outflow with the withdrawals that failed for want of cash added (R14's calls to an Aave-family
+  Pool that failed with `Panic(0x11)`, failed.cash_failures; a router's call counts for its transaction's sender
+  when the router holds nothing in the pool). Each wallet counts once in the window, at its largest attempt in hours
+  t + 1 to t + 24, net of what it withdrew from the pool from that window's first attempt's hour to the window's
+  end, and up to its balance at the start of hour t, as in the outflow (an attempt at "all of it" so asks for the
+  whole of it). The strict one counts only the attempts whose amount was above the pool's spare cash at the start of
+  their hour ("all of it" states none: left out). Compound v3, whose failed calls never asked for more than its
+  spare cash, and the months without R14 have none: both equal `outflow_24h` there;
 * `exit_share_24h`: the share of the group's wallets holding $1 or more that withdraw at least half their
   balance within the 24 hours (the design's wallet exits);
 * `net_flow_24h`: deposits less withdrawals in hours t + 1 to t + 24 by the wallets in the group at the start of
@@ -99,14 +109,17 @@ D6_OUTCOMES = "derived/D6_outcomes"
 POOLS_FILE = ("derived", "D6_pools.parquet")
 RULES = 4  # 2: the month's first hour from the previous month's D2 (25 October 2026); 3: round trips netted,
            # the 5-minute timing (26 October 2026); 4: the group `pure_no_bots` (26 October 2026, (a))
-OUTCOME_RULES = 5  # D6_outcomes only: 5: `outflow_24h_kept_out`, net of what is put back (26 October 2026, (b))
+OUTCOME_RULES = 6  # D6_outcomes only: 5: `outflow_24h_kept_out`, net of what is put back (26 October 2026, (b));
+                   # 6: the horizons of 12 and 48 hours, and A5's outflows with the failed withdrawals (29 October)
 PUT_BACK_HOURS = 24  # a deposit puts a withdrawal back when it comes after it, in its hour or the 24 after
 HOUR = 3600
 BAR_SECONDS = 300
 BARS = HOUR // BAR_SECONDS
 DAY = 86400
-HORIZONS = (1, 6, 24, 72, 168)
+HORIZONS = (1, 6, 12, 24, 48, 72, 168)   # 12 and 48 from 29 October 2026 (the design's figure over 1 to 48 hours)
+STATE_HORIZONS = (1, 6, 24, 72, 168)     # those D6_state's digest has carried since 0.12.0: the state reads no outcome
 LOOKAHEAD = max(HORIZONS)
+A5_WINDOW = 24                           # A5's failed withdrawals count in the 24-hour outflow's window
 COVER_HOURS = 90 * 24
 COUNT_FLOOR_USD = 1.0
 EXIT_SHARE = 0.5
@@ -151,8 +164,9 @@ OUTCOME_SCHEMA = pa.schema([
     pa.field("hour_utc", _TS, nullable=False), pa.field("group", pa.string(), nullable=False),
     pa.field("balance", pa.float64()), pa.field("count", pa.int64()),
     *[pa.field(f"outflow_{h}h", pa.float64()) for h in HORIZONS],
-    *[pa.field(c, pa.float64()) for c in ("outflow_24h_uncapped", "outflow_24h_kept_out", "exit_share_24h",
-                                          "net_flow_24h", "outflow_over_spare_24h", "exits_by_borrowing_24h")],
+    *[pa.field(c, pa.float64()) for c in ("outflow_24h_uncapped", "outflow_24h_kept_out", "outflow_24h_with_failed",
+                                          "outflow_24h_with_failed_strict", "exit_share_24h", "net_flow_24h",
+                                          "outflow_over_spare_24h", "exits_by_borrowing_24h")],
     pa.field("outflow_24h_from_bar", pa.list_(pa.float64())),
 ])
 
@@ -633,7 +647,7 @@ def _held(rows: np.ndarray, a: np.ndarray, b: np.ndarray, values: np.ndarray, n:
 def pool_outcomes(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.ndarray], conv: np.ndarray,
                   price: np.ndarray, spare: np.ndarray, balance: dict[str, np.ndarray], count: dict[str, np.ndarray],
                   wd: tuple[np.ndarray, ...], flows: tuple, borrows: tuple | None,
-                  status: Status, chunk: int = 4000) -> dict[str, dict[str, np.ndarray]]:
+                  status: Status, chunk: int = 4000, failed: tuple | None = None) -> dict[str, dict[str, np.ndarray]]:
     """The outcomes of one pool, by group: arrays over the month's hours (NaN where a window runs past the data
     or the group holds nothing).
 
@@ -641,7 +655,8 @@ def pool_outcomes(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.nd
     token; wd: withdrawals net of round trips (wallet, hour, tokens, tokens also net of same-transaction
     repayments, 5-minute bar, and the two amounts without what the wallet puts back within 24 hours); flows:
     (wallet, hour, signed tokens) of deposits and withdrawals; borrows: (wallet, hour, dollars) in the market, or
-    None."""
+    None; failed: A5's withdrawals that failed for want of cash (wallet, hour, tokens asked for, inf for "all of
+    it", and whether above the hour's spare cash), or None."""
     H = frame.H
     width = H + LOOKAHEAD + 2
     out = {g: {} for g in GROUPS}
@@ -702,6 +717,7 @@ def pool_outcomes(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.nd
                         add = np.minimum(w24[:, None] + tail, b_[:, None]) - np.minimum(w24, b_)[:, None]
                         add[~(gm[pr, pt] & (b_ > 0))] = 0.0
                         np.add.at(from_bar[g], pt, add)
+    add, add_strict = _a5_added(frame, pc_, grp, conv, wd, failed, holders, width)
     # net flow: deposits less withdrawals by the wallets in the group at each flow's hour
     f_wid, f_hour, f_tok = flows
     inside = (f_hour >= 1) & (f_hour < H + 25)
@@ -723,6 +739,9 @@ def pool_outcomes(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.nd
             out[g]["outflow_24h_uncapped"] = np.where((b > 0) & ok24, unc[g] / b, np.nan)
             out[g]["outflow_24h_kept_out"] = np.where((b > 0) & frame.window_ok(24 + PUT_BACK_HOURS),
                                                       kept_out[g] / b, np.nan)
+            out[g]["outflow_24h_with_failed"] = np.where((b > 0) & ok24, (num[g][24] + add[g]) / b, np.nan)
+            out[g]["outflow_24h_with_failed_strict"] = np.where((b > 0) & ok24, (num[g][24] + add_strict[g]) / b,
+                                                                np.nan)
             out[g]["exit_share_24h"] = np.where((count[g] > 0) & ok24, exits[g] / np.maximum(count[g], 1), np.nan)
             out[g]["outflow_over_spare_24h"] = np.where((spare > 0) & ok24, num[g][24] / spare, np.nan)
             out[g]["outflow_24h_from_bar"] = np.where(((b > 0) & ok24)[:, None],
@@ -754,6 +773,62 @@ def pool_outcomes(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.nd
             out["pure"]["exits_by_borrowing_24h"] = np.where((balance["pure"] > 0) & frame.window_ok(24),
                                                              total / balance["pure"], np.nan)
     return out
+
+
+def _a5_added(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.ndarray], conv: np.ndarray,
+              wd: tuple[np.ndarray, ...], failed: tuple | None, holders: np.ndarray,
+              width: int) -> tuple[dict[str, np.ndarray], dict[str, np.ndarray]]:
+    """What A5's failed withdrawals add to each group's capped 24-hour withdrawals at each hour t (the module's head):
+    for each wallet of the group at t that tried in hours t + 1 to t + 24, its largest attempt there, less what it
+    withdrew from the pool from the window's first attempt's hour to t + 24, added to its withdrawals and capped at
+    its balance at t, less the capped withdrawals alone. All the attempts, and those above the hour's spare cash."""
+    H = frame.H
+    add = {g: np.zeros(H) for g in GROUPS}
+    add_strict = {g: np.zeros(H) for g in GROUPS}
+    if failed is None or not len(failed[0]):
+        return add, add_strict
+    f_wid, f_hour, f_tok, f_strict = failed
+    live = np.isin(f_wid, holders) & (f_hour >= 1) & (f_hour <= H - 1 + A5_WINDOW)   # in some hour's window
+    failers = np.unique(f_wid[live])
+    if not len(failers):
+        return add, add_strict
+    w_wid, w_hour, w_tok, w_net = wd[:4]
+    n = len(failers)
+    row_of = {w: i for i, w in enumerate(failers)}
+    sel = np.isin(w_wid, failers)
+    rows = np.array([row_of[w] for w in w_wid[sel]], dtype=np.int64)
+    cum = {}
+    for name, vals in (("tok", w_tok), ("net", w_net)):
+        c = np.zeros((n, width + 1))
+        c[:, 1:] = np.cumsum(_dense(rows, w_hour[sel], vals[sel], n, width), axis=1)
+        cum[name] = c
+    ps = np.isin(pc_["wid"], failers)
+    prow = np.array([row_of[w] for w in pc_["wid"][ps]], dtype=np.int64)
+    bal = _held(prow, pc_["a"][ps], pc_["b"][ps], pc_["scaled"][ps], n, H) * conv[None, :H]
+    member = {g: _held(prow, pc_["a"][ps], pc_["b"][ps], grp[g][ps].astype(float), n, H) > 0.5 for g in GROUPS}
+    start = np.arange(H) + 1
+    fr = np.array([row_of[w] for w in f_wid[live]], dtype=np.int64)
+    fh, ft, fs = f_hour[live], f_tok[live], f_strict[live]
+    for pick, acc in ((np.ones(len(fr), dtype=bool), add), (fs, add_strict)):
+        top = np.zeros((n, H))                                   # the largest attempt in the window of each hour
+        first = np.full((n, H), width, dtype=np.int64)          # and the hour of the window's first attempt
+        for r, h, a in zip(fr[pick], fh[pick], ft[pick], strict=True):
+            lo, hi = max(0, int(h) - A5_WINDOW), min(H, int(h))  # the hours t with t + 1 <= h <= t + 24
+            if lo < hi:
+                top[r, lo:hi] = np.maximum(top[r, lo:hi], a)
+                first[r, lo:hi] = np.minimum(first[r, lo:hi], h)
+        tried = top > 0
+        if not tried.any():
+            continue
+        for g in GROUPS:
+            c = cum["net"] if g == "levered" else cum["tok"]
+            W = c[:, start + A5_WINDOW] - c[:, start]
+            after = c[:, start + A5_WINDOW] - np.take_along_axis(c, np.minimum(first, width), axis=1)
+            with np.errstate(invalid="ignore"):
+                unmet = np.where(tried, np.maximum(0.0, top - after), 0.0)
+                extra = np.minimum(W + unmet, bal) - np.minimum(W, bal)
+            acc[g] += np.where(member[g] & tried, extra, 0.0).sum(axis=0)
+    return add, add_strict
 
 
 # ---------------------------------------------------------------------------- the month's context
@@ -999,20 +1074,54 @@ def _digest(store, paths: list, extra: dict) -> str:
 
 
 def _rules() -> dict:
-    return {"rules": RULES, "horizons": list(HORIZONS), "cover_hours": COVER_HOURS, "count_floor_usd": COUNT_FLOOR_USD,
+    return {"rules": RULES, "horizons": list(STATE_HORIZONS), "cover_hours": COVER_HOURS,
+            "count_floor_usd": COUNT_FLOOR_USD,
             "exit_share": EXIT_SHARE, "groups": list(GROUPS)}
 
 
 def _outcome_rules() -> dict:
-    return {"outcome_rules": OUTCOME_RULES, "put_back_hours": PUT_BACK_HOURS}
+    return {"outcome_rules": OUTCOME_RULES, "put_back_hours": PUT_BACK_HOURS, "outcome_horizons": list(HORIZONS),
+            "a5": "R14's Panic(0x11) on the Aave-family Pools; once a window at the largest attempt, net of the "
+                  "withdrawals from its first hour, capped; strict: above the hour's spare cash"}
 
 
-def digests(store, paths: list, market: str, month: str, pools) -> tuple[str, str]:
+def digests(store, paths: list, market: str, month: str, pools, outcome_paths: list = ()) -> tuple[str, str]:
     """The digests of a market-month's D6_state and D6_outcomes. The state's is the one it has had since 0.12.0,
-    so that a change to the outcomes' rules alone (`OUTCOME_RULES`) rebuilds D6_outcomes and leaves D6_state as it
-    is; the outcomes' adds their own rules."""
+    so that a change to the outcomes' rules alone (`OUTCOME_RULES`) or to their own inputs (`outcome_paths`: R14,
+    for A5) rebuilds D6_outcomes and leaves D6_state as it is; the outcomes' adds their own rules."""
     base = {**_rules(), "market": market, "month": month, "pools": sorted(pools)}
-    return _digest(store, paths, base), _digest(store, paths, {**base, **_outcome_rules()})
+    return _digest(store, paths, base), _digest(store, [*paths, *outcome_paths], {**base, **_outcome_rules()})
+
+
+def a5_inputs(store, month: str, next_month: str) -> list:
+    """R14's partitions for a month's outcomes and their look-ahead (A5)."""
+    from ch1runs.failed import R14
+
+    return [p for p in (store.partition(R14, month=m) for m in (month, next_month)) if p.is_file()]
+
+
+def _failed_calls(store, market: str, frame, ids: dict[str, int], pools: list[str],
+                  decimals: dict[str, int]) -> dict[str, np.ndarray] | None:
+    """A5's withdrawals that failed for want of cash in the month and its look-ahead (failed.cash_failures), as
+    arrays: pool, owner and sender (wallet ids), hour index and the tokens asked for (inf for "all of it")."""
+    from ch1runs.failed import cash_failures
+
+    t = cash_failures(store, market, [frame.month, frame.next_month])
+    if t is None or t.num_rows == 0:
+        return None
+    pool_of = {r: i for i, r in enumerate(pools)}
+    asset = [(a or "").lower() for a in t.column("asset").to_pylist()]
+    every = np.asarray(pc.fill_null(t.column("withdraw_all"), False).to_numpy(zero_copy_only=False), dtype=bool)
+    tokens = np.array([np.inf if e else (int(a) / 10.0 ** decimals.get(r, 18) if a is not None else np.nan)
+                       for a, e, r in zip(t.column("amount").to_pylist(), every, asset, strict=True)], dtype=float)
+    pool = np.array([pool_of.get(r, -1) for r in asset], dtype=np.int64)
+    ok = (pool >= 0) & ~np.isnan(tokens)
+    return {"pool": pool[ok],
+            "owner": np.array([ids.setdefault((o or "").lower(), len(ids)) for o in t.column("owner").to_pylist()],
+                              dtype=np.int64)[ok],
+            "sender": np.array([ids.setdefault((s or "").lower(), len(ids)) for s in t.column("sender").to_pylist()],
+                               dtype=np.int64)[ok],
+            "hour": frame.index(unix_seconds(t.column("block_timestamp")))[ok], "tokens": tokens[ok]}
 
 
 def _table(cols: dict[str, list], schema: pa.Schema) -> pa.Table:
@@ -1048,7 +1157,8 @@ def build_month(settings, store, hour_index, market: str, month: str, pools: dic
     if not frame.H:
         return {"market": market, "month": month, "status": "no hours"}
     paths = month_inputs(settings, store, market, month, comet)
-    digest, o_digest = digests(store, paths, market, month, pools)
+    a5_paths = a5_inputs(store, month, frame.next_month) if comet is None else []   # R14, for A5's outcomes
+    digest, o_digest = digests(store, paths, market, month, pools, a5_paths)
     out_state = store.partition(D6_STATE, market=market, month=month)
     out_outcomes = store.partition(D6_OUTCOMES, market=market, month=month)
     state_done = not force and store.is_complete(out_state, {"digest": digest})
@@ -1089,6 +1199,7 @@ def build_month(settings, store, hour_index, market: str, month: str, pools: dic
     kept = events.put_back(wd_tok, dep_tok)                   # what is not put back within 24 hours ((b))
     put_back: dict[str, list[float]] = {}
     bar, timed = events.bars(*_block_times(store, month), frame.T0)
+    failed = _failed_calls(store, market, frame, ids, names, decimals) if comet is None else None   # A5
     pauses = _pauses(store, market, frame, comet is not None)
     rivals = _rival_rates(settings, store, frame, comets or {})
     issuance = _issuance(store, settings, frame)
@@ -1190,6 +1301,24 @@ def build_month(settings, store, hour_index, market: str, month: str, pools: dic
         put_back[r] = [float(withdrawn.sum()), float(per_hour(wd_all, wd_tok * (1 - kept)).sum())]  # unrounded
         out_w = here & wd_all
         moves = here & (wd_all | dep_all)
+        # A5: the pool's withdrawals that failed for want of cash; a router's call counts for its transaction's
+        # sender when the router holds nothing in the pool and the sender does
+        a5 = None
+        if failed is not None and (failed["pool"] == p).any():
+            mine_f = failed["pool"] == p
+            holders_p = np.unique(pc_["wid"])
+            f_owner, f_sender, fh, ftok = (failed[k][mine_f] for k in ("owner", "sender", "hour", "tokens"))
+            to_sender = ~np.isin(f_owner, holders_p) & np.isin(f_sender, holders_p)
+            fw = np.where(to_sender, f_sender, f_owner)
+            cash = np.where((fh >= 0) & (fh < len(spare)), spare[np.clip(fh, 0, len(spare) - 1)], np.nan)
+            with np.errstate(invalid="ignore"):
+                strict = np.isfinite(ftok) & (ftok > cash)
+            a5 = (fw, fh, ftok, strict)
+            inm = (fh >= 0) & (fh < H)
+            stats["a5_failed_calls"] += int(inm.sum())
+            stats["a5_failed_calls_strict"] += int((inm & strict).sum())
+            stats["a5_counted_for_the_sender"] += int((inm & to_sender).sum())
+            stats["a5_no_balance_in_the_pool"] += int((inm & ~np.isin(fw, holders_p)).sum())
         # outcomes
         oc = pool_outcomes(
             frame, pc_, g_, conv, price, spare[:H], balance, count,
@@ -1197,7 +1326,7 @@ def build_month(settings, store, hour_index, market: str, month: str, pools: dic
              (wd_tok * kept)[out_w], (wd_tok * net * kept)[out_w]),
             (events.wid[moves], events.hour[moves], np.where(dep_all, dep_tok, -wd_tok)[moves]),
             (events.wid[borrow_all], events.hour[borrow_all], events.usd[borrow_all]) if comet is None else None,
-            status)
+            status, failed=a5)
         rival = np.full(H, np.nan)
         with np.errstate(all="ignore"):
             import warnings
@@ -1269,7 +1398,7 @@ def build_month(settings, store, hour_index, market: str, month: str, pools: dic
         store.write(state, out_state, name="D6_state", params=params, inputs=paths)
     # the outcomes' own digest and rules, and by pool the month's withdrawals and what of them was put back within
     # 24 hours (tokens, net of round trips), for `qa panel`
-    store.write(outcomes, out_outcomes, name="D6_outcomes", inputs=paths,
+    store.write(outcomes, out_outcomes, name="D6_outcomes", inputs=[*paths, *a5_paths],
                 params={**params, "digest": o_digest, **_outcome_rules(), "put_back": put_back})
     log.info("D6 %s %s: %d pools x %d hours%s", market, month, len(names), H, "" if not state_done
              else " (outcomes only)")

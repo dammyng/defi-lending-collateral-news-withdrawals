@@ -241,6 +241,31 @@ def test_the_revert_data_names_the_error(world):
     assert plain["months_to_scan"] == 0 and fake.runs == [OCT] and plain["built"] == "all months already complete"
 
 
+def test_a5_reads_the_calls_that_failed_for_want_of_cash(world):
+    """failed.cash_failures (A5, 29 October 2026): the market's calls that failed themselves with Panic(0x11), in
+    the months R14 has; not another error, not a call that went through, not another market's."""
+    base = {f.name: None for f in F.R14_SCHEMA}
+    base.update(market="aave_core", block_number=1, block_timestamp=dt.datetime(2023, 10, 5, tzinfo=dt.UTC),
+                transaction_hash="0x01", transaction_index=1, trace_address="[]", depth=0, direct=True, sender=USER,
+                tx_target=USER, caller=USER, target=USER, function="withdraw", asset=USDC, amount="5",
+                withdraw_all=False, owner=USER, receiver=USER, base_asset=True, call_failed=True, tx_failed=True,
+                error="Reverted", malformed=False)
+    panic = F.PANIC + encode(["uint256"], [0x11]).hex()
+    rows = [{**base, "revert_data": panic.upper().replace("0X", "0x")},                     # kept, in any case
+            {**base, "revert_data": F.PANIC + encode(["uint256"], [0x12]).hex()},           # another panic
+            {**base, "revert_data": "0x" + selector("HealthFactorLowerThanLiquidationThreshold()").hex()},
+            {**base, "revert_data": panic, "call_failed": False},                          # went through
+            {**base, "revert_data": panic, "market": "sparklend"},                         # another market
+            {**base, "revert_data": panic, "amount": None, "withdraw_all": True, "owner": GATEWAY}]
+    world.store.write(pa.Table.from_pylist(rows, schema=F.R14_SCHEMA), world.store.partition(F.R14, month=OCT),
+                      name="R14_failed_withdrawals")
+    t = F.cash_failures(world.store, "aave_core", [OCT, NOV])
+    assert t.num_rows == 2 and t.column_names == ["owner", "sender", "block_number", "block_timestamp", "asset",
+                                                   "amount", "withdraw_all"]
+    assert t.column("owner").to_pylist() == [USER, GATEWAY] and t.column("withdraw_all").to_pylist() == [False, True]
+    assert F.cash_failures(world.store, "aave_core", [NOV]) is None and panic == F.PANIC_UNDERFLOW
+
+
 def test_the_place_in_the_transaction_is_read_in_either_form():
     assert [F._trace(x) for x in ("[]", "[0,2]", '"0,2"', '""', None, "null", "{")] == [[], [0, 2], [0, 2], [], [],
                                                                                          [], None]

@@ -4,11 +4,12 @@ equations": "Horizons of 1, 6 and 72 hours are secondary; the response over 1 to
 same sign and its 90% interval excludes zero", and the decision table's Inconclusive row: "a pooled run with the
 replication pools follows, labelled as a second look"). None of them enters the decision rule.
 
-* The horizons: equation (1) with the outflow over 1, 6 and 72 hours as y (24, the primary, beside them), the lagged
-  outflows staying the 24-hour and 7-day outflows before t, on the primary sample, with Driscoll-Kraay errors at a
-  bandwidth of twice the horizon (the design's rule: 48 hours for the 24-hour outcome, 144 for the 72-hour one) and
-  the fixed-b critical value of each. D6_outcomes holds the outflow over 1, 6, 24, 72 and 168 hours, so the figure
-  shows the response at 1, 6, 24 and 72 hours, not at every hour from 1 to 48 (`NOT_RUN`).
+* The horizons: equation (1) with the outflow over 1, 6, 12, 48 and 72 hours as y (24, the primary, beside them),
+  the lagged outflows staying the 24-hour and 7-day outflows before t, on the primary sample, with Driscoll-Kraay
+  errors at a bandwidth of twice the horizon (the design's rule: 48 hours for the 24-hour outcome, 144 for the
+  72-hour one) and the fixed-b critical value of each. The design's secondary horizons are 1, 6 and 72; 12 and 48
+  were added to D6_outcomes with the author on 29 October 2026, so that the figure spans the design's 1 to 48 hours
+  at 1, 6, 12, 24 and 48 (and 72), not at every hour (`NOT_RUN`).
 * The replication: equation (1) on SparkLend's and Compound v3's lending pools together, by the primary sample's
   rule (100 or more non-intermediated suppliers before entry), with beta's 90% interval at the fixed-b critical
   value: it replicates when beta has the primary beta's sign and its 90% interval excludes zero. Each protocol's
@@ -27,12 +28,13 @@ import pandas as pd
 
 from ch1runs.analysis import confirmatory, data, estimation, inference, panel
 
-HORIZONS = (1, 6, 24, 72)          # 24 is the primary; the design's secondary horizons are 1, 6 and 72
+HORIZONS = (1, 6, 12, 24, 48, 72)  # 24 is the primary; the design's secondary horizons are 1, 6 and 72; 12 and 48
+                                   # from 29 October 2026, for the figure's span of 1 to 48 hours
 FIT_COLUMNS = ["beta", "se", "t", "c95", "lower95", "upper95", "c90", "lower90", "upper90", "pools", "pool-hours",
                "hours", "left out", "note"]
 NOT_RUN = {
-    "the response at every hour from 1 to 48 (the design's figure)": "D6_outcomes holds the outflow over 1, 6, 24, "
-    "72 and 168 hours: the figure shows 1, 6, 24 and 72; every hour needs D6_outcomes rebuilt with them, before G1",
+    "the response at every hour from 1 to 48 (the design's figure)": "decided with the author on 29 October 2026: "
+    "12 and 48 hours added to D6_outcomes, so the figure shows 1, 6, 12, 24, 48 and 72; not every hour",
     "the prospective window (17 October 2026 to 31 March 2027)": "pulled by the frozen pipeline in week 26 and run "
     "once, beta with its interval and no threshold (chunk 12)",
 }
@@ -68,7 +70,12 @@ def fit(est: pd.DataFrame, bandwidth: int = estimation.BANDWIDTH) -> dict:
 def horizons(settings, window: str = "pilot", group: str = "pure", unblind: bool = False) -> pd.DataFrame:
     """Beta at each horizon on the primary sample, at twice the horizon's bandwidth (the module's head)."""
     rows = {}
+    have = panel._columns(settings, "derived/D6_outcomes")
     for h in HORIZONS:
+        if f"outflow_{h}h" not in have:
+            rows[h] = {"bandwidth": 2 * h, **dict.fromkeys(FIT_COLUMNS, np.nan),
+                       "note": f"not estimable: D6_outcomes has no column 'outflow_{h}h': rebuild it (`ch1runs panel`)"}
+            continue
         p = panel.load_panel(settings, window=window, pools="lending", markets=confirmatory.markets(window),
                              group=group, horizon=h, unblind=unblind)
         rows[h] = {"bandwidth": 2 * h, **fit(estimation.sample(p), bandwidth=2 * h)}

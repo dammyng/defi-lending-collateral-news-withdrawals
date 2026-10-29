@@ -163,6 +163,56 @@ def test_a_change_to_the_outcomes_rules_rebuilds_the_outcomes_only(settings, mon
     o = store.manifest(store.partition(D6_OUTCOMES, market="aave_core", month="2023-10"))["params"]
     assert o["outcome_rules"] == P.OUTCOME_RULES and o["put_back"][W.USDC] == pytest.approx([2_300, 500])
 
+A5_CALLS = [
+    {"hour": W.X + H, "owner": W.P1, "amount": 900},                       # 600 of it withdrawn at X + 5 h
+    {"hour": W.X + 10 * H, "owner": W.P2, "amount": 4_500},                # above the hour's spare cash of 3,400
+    {"hour": W.X + 10 * H, "block": 7, "owner": W.P2, "amount": 150},      # its retries, smaller
+    {"hour": W.X + 12 * H, "owner": W.P2, "amount": 200},
+    {"hour": W.X + 4 * H, "owner": W.V, "amount": "all"},                  # the vault asks for all of it
+    {"hour": W.X + 30 * H, "owner": W.GATEWAY, "sender": W.N, "amount": 100, "direct": False},   # for N
+    {"hour": W.X + 8 * H, "owner": W.P1, "amount": 250, "revert": "0x6679996d"},   # the health factor: not cash
+    {"hour": W.X + 9 * H, "owner": W.P1, "amount": 250, "call_failed": False},     # went through; the tx failed
+]
+
+
+def test_a5_adds_the_withdrawals_that_failed_for_want_of_cash(settings):
+    """A5 (29 October 2026): each wallet once in the window, at its largest attempt, net of what it withdrew from the
+    window's first attempt on, up to its balance at t; "all of it" asks for the whole; a router's call counts for
+    its sender; the strict outcome keeps only the attempts above the hour's spare cash. R14 rebuilds the outcomes
+    alone."""
+    win, store, hidx = W.build(settings)
+    build_panel(win, store, hidx)
+    plain = _outcomes(store)[(W.USDC, W.X - H, "pure")]
+    assert plain["outflow_24h_with_failed"] == plain["outflow_24h_with_failed_strict"] == plain["outflow_24h"]
+    state = store.partition(D6_STATE, market="aave_core", month="2023-10")
+    before = store.manifest(state)
+    W.write_r14(store, A5_CALLS)
+    out = build_panel(win, store, hidx)
+    status = {o["month"]: o["status"] for o in out if "month" in o}
+    assert status == {"2023-10": "built (outcomes only)"} and store.manifest(state) == before
+    o = _outcomes(store)
+    first = o[(W.USDC, W.X - H, "pure")]                                   # P1 1,000, P2 500, the vault 300
+    assert first["outflow_24h"] == pytest.approx(1_000 / 1_800)           # P1's 1,200 capped at its 1,000
+    assert first["outflow_24h_with_failed"] == pytest.approx(1)           # P2's 4,500 capped at 500; the vault's 300
+    assert first["outflow_24h_with_failed_strict"] == pytest.approx(1_500 / 1_800)
+    assert first["outflow_12h"] == first["outflow_48h"] == pytest.approx(1_000 / 1_800)
+    at_x = o[(W.USDC, W.X, "pure")]                                        # P1's 900 less its 600 at X + 5 h
+    assert at_x["outflow_24h"] == pytest.approx(600 / 1_800)
+    assert at_x["outflow_24h_with_failed"] == pytest.approx((900 + 500 + 300) / 1_800)
+    assert at_x["outflow_24h_with_failed_strict"] == pytest.approx((600 + 500) / 1_800)
+    later = o[(W.USDC, W.X + 6 * H, "pure")]                               # P2, and N through the router
+    assert later["balance"] == pytest.approx(1_300) and later["outflow_24h"] == 0
+    assert later["outflow_24h_with_failed"] == pytest.approx(600 / 1_300)
+    assert later["outflow_24h_with_failed_strict"] == pytest.approx(500 / 1_300)
+    assert o[(W.USDC, W.X + 20 * H, "pure")]["outflow_24h_with_failed"] == pytest.approx(100 / 1_300)
+    direct = o[(W.USDC, W.X - H, "pure_direct")]                           # without the vault
+    assert direct["outflow_24h_with_failed"] == pytest.approx(1) == direct["outflow_24h_with_failed_strict"]
+    assert o[(W.USDC, W.X - H, "levered")]["outflow_24h_with_failed"] == o[(W.USDC, W.X - H, "levered")]["outflow_24h"]
+    stats = store.manifest(store.partition(D6_OUTCOMES, market="aave_core", month="2023-10"))["params"]["stats"]
+    assert (stats["a5_failed_calls"], stats["a5_failed_calls_strict"], stats["a5_counted_for_the_sender"],
+            stats["a5_no_balance_in_the_pool"]) == (6, 1, 1, 0)
+
+
 def test_the_5_minute_timing_counts_from_each_bar_on(settings):
     win, store, hidx = W.build(settings)
     build_panel(win, store, hidx)
@@ -242,6 +292,7 @@ def test_the_panel_checks_pass(settings, monkeypatch):
     import ch1runs.qa_panel as Q
 
     win, store, hidx = W.build(settings)
+    W.write_r14(store, A5_CALLS)
     build_panel(win, store, hidx)
     monkeypatch.setattr(Q, "SPARE_MIN_USD", 0.0)             # the world's pools are far below $1m
     assert Q.qa_panel(win, store, hidx)
@@ -256,6 +307,8 @@ def test_the_panel_checks_pass(settings, monkeypatch):
     (kept,) = [c for c in report["checks"] if c["check"].startswith("the outflow kept out")]
     assert kept["detail"].startswith("0 out of range, 0 empty with a full window and a balance, 0 filled past")
     assert kept["detail"].endswith("0 of 2 pool-months differ from D1")
+    (a5,) = [c for c in report["checks"] if c["check"].startswith("A5's outflows")]
+    assert " 0 out of range, 0 empty where the outflow is not" in a5["detail"] and not a5["detail"].startswith("0 ")
     (back,) = [v for k, v in report["tables"].items() if k.startswith("What was put back within 24 hours")]
     assert {(r["pool"], r["put_back_in_D6"], r["put_back_from_D1"]) for r in back} == {("USDC", 500.0, 500.0),
                                                                                     ("WETH", 0.0, 0.0)}

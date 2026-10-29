@@ -3,6 +3,30 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.24.0, 29 Oct 2026
+
+A5's check reads R14, and D6_outcomes gains the horizons of 12 and 48 hours, both decided with the author on 29
+October 2026. D6_outcomes is rebuilt (the outcomes alone) and the data are frozen again, as data v2.2.
+
+- `panel.py` (D6_outcomes, outcome rules 6): `outflow_12h` and `outflow_48h`, so that the design's figure over 1 to
+  48 hours has 1, 6, 12, 24 and 48 (D6_state's digest keeps its horizons: D6_state is not rebuilt); and A5's outflow
+  wanted, `outflow_24h_with_failed`: the 24-hour outflow with the withdrawals that failed for want of cash (R14's
+  `Panic(0x11)` on the Aave-family Pools, `failed.cash_failures`), each wallet once in the window at its largest
+  attempt, net of what it withdrew from the window's first attempt's hour to its end, up to its balance at t; a
+  router's call counts for its sender when the router holds nothing in the pool. `outflow_24h_with_failed_strict`
+  keeps only the attempts above the hour's spare cash. R14 enters the Aave-family outcomes' digest, so a change to it
+  rebuilds them alone.
+- `qa panel`: A5's outflows within [the 24-hour outflow, 1], the strict one between the two, empty exactly where the
+  outflow is; a horizon's column missing no longer stops it.
+- The robustness set (notebook 04, section 20): A5's two outcomes, and the hours above 99% kept with the failed
+  withdrawals added; robustness.NOT_RUN no longer lists A5. The secondary horizons (section 25): 1, 6, 12, 24, 48
+  and 72. An outcome or horizon D6_outcomes lacks gives a row that says to rebuild it.
+- Tests: A5's outflows in the panel's world (each rule, the router, the strict variant, the outcomes rebuilt alone,
+  `qa panel`), `failed.cash_failures`, the horizons at 12 and 48, A5's rows on the pilot. 357 tests.
+- Docs: decisions.md (two rows; the open questions on A5 and on the figure's horizons answered), the data dictionary,
+  pipeline.md (with data v2.2's steps), the README and the notebooks' README; the design's deviations log (the
+  figure's horizons).
+
 ## 0.23.2, 29 Oct 2026
 
 R14 run by the author with the revert data over the 31 months: 36,000 calls, 18,956 of which failed themselves and
