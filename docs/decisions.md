@@ -582,14 +582,25 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   endpoint alone; R13 needs a Google Cloud project (and pays beyond the free tier). The stored answers and
   R13 itself will be deposited, so the analysis is reproducible from them; a rebuild from the endpoint alone
   would need some 9 million calls and is not written. To revisit if a reviewer asks.
-* **R14 from BigQuery (chunk 11).** Failed withdrawals through routers (R14) need `traces`, a large table: to be
-  dry-run, with the same guards, before choosing. (R12's transfers, the other half of this question, come from
-  `token_transfers`: 25 October, first table.) The scan is written (0.23.0, second table): `ch1runs
-  failed-withdrawals --dry-run` gives each month's cost, with and without the revert data. Its dry run (29
-  October): 31 months, 5,866 GiB, $35.80 at the list price before the free TiB a month; 6,443 GiB, $39.33, with
-  the revert data, which tells Aave's and Compound's own refusals (health factor, balance, pause) from a transfer
-  of the asset that failed for want of cash; asked for later, it would cost the whole scan again. To decide:
-  whether to run it, and with the revert data or without.
+* **R14 from BigQuery (chunk 11).** Answered on 29 October 2026 by the author: run over the design's 31 months with
+  the revert data, 6.28 TiB billed, $39.28 at the list price before the free TiB a month (its dry run: 5,866 GiB,
+  $35.80, or 6,443 GiB, $39.33, with the revert data). 15,466 of the 18,956 calls that failed carry revert data,
+  which names the pools' own refusals (health factor, balance, a zero amount, a pause) apart from the rest; how A5
+  reads them is the next question. Before: failed withdrawals through routers need `traces`, a large table, to be
+  dry-run with the same guards before choosing (R12's transfers, the other half of this question, come from
+  `token_transfers`: 25 October, first table); the scan was written in 0.23.0 (second table).
+* **A5: the withdrawals that failed for want of cash (before G2).** R14 holds 36,000 calls: 17,044 went through in a
+  transaction that failed for another reason, and 18,956 failed themselves. Of these, 7,533 on the Aave-family Pools
+  reverted with `Panic(0x11)`, a checked subtraction below zero, which is how their code fails a withdrawal larger
+  than the pool's spare cash: 79% of those with a stated amount asked for more than D6_state's spare cash at the
+  hour's start, against 0 to 2% of the refusals for health factor, balance or a zero amount. On Compound v3 no
+  failed call asked for more than its spare cash, and in the pilot window (before April 2024) none did on any
+  market. The 7,533 are 2,674 owner-pool-hours (bots retry within the hour, up to 233 times) in 383 pool-hours, and
+  914 of them asked for "all of it". To decide: the rule (`Panic(0x11)` on an Aave-family Pool, the amount above
+  the hour's spare cash as its check); each owner counted once a pool-hour, at its largest attempt; an "all of it"
+  valued at the owner's balance; and how A5 uses them (the failed amount added to the hour's outflow, the outflow
+  wanted). A withdrawal that a front-end caps at the cash there is leaves no failed call, so R14 is a floor under
+  the demand that went unmet, not its measure.
 * **The response at every hour from 1 to 48 (before G1).** The design shows "the response over 1 to 48 hours" as a
   figure; D6_outcomes holds the outflow over 1, 6, 24, 72 and 168 hours, so notebook 04's figure (section 25) shows
   1, 6, 24 and 72. Every hour would need the outflow over each h from 1 to 48 in D6_outcomes, a rebuild of chunk

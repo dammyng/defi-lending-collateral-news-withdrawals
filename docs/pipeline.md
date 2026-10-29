@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.23.1): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.23.2): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1480,14 +1480,16 @@ low-utilisation pool passed 95% utilisation (31 of 36: the design's rule saves l
 `traces` come from the table's metadata (free), and the revert data, which names each error, only with
 `--revert-data`. Tested on a fake BigQuery and its SQL on DuckDB; `ch1runs failed-withdrawals --dry-run` prices
 each month before anything is billed. Its months from September 2025 on scan 203 to 328 GiB each (359 with the
-revert data), so `max_gib_per_query` is 400 GiB since 29 October (200 before).
+revert data), so `max_gib_per_query` is 400 GiB since 29 October (200 before). Run on 29 October with the revert
+data: 36,000 calls, 18,956 of which failed themselves; 6.28 TiB billed ($39.28 at the list price). From 0.23.2
+(rules 2) a reason is read only for a call that failed, with `Panic(uint256)`'s code and the known custom errors
+named (`ERRORS`).
 
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above). To come: R14's scan (its dry run of 29 October: 31 months, 5,866
-  GiB, $35.80 at the list price; 6,443 GiB, $39.33, with the revert data) and the check that reads it; the code
-  and the pilot-based numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification
-  tests, checks and robustness set; decision recorded (G3).
+* **11. Confirmatory analysis.** Begun (above). To come: the check that reads R14 (A5; R14 was run on 29 October,
+  with the revert data); the code and the pilot-based numbers frozen (G2); equation (1) once on the confirmatory
+  window, with its falsification tests, checks and robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
@@ -1495,7 +1497,7 @@ revert data), so `max_gib_per_query` is 400 GiB since 29 October (200 before).
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.23.1)
+## Module map (version 0.23.2)
 
 | Module | Role |
 | --- | --- |
@@ -1552,7 +1554,7 @@ revert data), so `max_gib_per_query` is 400 GiB since 29 October (200 before).
 | `report.py` | `ch1runs report`: the data report for the freeze (G1), from the QA reports, the manifests, the hand checks and docs/decisions.md (0.13.0) |
 | `bots.py` | D6_bot_links: the wallets linked to the named MEV bots (the bots, their creators, and wallets that paid one in the block of their withdrawal), for D6's group `pure_no_bots` (chunk 10, 0.12.0) |
 | `ether.py` | R12's third scan: the owners' own payments of ether within the hour after WETH paid out as ether, from BigQuery's `transactions` and `receipts` (chunk 10, 0.11.0) |
-| `failed.py` | R14: the withdrawals that failed, calls at any depth to the pools with a withdrawal's selector, from BigQuery's `traces`, `transactions` and `receipts`, in the months with a pool above 95% utilisation; its dry run (chunk 11, 0.23.0) |
+| `failed.py` | R14: the withdrawals that failed, calls at any depth to the pools with a withdrawal's selector, from BigQuery's `traces`, `transactions` and `receipts`, in the months with a pool above 95% utilisation; its dry run, and its reasons decoded (chunk 11, 0.23.0; rules 2, 0.23.2) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |

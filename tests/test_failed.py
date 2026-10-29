@@ -223,11 +223,19 @@ def test_the_revert_data_names_the_error(world):
     core = s.markets["aave_core"].pool.lower()
     text = F.ERROR_STRING + encode(["string"], ["32"]).hex()
     custom = "0x" + selector("NotEnoughAvailableUserBalance()").hex()
+    panic = F.PANIC + encode(["uint256"], [0x11]).hex()
+    unknown = "0x12345678"
+    returned = "0x" + encode(["uint256"], [1]).hex()            # what a call that went through returned
     data = _call(["address", "uint256", "address"], [USDC, 1, USER], WITHDRAW)
-    fake = FakeTraces({OCT: [row((10, 5), 1, core, data, output=text), row((10, 6), 2, core, data, output=custom)]})
+    fake = FakeTraces({OCT: [row((10, 5), 1, core, data, output=text), row((10, 6), 2, core, data, output=custom),
+                             row((10, 7), 3, core, data, output=panic), row((10, 8), 4, core, data, output=unknown),
+                             row((10, 9), 5, core, data, output=returned, error=None, status=0)]})
     F.build_failed(s, world.store, fake, revert_data=True, last=NOV)
-    a, b = world.store.read(world.store.partition(F.R14, month=OCT)).to_pylist()
-    assert (a["reason"], b["reason"], a["revert_data"]) == ("32", custom, text)
+    a, b, c, d, e = world.store.read(world.store.partition(F.R14, month=OCT)).to_pylist()
+    assert (a["reason"], b["reason"], a["revert_data"]) == ("32", "NotEnoughAvailableUserBalance()", text)
+    assert (c["reason"], d["reason"], c["revert_data"]) == ("Panic(0x11)", unknown, panic)
+    assert e["tx_failed"] and not e["call_failed"] and e["revert_data"] is None and e["reason"] is None
+    assert world.store.manifest(world.store.partition(F.R14, month=OCT))["params"]["failed_with_revert_data"] == 4
     assert world.store.manifest(world.store.partition(F.R14, month=OCT))["params"]["revert_data"] is True
     plain = F.build_failed(s, world.store, fake, last=NOV)       # the answer with the revert data serves it too
     assert plain["months_to_scan"] == 0 and fake.runs == [OCT] and plain["built"] == "all months already complete"

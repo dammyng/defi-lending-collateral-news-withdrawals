@@ -3,6 +3,21 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.23.2, 29 Oct 2026
+
+R14 run by the author with the revert data over the 31 months: 36,000 calls, 18,956 of which failed themselves and
+17,044 went through in a transaction that failed; 6.28 TiB billed, $39.28 at the list price before the free TiB a
+month. Its reasons are now decoded in full (rules 2): `ch1runs failed-withdrawals --force` rebuilds R14 from the
+stored answers, with no query.
+
+- `failed.py`: a call's revert data and reason only when the call itself failed (one that went through in a failed
+  transaction returned its amount, which read as the reason "0x00000000" in 16,434 rows); `Panic(uint256)` with its
+  code ("Panic(0x11)"); the custom errors of the Aave-family Pool, Compound v3 and OpenZeppelin's ERC-20s by name
+  (`ERRORS`); the build's manifest counts the failed calls that carry revert data.
+- Tests: the reasons of a panic, of a known and an unknown custom error, and of a call that went through. 355 tests.
+- Docs: the data dictionary (R14's reasons), pipeline.md and the README (the run), decisions.md (R14's open question
+  answered, and a new one: which failed withdrawals A5 reads as for want of cash).
+
 ## 0.23.1, 29 Oct 2026
 
 R14's dry run, run by the author: 31 months, 5,866 GiB, $35.80 at the list price before the free TiB a month (6,443

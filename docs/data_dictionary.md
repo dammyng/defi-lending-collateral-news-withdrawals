@@ -912,11 +912,12 @@ One row per failed call · key `transaction_hash`, `trace_address` · sorted by 
 | `base_asset` | bool | | The asset is the market's base token (on Compound v3; else the call withdraws collateral); always true on Aave |
 | `call_failed`, `tx_failed` | bool | | The call failed (the trace's error); its transaction failed (receipt status 0), which undoes a call that went through |
 | `error` | string | | BigQuery's error text for the call |
-| `revert_data`, `reason` | string, string | | With `--revert-data`: the call's output, and its reason (an `Error(string)`'s text, else the custom error's selector) |
+| `revert_data`, `reason` | string, string | | With `--revert-data`, for a call that failed: its revert data, and their reason: `Error(string)`'s text (the Aave-family Pool's codes, on Aave's markets until July 2025 and on SparkLend still: "26" INVALID_AMOUNT, "32" NOT_ENOUGH_AVAILABLE_USER_BALANCE, "35" HEALTH_FACTOR_LOWER_THAN_LIQUIDATION_THRESHOLD, "57" LTV_VALIDATION_FAILED), `Panic(uint256)`'s code ("Panic(0x11)": a checked subtraction below zero), a known custom error's signature (`ERRORS` in failed.py), else the selector; null for a call that went through in a transaction that failed (rules 2, 0.23.2) |
 | `malformed` | bool | | The input or the place could not be read in full |
 
 Manifest `params`: `month`, `rules`, `answer_sha256`, `revert_data`, and what the build found: `calls`, `direct`,
-`through_contracts`, `call_failed`, `only_the_transaction_failed`, `malformed`, `by_market`.
+`through_contracts`, `call_failed`, `only_the_transaction_failed`, `malformed`, `failed_with_revert_data` (from
+rules 2), `by_market`.
 
 ## R15: wallet labels (chunk 6, 0.6.2)
 

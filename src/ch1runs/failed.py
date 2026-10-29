@@ -28,8 +28,10 @@ Tables:
   the asset, the amount (text: a uint256; `withdraw_all` for the maximum, Aave's "all of it"), whose balance it
   draws on (`owner`: the caller, or `withdrawFrom`'s source) and who would be paid (`receiver`), whether the asset is
   the market's base token (Compound v3; always true on Aave), whether the call failed and whether its transaction
-  did, BigQuery's error text, and with `--revert-data` the revert data and its reason (an `Error(string)` decoded; a
-  custom error's selector otherwise).
+  did, BigQuery's error text, and with `--revert-data`, for a call that failed, its revert data and their reason:
+  `Error(string)`'s text (Aave's codes such as "32" before July 2025), `Panic(uint256)`'s code ("Panic(0x11)": a
+  checked subtraction that went below zero), a known custom error's signature (`ERRORS`), else its selector. A call
+  that went through in a transaction that failed has neither: its output is what it returned.
 
 `ch1runs failed-withdrawals --dry-run` prints the months and what each would scan and cost, with and without the
 revert data, and writes the same to reports/bigquery/r14_dry_run.json; nothing is billed. Without `--dry-run` it
@@ -59,7 +61,7 @@ log = logging.getLogger("ch1runs.failed")
 SOURCE = "source/bigquery_failed"
 R14 = "raw/R14_failed_withdrawals"
 JOB_FILE = "job.json"      # beside a month's answer: a job that ran but whose rows were not stored yet
-RULES = 1                  # raise when the way R14 is built from the stored answers changes
+RULES = 2                  # raise when the way R14 is built from the stored answers changes (2: reasons)
 D6_STATE = "derived/D6_state"
 POOLS_FILE = ("derived", "D6_pools.parquet")
 CLASSES = ("lending", "low utilisation")   # the pools whose utilisation picks the months
@@ -75,6 +77,16 @@ COMET_FUNCTIONS = {
     "withdrawFrom(address,address,address,uint256)": ("withdrawFrom", 0, 1, 2, 3),
 }
 ERROR_STRING = "0x08c379a0"   # Error(string), the revert reason of require(..., "text")
+PANIC = "0x4e487b71"          # Panic(uint256), Solidity's own checks (0x11: arithmetic below zero or past the top)
+# The custom errors a withdrawal can revert with, named by their selectors: the Aave-family Pool's (from July 2025 on
+# Aave's markets, in place of the string codes "26", "32", "35" and "57"), Compound v3's, and OpenZeppelin's ERC-20s'.
+ERRORS = {"0x" + selector(s).hex(): s for s in (
+    "InvalidAmount()", "NotEnoughAvailableUserBalance()", "HealthFactorLowerThanLiquidationThreshold()",
+    "LtvValidationFailed()", "ReserveInactive()", "ReservePaused()", "ReserveFrozen()", "CollateralBalanceIsZero()",
+    "NotCollateralized()", "BorrowTooSmall()", "Paused()", "Unauthorized()", "InsufficientReserves()",
+    "TransferOutFailed()", "InvalidUInt64()", "InvalidUInt104()", "InvalidUInt128()", "InvalidInt104()",
+    "InvalidInt256()", "NegativeNumber()", "ERC20InsufficientBalance(address,uint256,uint256)",
+    "SafeERC20FailedOperation(address)")}
 
 # What the query reads from `traces`: the first of these names the table has (Google's Blockchain Analytics keeps
 # a trace's call in the record `action`, and its result in `result`; Ethereum ETL's tables keep them at the top).
@@ -373,7 +385,8 @@ def _trace(raw: str | None) -> list[int] | None:
 
 
 def _reason(output: str | None) -> str | None:
-    """Revert data's reason: Error(string)'s text, else the custom error's selector."""
+    """Revert data's reason: Error(string)'s text, Panic(uint256)'s code, a known custom error's signature, else the
+    selector."""
     if not output or len(output) < 10:
         return None
     out = output.lower()
@@ -385,7 +398,11 @@ def _reason(output: str | None) -> str | None:
             return body[offset + 32:offset + 32 + size].decode("utf-8", errors="replace")
         except (ValueError, IndexError):
             return ERROR_STRING
-    return out[:10]
+    if out.startswith(PANIC):
+        code = out[10:74]
+        return f"Panic({hex(int(code, 16))})" if len(code) == 64 and all(c in "0123456789abcdef" for c in code) \
+            else PANIC
+    return ERRORS.get(out[:10], out[:10])
 
 
 def decode(row: dict[str, Any], by_address: dict[str, Target]) -> dict[str, Any]:
@@ -404,6 +421,8 @@ def decode(row: dict[str, Any], by_address: dict[str, Target]) -> dict[str, Any]
     depth = -1 if place is None else len(place)
     trace = (row["trace_address"] or "") if place is None else json.dumps(place, separators=(",", ":"))
     ts = row["block_timestamp"]
+    failed_call = row["error"] is not None      # else the output is what the call returned, not why it failed
+    output = row.get("output") if failed_call else None
     return {
         "market": tgt.market, "block_number": int(row["block_number"]),
         "block_timestamp": ts.replace(microsecond=0) if isinstance(ts, dt.datetime) else ts,
@@ -415,8 +434,8 @@ def decode(row: dict[str, Any], by_address: dict[str, Target]) -> dict[str, Any]
         "withdraw_all": None if amount is None else amount == MAX_UINT,
         "owner": owner, "receiver": receiver,
         "base_asset": True if tgt.base_token is None else (None if asset is None else asset == tgt.base_token),
-        "call_failed": row["error"] is not None, "tx_failed": row["status"] == 0, "error": row["error"],
-        "revert_data": row.get("output"), "reason": _reason(row.get("output")), "malformed": malformed,
+        "call_failed": failed_call, "tx_failed": row["status"] == 0, "error": row["error"],
+        "revert_data": output, "reason": _reason(output), "malformed": malformed,
     }
 
 
@@ -436,6 +455,7 @@ def build_month(settings, store, month: str, tgts: list[Target], *, force: bool 
              "call_failed": sum(r["call_failed"] for r in rows),
              "only_the_transaction_failed": sum(r["tx_failed"] and not r["call_failed"] for r in rows),
              "malformed": sum(r["malformed"] for r in rows),
+             "failed_with_revert_data": sum(r["call_failed"] and len(r["revert_data"] or "") > 2 for r in rows),
              "by_market": {m: sum(r["market"] == m for r in rows) for m in sorted({r["market"] for r in rows})}}
     store.write(pa.Table.from_pylist(rows, schema=R14_SCHEMA), out, name="R14_failed_withdrawals",
                 params={**expect, **stats,
