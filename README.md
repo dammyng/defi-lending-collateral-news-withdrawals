@@ -60,8 +60,11 @@ stops `report` and `checksums` writing over the files a data tag records; the un
 of equation (1) (decided with the author). G2 was passed on 29 October 2026 (git tag `code-g2`): the code and the
 pilot-based numbers are registered, and the blinding is lifted. G3 followed that evening: notebook 04, run once on
 the confirmatory window, gives a Precise null (β −0.00001, its 95% interval −0.00105 to 0.00104, below the
-smallest effect of interest, 0.00173; docs/pipeline.md, G3). Chunk 12 is planned in
-[docs/pipeline.md](docs/pipeline.md).
+smallest effect of interest, 0.00173; docs/pipeline.md, G3). 0.26.0 begins chunk 12: the code of the secondary
+hypotheses H1-S, H2 and H4 (`ch1runs.secondary`) and notebook 05, rehearsed on the blinded pilot, with the family's
+record and its check (`ch1runs g2s`), to be registered by the tag `code-g2s` before their one run on the
+confirmatory window; H4's flat-rate events are those below the kink (decided with the author). The rest of chunk 12
+is planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -76,7 +79,7 @@ smallest effect of interest, 0.00173; docs/pipeline.md, G3). Chunk 12 is planned
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
 | 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Done (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, G2 passed (29 Oct 2026), git tag `code-g2`, and G3: notebook 04 run once, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
+| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 written and rehearsed on the blinded pilot (notebook 05); their registration, git tag `code-g2s`, next |
 
 ## Contents
 
@@ -152,8 +155,9 @@ ch1-liquidity-runs/
 │   ├── incidents.yaml      hand-coded incidents, each with its sources (R18)
 │   └── labels.yaml         the registries and lists that name contract wallets (R15)
 ├── src/ch1runs/            the package (one module per step; see docs/pipeline.md)
-│   └── analysis/           what the notebooks share: reading the tables, the charts' look, the blinding, the panel,
-│                           the estimator, randomisation inference, the power simulation
+│   ├── analysis/           what the notebooks share: reading the tables, the charts' look, the blinding, the panel,
+│   │                       the estimator, randomisation inference, the power simulation
+│   └── secondary/          the secondary hypotheses H1-S, H2 and H4, and the family's record (chunk 12)
 ├── notebooks/              the analysis, run in VS Code (see notebooks/README.md)
 ├── tests/                  offline tests: fake chain, fake RPC, simulated markets (tests/worlds.py)
 ├── tools/hand_checks/      the scripts of the hand checks of the 500 largest suppliers, kept as run
@@ -163,7 +167,8 @@ ch1-liquidity-runs/
 │   ├── data_dictionary.md  every table and column, with types and units
 │   ├── decisions.md        choices that differ from, or add to, the design
 │   ├── blinding_fingerprint.txt  the blinding's fingerprint (the secret stays in the data folder)
-│   └── g2_record.json      gate G2's record of the registered analysis (`ch1runs g2`)
+│   ├── g2_record.json      gate G2's record of the registered analysis (`ch1runs g2`)
+│   └── g2s_record.json     the secondary family's record (`ch1runs g2s`), written at its registration
 ├── data/                   created by the pipeline (git ignores it; see data/README.md)
 └── reports/                QA reports (git ignores it; see reports/README.md)
 ```
@@ -762,6 +767,10 @@ are then frozen again under a new tag; 0.25.0).
   from the pilot, the power the notebooks report, and the SHA-256 of every file the test is made of. `ch1runs g2`
   checks the record against the code, the data, the blinding and the tag `code-g2`, which carries the record's
   SHA-256 and lifts the blinding (docs/pipeline.md, gate G2). Passed on 29 October 2026.
+* **The secondary family.** H1-S, H2 and H4 (`ch1runs.secondary`, notebook 05) follow the same rule after G2:
+  written and rehearsed on the blinded pilot, then registered by `ch1runs g2s --write`, `docs/g2s_record.json` and
+  the tag `code-g2s`, before their one run on the confirmatory window, which the package refuses until the tag
+  exists (docs/pipeline.md, chunk 12).
 
 Choices that differ from, or add to, the design document are explained in
 [docs/decisions.md](docs/decisions.md) and should be copied into the design's deviations log.

@@ -3,6 +3,35 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.26.0, 29 Oct 2026
+
+Chunk 12 begins: the code of the secondary hypotheses H1-S, H2 and H4, the design's Holm family with H3 to follow,
+written and rehearsed on the blinded pilot, and the record that will register it (decided with the author on 29
+October 2026, docs/decisions.md, third table). Nothing here changes what G2 registered: the analysis package and
+notebooks 03 and 04 are as recorded, and `ch1runs g2` still passes.
+
+- `ch1runs.secondary`: `common` (the guard that refuses the confirmatory window until the tag `code-g2s`, the loader,
+  the fixed-b p-value from equation (1)'s simulation, Student's t and chi-squared tails, Holm's adjustment);
+  `coverage`, H1-S, equation (1b): β_c on S1 × C, C the coverage shortfall in levels, with log C, log hours of
+  cover, every Aave v3 lending pool, and SparkLend and Compound v3 beside; `kink`, H2, equation (2): the response in
+  five bins of distance to the kink and the registered contrast, with equation (3), slope2's regimes, the risk oracle
+  a regime of its own; `events`, H4, equation (5): borrower-driven liquidity shocks (the candidates, bursts, the
+  borrower rule from D1 and D2, the conditions on news, governance and A6), up to five matched controls, the stacked
+  event study with errors clustered by stack, the pre-trend and S1 after events, and controls at the same hour of the
+  day as a check; `family`, the family's table with Holm's adjustment, H3's p-value counting as 1 until it is in;
+  `record`, the family's record.
+- H4's flat-rate events are those below the kink after the event, in place of the design's post-event slope below
+  the median, which on the confirmatory window's state fell inside the events below the kink; the median rule is
+  reported beside (with the author; for the deviations log).
+- `ch1runs g2s [--write]`: the record, `docs/g2s_record.json` (the data tag, G2's record's SHA-256, the family's
+  settings, the SHA-256 of every file the three tests are made of, notebook 05 by its cells' sources, its `WINDOW`
+  aside), and its check against the code, the data, H1's record and the tag `code-g2s`.
+- Notebook 05, `05_secondary_hypotheses.ipynb`: the three tests and the family's table, rehearsed on the blinded
+  pilot in about half a minute (its executed copy in the data folder, `reports/notebooks/`).
+- Docs: decisions.md (a third table, the family's code; the open question on the oracle adapters' parameters, for
+  H4), pipeline.md (chunk 12, the record's steps, the module map; chunk 11 marked done), the README, the notebooks'
+  README; the design's deviations log (the family's registration; H4's flat-rate events).
+
 ## 0.25.0, 29 Oct 2026
 
 Gate G2's record and its check, R14's checks, and a guard on the files a data tag records; the uncovered-loss

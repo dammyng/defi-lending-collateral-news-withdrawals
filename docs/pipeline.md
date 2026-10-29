@@ -12,7 +12,7 @@ run on 25 October); and chunk 7, the ledger D1, with 0.5.0 and 0.5.1 (22 October
 debt, the position spells D2 and the wallet status D3, was run on 25 October and passes its checks, the samples
 read from the endpoint included; its manual part, the hand checks of the 500 largest suppliers, is done
 (`tools/hand_checks/`). Chunk 9 (0.8.0), the asset returns D5, the exposure shares D4 and the panel D6, was run on
-25 October and passes its checks; 0.8.1 applies the decisions taken on its results. Chunk 10 (0.9.0 to 0.13.0) completed D6 and ended with the freeze of data v2.0 (G1) on 26 October 2026, git tag `data-v2.0`. Chunk 11 began with 0.14.0: notebooks to explore the frozen data, the blinding's secret and the blinded panel. The rest will be added in order.
+25 October and passes its checks; 0.8.1 applies the decisions taken on its results. Chunk 10 (0.9.0 to 0.13.0) completed D6 and ended with the freeze of data v2.0 (G1) on 26 October 2026, git tag `data-v2.0`. Chunk 11 began with 0.14.0: notebooks to explore the frozen data, the blinding's secret and the blinded panel; it ended with G2 and G3 on 29 October 2026. Chunk 12 began with 0.26.0: the code of the secondary hypotheses H1-S, H2 and H4.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -26,8 +26,8 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.24.1): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set; data v2.2 frozen (29 Oct 2026), git tag `data-v2.2` |
-| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Done (0.14.0 to 0.25.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test with its falsification tests, checks on the errors and robustness set; data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`; G2 passed (git tag `code-g2`) and G3 run, a Precise null (29 Oct 2026) |
+| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 written and rehearsed on the blinded pilot (notebook 05); their registration, git tag `code-g2s`, next |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
@@ -41,7 +41,8 @@ Gates bind: no pilot before G1, no confirmatory run before G2. They are internal
 October 2026): nothing is registered or published while the work is under way, each gate is recorded by a git
 tag (and, for the data, by `CHECKSUMS.sha256`), and one replication package goes to OSF at the end. Chunk 11's
 analysis code is written and tested on the pilot window only, and frozen at G2 before it touches the
-confirmatory window.
+confirmatory window. Chunk 12's secondary family follows the same rule, with a record and a tag of its
+own, `code-g2s` (below).
 
 ## Chunk 1: foundations and the hour index (R01)
 
@@ -1608,18 +1609,67 @@ replicate" is about a positive β). The second look is not read after a Precise 
 "ch1runs-blinding|75251da708d7796dcb3bfcea431a92e0|81" is 9f224c4829a5…, the fingerprint committed on 27 October 2026
 (678c9ff, docs/blinding_fingerprint.txt), so the number in use from then on was fixed before any result was seen.
 
+## Chunk 12, begun: the secondary family's code (0.26.0)
+
+The design's other registered tests form one Holm family: H1-S, H2, H3 and H4. On 29 October 2026, after G3, the
+author decided to register them in two steps (docs/decisions.md, third table): H1-S, H2 and H4 now; H3 once the
+wallets' exit histories (D7) are built, to equation (4) as the design writes it, with a record of its own. The
+confirmatory window has been unblinded since G2, so the family keeps H1's discipline: its code
+(`src/ch1runs/secondary/`, notebook 05) is written and rehearsed on the pilot, where the loader still moves the
+shocks, then frozen by a record and a tag, `code-g2s`, before it reads any of its confirmatory outcomes.
+`secondary.common.check_window` refuses the confirmatory window until the tag exists.
+
+| Hypothesis | Registered statistic (prediction) | Sample and errors | Beside it |
+| --- | --- | --- | --- |
+| H1-S | β_c on S1 × C, C the coverage shortfall in levels, equation (1b) (positive) | H1's primary sample, sample rule and estimator: Driscoll–Kraay errors at 48 hours, fixed-b critical value and p-value | log C; log hours of cover in place of C (negative); every Aave v3 lending pool; SparkLend and Compound v3 |
+| H2 | β more than 3 pp above the kink less β from 5 pp below to it, equation (2) (negative) | As H1-S | every Aave v3 lending pool; SparkLend and Compound v3; equation (3), θ on S1 × A × slope2, the risk oracle a regime of its own |
+| H4 | the sum of θ over hours 1 to 24 after flat-rate events, those below the kink after the event, equation (5) (positive) | The primary sample's pools; an event and up to five matched controls a stack; errors clustered by stack, Student's t | steep-rate events; all events; the design's median rule; controls at the same hour of the day; every Aave v3 lending pool; SparkLend; the pre-trend; S1 after events |
+
+Each statistic is tested two-sided at 5%; Holm's adjustment runs over the four, H3's p-value counting as 1 until it
+is in, which leaves the others' adjusted p-values as large as they can be, so that a rejection now stands then.
+Notebook 05 runs the three and the family's table in about half a minute; its rehearsal on the pilot (29 October,
+no error) is kept with the data, `reports/notebooks/05_secondary_hypotheses.executed.ipynb`.
+
+What the confirmatory window holds, from its state and shocks alone (no outcome read): the bin more than 3 points
+above the kink has 1,259 of the primary sample's 103,523 pool-hours before the sample rule, about 1%, which sets
+H2's precision. H4 has 733 candidate hours, 445 first of their bursts, 402 past the borrower rule, 70 with no
+adverse S1 and 55 events, 45 of them flat-rate, from all five pools; 39 of those have controls (159 windows, a
+median of 133 days from their event; 44 events and 217 windows, a median of 16 days, at the same hour of the day).
+The flat-rate rule is the one change to the design's text: its median rule would have split the events below the
+kink by their pools' slope1 (docs/decisions.md, third table).
+
+The record, `docs/g2s_record.json` (`secondary/record.py`), holds the data tag, the SHA-256 of G2's record (H1's
+registration, unchanged), the family's settings as the code states them, and the SHA-256 of every file the three
+tests are made of: the secondary package and notebook 05, every ch1runs module they import at any remove (the
+analysis package G2 froze among them), the configuration and requirements-analysis.txt; notebook 05 counts by its
+cells' sources, its `WINDOW` aside. The steps, as for G2:
+
+```bash
+git status                           # the code committed
+ch1runs g2s --write                  # docs/g2s_record.json, from the committed code; prints its SHA-256
+git add docs/g2s_record.json && git commit -m "G2s record"
+ch1runs g2s                          # every check passing, the tag's pending
+git tag -a code-g2s -m "G2s: the secondary family's code (H1-S, H2, H4) registered; docs/g2s_record.json sha256 <hash>; data-v2.2"
+ch1runs g2s                          # the tag's check passing too
+```
+
+Then notebook 05's `WINDOW` becomes "confirmatory", the one change the record allows, and the notebook runs once.
+H3 follows: the exit histories (D7: every exit and 20 non-exits per pool-hour, with sampling weights), then equation
+(4) by weighted least squares, a conditional logit as its check, and a record of its own.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
   record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
-* **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
-  (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
+* **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, their borrowing events
+  built by the code rather than stored (the design's D8); then H3 with the exit histories (D7), and H5 and H6 with
+  backstops (R16), the Lido queue (R17) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
   October 2026 (docs/decisions.md); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.25.0)
+## Module map (version 0.26.0)
 
 | Module | Role |
 | --- | --- |
@@ -1694,4 +1744,10 @@ replicate" is about a positive β). The second look is not read after a Precise 
 | `analysis/replication.py` | The secondary horizons (1, 6, 12, 48 and 72 hours, each at twice its bandwidth; 12 and 48 from 0.24.0), the replication on SparkLend and Compound v3 with the design's rule, Compound v3's paused pools left out of their whole episode, and the second look on every market's pools (chunk 11, 0.23.0) |
 | `analysis/power.py` | The design's power simulation: the realised regressors read from D6_state and D6_shocks and kept inside, the pilot's noise a week at a time, power and the minimum detectable effect, sensitivities, where β's precision comes from; for a combination of coefficients too, such as H1-P's response, and the power of two one-sided tests; the primary sample's pools, or every pool (chunk 11, 0.17.0; 0.18.0; 0.22.0) |
 | `analysis/g2.py` | Gate G2: the record of the registered analysis, `docs/g2_record.json` (the data, the blinding's fingerprint, the registered test, the pilot-based numbers, every file's SHA-256), and its check, `ch1runs g2` (chunk 11, 0.25.0) |
+| `secondary/common.py` | What the secondary hypotheses share: the guard that refuses the confirmatory window until the tag `code-g2s`, the loader (H1's primary sample, blinded on the pilot), the fixed-b p-value from equation (1)'s simulation, Student's t and chi-squared tails, Holm's adjustment (chunk 12, 0.26.0) |
+| `secondary/coverage.py` | H1-S, equation (1b): β_c on S1 × C, the coverage shortfall in levels, with log C, log hours of cover, every Aave v3 lending pool, and SparkLend and Compound v3 beside (chunk 12, 0.26.0) |
+| `secondary/kink.py` | H2, equation (2): the response in five bins of distance to the kink and the registered contrast; equation (3), slope2's regimes, reported (chunk 12, 0.26.0) |
+| `secondary/events.py` | H4, equation (5): borrower-driven liquidity shocks (candidates, bursts, the borrower rule from D1 and D2, the conditions on news, governance and A6), matched controls, the stacked event study with errors clustered by stack, flat-rate events below the kink, the pre-trend and S1 after events (chunk 12, 0.26.0) |
+| `secondary/family.py` | The family's table: each registered statistic, its two-sided p-value and Holm's adjustment, H3's counting as 1 until it is in (chunk 12, 0.26.0) |
+| `secondary/record.py` | The secondary family's registration: the record `docs/g2s_record.json` and its check, `ch1runs g2s` (chunk 12, 0.26.0) |
 | `cli.py` | The `ch1runs` command |

@@ -1074,6 +1074,28 @@ def cmd_checksums(settings: Settings, args) -> int:
     return 0
 
 
+def _print_checks(name: str, checks: list[dict]) -> int:
+    for c in checks:
+        state = "pending" if c.get("pending") else ("pass" if c["pass"] else "FAIL")
+        print(f"{state:>7}  {c['check']}\n         {c['detail']}")
+    failed = [c for c in checks if not c["pass"] and not c.get("pending")]
+    print(f"{name} {'FAIL' if failed else 'PASS'}" + ("" if failed else
+          (" (the tag still to come)" if any(c.get("pending") for c in checks) else "")))
+    return 1 if failed else 0
+
+
+def cmd_g2s(settings: Settings, args) -> int:
+    """The secondary family's registration (H1-S, H2, H4): write its record (docs/g2s_record.json), or check it."""
+    try:
+        from ch1runs.secondary import record
+    except ImportError as exc:
+        raise SystemExit(f"`ch1runs g2s` needs the analysis packages (requirements-analysis.txt): {exc}") from exc
+    if args.write:
+        _print(record.write(settings))
+        return 0
+    return _print_checks("G2s", record.check(settings))
+
+
 def cmd_g2(settings: Settings, args) -> int:
     """Gate G2: write the record of the registered analysis (docs/g2_record.json), or check it."""
     try:
@@ -1372,6 +1394,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--write", action="store_true",
                    help="write the record from the committed code (before the tag code-g2 only)")
     s.set_defaults(func=cmd_g2)
+    s = sub.add_parser("g2s", help="chunk 12: check the secondary family's record (docs/g2s_record.json: H1-S, H2 "
+                                   "and H4) against the code, the data, H1's record and the tag code-g2s")
+    s.add_argument("--write", action="store_true",
+                   help="write the record from the committed code (before the tag code-g2s only)")
+    s.set_defaults(func=cmd_g2s)
     return p
 
 

@@ -1,4 +1,4 @@
-# Notebooks (chunk 11)
+# Notebooks (chunks 11 and 12)
 
 The analysis, as notebooks to run and read in VS Code. Each notebook opens with a short reader's guide: what it is
 for, how to read it, the checks that matter, what it leaves open, and a few questions to test yourself on. Each cell
@@ -14,7 +14,8 @@ again.
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
 | `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); the design's power simulation, on the primary sample with the pools of few suppliers beside it (part 4) | Blinded; S1 shifted only by `randomisation.null_statistics`; the power simulation's realised regressors stay inside `power.Simulation` |
 | `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval on the primary sample, H1-P's override and its band of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and what H1-P can show (part 1); the design's falsification tests (part 2); the checks on the errors and the robustness set (part 3); the secondary horizons and the replications, with the second look (part 4) | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
-| `05` onwards (to come) | The secondary hypotheses (chunk 12) | Blinded until G2 |
+| `05_secondary_hypotheses.ipynb` | The secondary hypotheses run so far, the design's Holm family: H1-S, β_c on S1 × the coverage shortfall (part 1); H2, the response by distance to the kink, with slope2's regimes (part 2); H4, the event study of borrower-driven liquidity shocks (part 3); the family's statistics and Holm's adjustment, H3 to follow (part 4) | Rehearsed blinded on the pilot; the confirmatory window waits for the family's registration (`secondary.common.check_window`, the tag `code-g2s`) |
+| `06` onwards (to come) | H3 with the exit histories, and the exploratory H5 and H6 (chunk 12) | — |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the Parquet
 files), `style.py` gives the charts their look, `blinding.py` keeps the secret, and `panel.py` builds the blinded
@@ -26,7 +27,9 @@ days for randomisation inference; `estimation.py` is equation (1)'s estimator, t
 the design's power simulation (all three decided on 27 October). `confirmatory.py` is the registered test and its
 decision rule, `falsification.py` the design's falsification tests, with the placebo of collateral elsewhere from
 `elsewhere.py`, `inference.py` the design's checks on the errors, and `robustness.py` its robustness set, with the
-shock variants of `variants.py` (S1 without one collateral, ETH's realised volatility).
+shock variants of `variants.py` (S1 without one collateral, ETH's realised volatility). The secondary hypotheses'
+code is in `src/ch1runs/secondary/`: `coverage.py` (H1-S), `kink.py` (H2), `events.py` (H4), `family.py` (Holm's
+adjustment) and `record.py` (their registration), with what they share in `common.py`.
 
 ## Setting up (once)
 
@@ -44,7 +47,7 @@ shock variants of `variants.py` (S1 without one collateral, ETH's realised volat
 4. The notebooks read the same `.env` as the pipeline: `CH1RUNS_DATA_DIR` says where the data are.
 
 Then *Run All*, or Shift+Enter cell by cell. On the Mac's data notebook 01 takes about half a minute, notebook 03
-under two minutes and notebook 04 a little over two.
+under two minutes, notebook 04 a little over two and notebook 05 about half a minute.
 
 ## The blinding, until gate G2
 
@@ -81,6 +84,10 @@ no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 Oct
 * **Gate G2's record.** `ch1runs g2` checks that notebooks 03 and 04 (by their cells' sources: running them
   changes nothing), the analysis package and the modules it imports are those `docs/g2_record.json` registers;
   notebook 04's `WINDOW` is the one setting that changes after G2 (docs/pipeline.md, gate G2).
+* **The secondary family's record.** Notebook 05 follows the same rule after G2: `secondary.common.check_window`
+  refuses the confirmatory window until the repository has the tag `code-g2s`, which `ch1runs g2s` checks with its
+  record, `docs/g2s_record.json`; notebook 05's `WINDOW` is then the one setting that changes, for its one run
+  (docs/pipeline.md, chunk 12).
 
 ## Outputs and git
 
