@@ -8,7 +8,8 @@ log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing th
 Gate G2's record and its check, R14's checks, and a guard on the files a data tag records; the uncovered-loss
 covariate kept out of equation (1) (decided with the author on 29 October 2026). G2 was passed the same day, the
 supervisors having confirmed the decisions of 24 to 29 October: git tag `code-g2` on 31ef25c, the commit of the
-record this version wrote (`docs/g2_record.json`, sha256 d80b56cc742f…).
+record this version wrote (`docs/g2_record.json`, sha256 d80b56cc742f…). G3 followed that evening: notebook 04
+run once on the confirmatory window, a Precise null (docs/pipeline.md).
 
 - `analysis/g2.py` and `ch1runs g2 [--write]`: the record of the registered analysis, `docs/g2_record.json`: the data
   tag and the hashes it records, the blinding's fingerprint, the registered test as the code states it (the windows,

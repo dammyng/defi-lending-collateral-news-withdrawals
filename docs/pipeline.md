@@ -1571,11 +1571,43 @@ confirmatory window, and a change to any file of the record is a deviation, for 
 G3: notebook 04 run once on the confirmatory window, its `WINDOW` set to "confirmatory", the one change the
 record allows.
 
-## Chunks 11 and 12 (to come)
+## G3: the confirmatory test, run once (29 October 2026)
 
-* **11. Confirmatory analysis.** Begun (above); data v2.2 frozen on 29 October, and G2 passed the same day (0.25.0's
-  record, git tag `code-g2`). To come: equation (1) once on the confirmatory window, with its falsification tests,
-  checks and robustness set; decision recorded (G3).
+Notebook 04 ran once on the confirmatory window on 29 October 2026, from 18:31 to 18:37 UTC on the Mac (42 cells, no
+error), on the code G2 registered: `ch1runs g2` passes after it, the notebook's `WINDOW` aside. The executed
+notebook is kept with the data, `reports/g3_04_confirmatory_test.ipynb`, sha256
+3637c346be882c279f44307ad16dffd373f8cef05c37f673ed5dda3f52ca883e (the repository keeps its code; nbstripout
+strips its outputs).
+
+The decision rule's outcome is a **Precise null**: β's 95% interval lies below the smallest effect of interest. The
+design reads it as no run incentive of meaningful size below full utilisation, the rate design perhaps offsetting
+it, which H2 and H4 then probe.
+
+| Registered quantity | Value |
+| --- | --- |
+| β, the coefficient on S1 × U (the primary sample's 102,580 pool-hours) | −0.00001, standard error 0.00053 |
+| β's 95% interval (fixed-b critical value 1.971) | −0.00105 to 0.00104, below the smallest effect of interest, 0.00173 |
+| Randomisation inference (854 shifts) | p = 0.993 |
+| H1-P's response at the low-utilisation pools' mean utilisation (every such pool) | 0.00032, standard error 0.00079: not significantly positive, so no override; 90% interval −0.00100 to 0.00163 |
+| The pre-shock placebo | 0.00038, standard error 0.00052; t = 0.73 against 1.971 |
+
+The checks agree. The wild bootstrap's p is 0.991, and two-way clustering's interval, the widest, runs from −0.00148
+to 0.00147. At every bandwidth from 24 to 168 hours, without each of the 16 episodes, and in every row of the
+robustness set on the outcome's own scale, β's 95% interval stays below the smallest effect of interest (the row on
+another scale, the outflow over spare cash, holds zero). With the hours above 99% utilisation kept and the
+withdrawals that failed for want of cash added (A5), β is −0.00021, its interval's upper end 0.00095. No
+falsification test is significant; the nearest is collateral elsewhere in the WETH pools (t = 1.85 against 1.971).
+
+Reported, not read by the rule: on the three low-utilisation pools with 100 or more suppliers (Core LINK, WBTC and
+wstETH), H1-P's response is negative, −0.00223 (standard error 0.00102; 90% interval −0.00392 to −0.00054). The
+outside rates' levels move the outflow (t = 2.47 and 2.33), while their products with S1 do not. The replication on
+SparkLend and Compound v3 also holds zero (−0.00143; 90% interval −0.00344 to 0.00058; the rule's "does not
+replicate" is about a positive β). The second look is not read after a Precise null.
+
+## Chunks 11 and 12
+
+* **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
+  record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27

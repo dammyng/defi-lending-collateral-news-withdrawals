@@ -58,7 +58,9 @@ and adds the horizons of 12 and 48 hours to D6_outcomes: data v2.2, frozen on 29
 `data-v2.2`). 0.25.0 writes gate G2's record and its check (`ch1runs g2`), adds R14's checks (`qa failed`) and
 stops `report` and `checksums` writing over the files a data tag records; the uncovered-loss covariate stays out
 of equation (1) (decided with the author). G2 was passed on 29 October 2026 (git tag `code-g2`): the code and the
-pilot-based numbers are registered, and the blinding is lifted. The rest of chunk 11 and chunk 12 are planned in
+pilot-based numbers are registered, and the blinding is lifted. G3 followed that evening: notebook 04, run once on
+the confirmatory window, gives a Precise null (β −0.00001, its 95% interval −0.00105 to 0.00104, below the
+smallest effect of interest, 0.00173; docs/pipeline.md, G3). Chunk 12 is planned in
 [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
@@ -73,7 +75,7 @@ pilot-based numbers are registered, and the blinding is lifted. The rest of chun
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
-| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, and G2 passed (29 Oct 2026), git tag `code-g2` |
+| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Done (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, G2 passed (29 Oct 2026), git tag `code-g2`, and G3: notebook 04 run once, a Precise null (29 Oct 2026) |
 | 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
 
 ## Contents
