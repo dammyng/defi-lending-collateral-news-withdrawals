@@ -1604,6 +1604,10 @@ outside rates' levels move the outflow (t = 2.47 and 2.33), while their products
 SparkLend and Compound v3 also holds zero (−0.00143; 90% interval −0.00344 to 0.00058; the rule's "does not
 replicate" is about a positive β). The second look is not read after a Precise null.
 
+**Unblinding.** The secret number of days was 81, with the salt 75251da708d7796dcb3bfcea431a92e0: the SHA-256 of
+"ch1runs-blinding|75251da708d7796dcb3bfcea431a92e0|81" is 9f224c4829a5…, the fingerprint committed on 27 October 2026
+(678c9ff, docs/blinding_fingerprint.txt), so the number in use from then on was fixed before any result was seen.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's

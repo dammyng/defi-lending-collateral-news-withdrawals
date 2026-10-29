@@ -753,7 +753,8 @@ are then frozen again under a new tag; 0.25.0).
   folder; its SHA-256 fingerprint is committed (`docs/blinding_fingerprint.txt`) and e-mailed to the supervisors,
   so that at unblinding anyone can check that the number in use was fixed before any result was seen (it was drawn
   again once, on 27 October 2026, after a flaw in the code had shown the first: docs/decisions.md). Unblinding
-  needs the git tag of the registered code, `code-g2`, set on 29 October 2026.
+  needs the git tag of the registered code, `code-g2`, set on 29 October 2026; the number, shown at unblinding,
+  was 81 days, and it matches the fingerprint committed on 27 October (docs/blinding_fingerprint.txt).
   Confirmatory outcomes stay unexamined until the analysis code is frozen at G2 (a tagged release; nothing is
   registered while the work is under way); the trial uses the pilot window.
 * **Gate G2.** `ch1runs g2 --write` records what is registered in `docs/g2_record.json`: the data tag and its
