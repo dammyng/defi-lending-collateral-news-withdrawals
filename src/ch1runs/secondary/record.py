@@ -86,7 +86,9 @@ def specification(settings) -> dict[str, Any]:
         "H4": {"window_hours": [int(events.K[0]), int(events.K[-1])], "reference": events.REFERENCE,
                "quantile": events.QUANTILE, "s_quantile": events.S_QUANTILE, "governance_hours": events.GOV_HOURS,
                "separation_hours": events.SEPARATION, "utilisation_band": events.UTIL_BAND,
-               "controls": events.CONTROLS, "outcome": events.OUTCOME, "markets": list(events.AAVE_FAMILY),
+               "controls": events.CONTROLS, "outcome": events.OUTCOME,
+               "sample": "the primary sample's pools; every Aave v3 lending pool and SparkLend's pools beside",
+               "aave_family": list(events.AAVE_FAMILY),          # the markets whose borrowers D1 records
                "flat_rate": "utilisation after the event (the start of hour 1) below the kink, R05's optimal usage "
                             "ratio at that hour",
                "median_rule": "the design's wording, a post-event slope strictly below the primary sample's median, "
