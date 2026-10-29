@@ -56,7 +56,8 @@ in the group at the start of hour t (the decisions of 25 October):
   t + 1 to t + 24, net of what it withdrew from the pool from that window's first attempt's hour to the window's
   end, and up to its balance at the start of hour t, as in the outflow (an attempt at "all of it" so asks for the
   whole of it). The strict one counts only the attempts whose amount was above the pool's spare cash at the start of
-  their hour ("all of it" states none: left out). Compound v3, whose failed calls never asked for more than its
+  their hour ("all of it" states none: left out), netted from the same first attempt, so that it is never above the
+  other. Compound v3, whose failed calls never asked for more than its
   spare cash, and the months without R14 have none: both equal `outflow_24h` there;
 * `exit_share_24h`: the share of the group's wallets holding $1 or more that withdraw at least half their
   balance within the 24 hours (the design's wallet exits);
@@ -109,8 +110,9 @@ D6_OUTCOMES = "derived/D6_outcomes"
 POOLS_FILE = ("derived", "D6_pools.parquet")
 RULES = 4  # 2: the month's first hour from the previous month's D2 (25 October 2026); 3: round trips netted,
            # the 5-minute timing (26 October 2026); 4: the group `pure_no_bots` (26 October 2026, (a))
-OUTCOME_RULES = 6  # D6_outcomes only: 5: `outflow_24h_kept_out`, net of what is put back (26 October 2026, (b));
-                   # 6: the horizons of 12 and 48 hours, and A5's outflows with the failed withdrawals (29 October)
+OUTCOME_RULES = 7  # D6_outcomes only: 5: `outflow_24h_kept_out`, net of what is put back (26 October 2026, (b));
+                   # 6: the horizons of 12 and 48 hours, and A5's outflows with the failed withdrawals (29 October);
+                   # 7: A5's strict outflow netted, like the other, from the window's first attempt of either kind
 PUT_BACK_HOURS = 24  # a deposit puts a withdrawal back when it comes after it, in its hour or the 24 after
 HOUR = 3600
 BAR_SECONDS = 300
@@ -781,7 +783,8 @@ def _a5_added(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.ndarra
     """What A5's failed withdrawals add to each group's capped 24-hour withdrawals at each hour t (the module's head):
     for each wallet of the group at t that tried in hours t + 1 to t + 24, its largest attempt there, less what it
     withdrew from the pool from the window's first attempt's hour to t + 24, added to its withdrawals and capped at
-    its balance at t, less the capped withdrawals alone. All the attempts, and those above the hour's spare cash."""
+    its balance at t, less the capped withdrawals alone. All the attempts, and those above the hour's spare cash; both
+    are netted from the window's first attempt of either kind, so the second is never above the first."""
     H = frame.H
     add = {g: np.zeros(H) for g in GROUPS}
     add_strict = {g: np.zeros(H) for g in GROUPS}
@@ -809,14 +812,17 @@ def _a5_added(frame: Frame, pc_: dict[str, np.ndarray], grp: dict[str, np.ndarra
     start = np.arange(H) + 1
     fr = np.array([row_of[w] for w in f_wid[live]], dtype=np.int64)
     fh, ft, fs = f_hour[live], f_tok[live], f_strict[live]
+    first = np.full((n, H), width, dtype=np.int64)              # the hour of the window's first attempt, any kind
+    for r, h in zip(fr, fh, strict=True):
+        lo, hi = max(0, int(h) - A5_WINDOW), min(H, int(h))      # the hours t with t + 1 <= h <= t + 24
+        if lo < hi:
+            first[r, lo:hi] = np.minimum(first[r, lo:hi], h)
     for pick, acc in ((np.ones(len(fr), dtype=bool), add), (fs, add_strict)):
         top = np.zeros((n, H))                                   # the largest attempt in the window of each hour
-        first = np.full((n, H), width, dtype=np.int64)          # and the hour of the window's first attempt
         for r, h, a in zip(fr[pick], fh[pick], ft[pick], strict=True):
-            lo, hi = max(0, int(h) - A5_WINDOW), min(H, int(h))  # the hours t with t + 1 <= h <= t + 24
+            lo, hi = max(0, int(h) - A5_WINDOW), min(H, int(h))
             if lo < hi:
                 top[r, lo:hi] = np.maximum(top[r, lo:hi], a)
-                first[r, lo:hi] = np.minimum(first[r, lo:hi], h)
         tried = top > 0
         if not tried.any():
             continue

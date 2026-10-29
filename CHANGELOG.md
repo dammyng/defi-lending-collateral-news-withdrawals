@@ -3,6 +3,18 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.24.1, 29 Oct 2026
+
+`qa panel` failed on the rebuilt outcomes: A5's strict outflow stood above the other in 92 of 9.5 million rows, all
+in Aave Core's April 2026. Each was netted from its own first attempt in the window, so where a wallet withdrew
+between a smaller attempt and one above the spare cash, the strict outflow netted less. Both are now netted from the
+window's first attempt of either kind, so the strict one is never above the other (outcome rules 7). The other
+outflow is unchanged. D6_outcomes is rebuilt again (the outcomes alone) before data v2.2 is frozen.
+
+- `panel.py`: `_a5_added` takes the window's first attempt from all of them; outcome rules 7.
+- Notebook 04 (section 25): the pilot's errors at 12 and 48 hours (0.00133 and 0.00227).
+- Tests: the strict outflow netted from a smaller attempt before it, never above the other. 358 tests.
+
 ## 0.24.0, 29 Oct 2026
 
 A5's check reads R14, and D6_outcomes gains the horizons of 12 and 48 hours, both decided with the author on 29

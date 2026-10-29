@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.24.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.24.1): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1492,11 +1492,12 @@ spans the design's 1 to 48 hours at 1, 6, 12, 24 and 48, with 72 beside them; an
 (`failed.cash_failures`: an Aave-family Pool's `Panic(0x11)`), each wallet once in the window at its largest
 attempt, net of what it withdrew from the window's first attempt's hour on, up to its balance at t, a router's call
 counted for its sender when the router holds nothing in the pool; `outflow_24h_with_failed_strict` keeps only the
-attempts above the hour's spare cash. The robustness set reads both, and the hours above 99% kept with the first.
-R14 enters the outcomes' digest of the Aave-family markets and D6_state's digest keeps its horizons, so the rebuild
-touches D6_outcomes alone (the last took about seven minutes), and R14 has to be built before it: from scratch,
-`ch1runs panel` runs before `failed-withdrawals` (which reads D6_state) and again after it. The data are then
-frozen again, the same steps as G1:
+attempts above the hour's spare cash, netted from the same first attempt in the window (0.24.1: netted from its own,
+it stood above the other in 92 rows, which `qa panel` caught). The robustness set reads both, and the hours above
+99% kept with the first. R14 enters the outcomes' digest of the Aave-family markets and D6_state's digest keeps its
+horizons, so the rebuild touches D6_outcomes alone (the last took about seven minutes), and R14 has to be built
+before it: from scratch, `ch1runs panel` runs before `failed-withdrawals` (which reads D6_state) and again after it.
+The data are then frozen again, the same steps as G1:
 
 ```bash
 ch1runs failed-withdrawals --force   # R14 by its rules 2 (0.23.2), from the stored answers: no query
@@ -1520,7 +1521,7 @@ git tag -a data-v2.2 -m "Data v2.2: R14; D6_outcomes with 12 and 48 hours and A5
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.24.0)
+## Module map (version 0.24.1)
 
 | Module | Role |
 | --- | --- |

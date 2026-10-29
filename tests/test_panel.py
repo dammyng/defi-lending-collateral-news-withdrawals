@@ -213,6 +213,28 @@ def test_a5_adds_the_withdrawals_that_failed_for_want_of_cash(settings):
             stats["a5_no_balance_in_the_pool"]) == (6, 1, 1, 0)
 
 
+def test_a5_strict_is_netted_from_the_first_attempt_of_either_kind():
+    """A wallet of 1,000 withdraws 300 at hour 5, between a failed attempt of 500 at hour 3 and one of 800 above the
+    spare cash at hour 8: both outflows net the 300 from hour 3 on, so the strict one (800 less 300) equals the
+    other and is never above it, as netting it from hour 8 would make it (all 800, capped at 1,000)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from ch1runs.panel import GROUPS, _a5_added
+
+    H, width = 30, 30 + 170
+    pc_ = {"wid": np.array([0]), "a": np.array([0]), "b": np.array([H]), "scaled": np.array([1_000.0])}
+    grp = {g: np.array([g == "pure"]) for g in GROUPS}
+    wd = (np.array([0]), np.array([5]), np.array([300.0]), np.array([300.0]))
+    failed = (np.array([0, 0]), np.array([3, 8]), np.array([500.0, 800.0]), np.array([False, True]))
+    add, strict = _a5_added(SimpleNamespace(H=H), pc_, grp, np.ones(H + 200), wd, failed, np.array([0]), width)
+    assert add["pure"][0] == pytest.approx(500) == strict["pure"][0]        # 300 + (800 - 300), less the 300
+    assert (strict["pure"] <= add["pure"] + 1e-12).all() and not add["levered"].any()
+    assert add["pure"][4] == pytest.approx(700) == strict["pure"][4]        # hour 3 is out of hour 4's window
+    assert add["pure"][5] == pytest.approx(800) == strict["pure"][5]        # after the 300: hour 8's 800 alone
+
+
 def test_the_5_minute_timing_counts_from_each_bar_on(settings):
     win, store, hidx = W.build(settings)
     build_panel(win, store, hidx)
