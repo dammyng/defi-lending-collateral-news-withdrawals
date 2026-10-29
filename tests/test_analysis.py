@@ -48,7 +48,7 @@ def _write(store, table, df, month_col=True):
                     store.partition(table, market=mk, month=mo), name=table.split("/")[1])
 
 
-def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False):
+def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False, few=()):
     """Two lending pools of Aave Core over the pilot window (and the week before, for the lags): S1 equal to the
     hours since the window's start, the outflow to that over 1,000 (kept out: over 4,000), utilisation 0.5.
     `listed`: the hours of the window before Core WETH has any row (a pool listed late); `gap`: the hours in which
@@ -60,14 +60,15 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     In every pool utilisation is above 99% in one hour, and its hourly change is split between borrowing and supply
     in a share that moves. The groups pure (with its variants without the bots' wallets, without contracts and without the debt
     floor, equal to it) and levered; Sky's savings rates as in the pilot (no SSR yet), the DSR raised on day 100;
-    Core WETH has fewer than 100 suppliers of its own; the outflow from each 5-minute bar of the hour (the k-th
+    `few`: the symbols of the pools with fewer than 100 suppliers of their own (none unless asked); the outflow from
+    each 5-minute bar of the hour (the k-th
     adds (12 - k) / 12 thousandths), and, when noisy, the hour's adverse bar (none in every fifth hour)."""
     spec = [(USDC, "USDC", "lending", START), (WETH, "WETH", "lending", START + pd.Timedelta(days=31))]
     if low:
         spec += [(WBTC, "WBTC", "low utilisation", START), (LINK, "LINK", "low utilisation", START)]
     pools = pd.DataFrame({"market": "aave_core", "reserve": [x[0] for x in spec], "symbol": [x[1] for x in spec],
                           "class": [x[2] for x in spec], "enters_utc": [x[3] for x in spec],
-                          "fewer_than_100_suppliers": [x[1] == "WETH" for x in spec]})
+                          "fewer_than_100_suppliers": [x[1] in few for x in spec]})
     _write(store, "derived/D6_pools.parquet", pools, month_col=False)
     hours = pd.date_range(START - pd.Timedelta(days=8), END - pd.Timedelta(hours=1), freq="h", tz="UTC")
     rows = []
@@ -530,7 +531,8 @@ def test_the_equivalence_test():
 
 
 def test_the_decision_rule_in_every_case():
-    """Every outcome of the design's table, and the three cases it leaves open as decided on 27 October 2026."""
+    """Every outcome of the design's table, the three cases it leaves open as decided on 27 October 2026, and H1-P's
+    part since 29 October 2026: its override is read, its equivalence reported with its band."""
     sesoi = 0.00174
     est = confirmatory.Estimate
     pre_ok, pre_bad = est("placebo", 0.0001, 0.001, 2.0), est("placebo", 0.005, 0.001, 2.0)
@@ -547,8 +549,9 @@ def test_the_decision_rule_in_every_case():
     assert outcome(big).outcome == "Support" and outcome(big).why == "every condition met"
     assert outcome(big, ri_p=0.2).outcome == "Inconclusive"                            # case 1
     assert "randomisation" in outcome(big, ri_p=0.2).why
-    assert outcome(big, eq=eq_wide).outcome == "Inconclusive"                          # case 2
-    assert "H1-P is not shown equivalent" in outcome(big, eq=eq_wide).why
+    assert outcome(big, eq=eq_wide).outcome == "Support"                               # equivalence: reported
+    assert not outcome(big, eq=eq_wide).conditions.loc[
+        "H1-P: the response's 90% interval lies inside the bound (every low-utilisation pool)", "holds"]
     assert outcome(small).outcome == "Support, below the smallest effect of interest"   # case 3
     assert outcome(small, ri_p=0.2).outcome == "Precise null"
     assert outcome(near_zero).outcome == "Precise null" and outcome(negative).outcome == "Precise null"
@@ -558,7 +561,11 @@ def test_the_decision_rule_in_every_case():
         assert outcome(beta, pre=pre_bad).outcome == "Not supported (override)"
     d = outcome(big)
     assert d.reading == confirmatory.READINGS["Support"] and len(d.conditions) == 6
-    assert d.conditions["holds"].iloc[:5].all() and not d.conditions["holds"].iloc[5]  # not below the SESOI
+    assert d.conditions["holds"].iloc[:4].all() and not d.conditions["holds"].iloc[4]  # not below the SESOI
+    assert list(d.conditions["read"]) == [True] * 5 + [False] and d.conditions["holds"].iloc[5]
+    assert np.isclose(eq_ok.band, 1.65 * 0.0005) and np.isclose(eq_pos.band, 0.004 + 1.65 * 0.001)
+    both = confirmatory.decide(big, 0.01, eq_ok, pre_ok, sesoi, eq_wide)
+    assert len(both.conditions) == 7 and not both.conditions["holds"].iloc[6] and both.outcome == "Support"
 
 
 def test_the_registered_test_runs_on_the_pilot_and_waits_for_g2(settings, store, monkeypatch):
@@ -578,6 +585,8 @@ def test_the_registered_test_runs_on_the_pilot_and_waits_for_g2(settings, store,
     assert confirmatory.summary(r).index[0] == "smallest effect of interest"
     assert r.placebo_lagged.name == "placebo, utilisation at t-25" and "placebo, utilisation at t-25: t" in (
         confirmatory.summary(r).index)
+    assert r.h1p_few is not None and np.isclose(r.h1p_few.value, r.h1p.value)     # no thin pool: the same
+    assert r.samples["pools left out for few suppliers"] == [] and "H1-P: narrowest band" in confirmatory.summary(r).index
     with pytest.raises(PermissionError, match="waits for gate G2"):
         confirmatory.run(settings, "confirmatory")
     monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
@@ -1010,8 +1019,10 @@ def test_the_robustness_checks_run_on_the_pilot_and_wait_for_g2(settings, store,
     assert np.isclose(t.loc["registered: the 24-hour outflow", "beta"],
                       estimation.fit(est).table.loc["s_u", "coefficient"])
     assert set(r["table"]["kind"]) == {"outcome", "shock", "sample", "group", "collateral left out"}
-    for alone in ("without the pools with fewer than 100 suppliers", "the stablecoin pools alone"):
-        assert np.isnan(t.loc[alone, "beta"]) and t.loc[alone, "left out"].startswith("not estimable")
+    assert np.isclose(t.loc["with the pools with fewer than 100 suppliers", "beta"],     # none here: the same
+                      t.loc["registered: the 24-hour outflow", "beta"]) and "without the USDS pools" not in t.index
+    alone = "the stablecoin pools alone"
+    assert np.isnan(t.loc[alone, "beta"]) and t.loc[alone, "left out"].startswith("not estimable")
     assert len(r["left out"]) == 3 and (r["table"]["kind"] == "collateral left out").sum() == 3   # WETH, USDC, stETH
     assert np.isfinite(t.loc["ETH's realised volatility in place of S1", "beta"])
     assert "s" in t.loc["ETH's realised volatility in place of S1", "left out"]                  # the hour's effect
@@ -1176,3 +1187,30 @@ def test_hours_of_cover_takes_the_median_day(settings, store):
     p = panel.load_panel(settings, window="pilot", pools="lending").set_index(["reserve", "hour_utc"])
     c = cover.set_index(["reserve", "hour_utc"])["hours_of_cover"]
     assert np.allclose(p["hours_of_cover"], c.reindex(p.index), equal_nan=True) and (p["hours_of_cover"] != 7.0).all()
+
+
+def test_the_primary_sample_leaves_out_the_thin_pools(settings, store):
+    """The pools with fewer than 100 non-intermediated suppliers before entry (29 October 2026): flagged in the panel,
+    left out of the sample unless `keep_few`, out of the power simulation's and the diagnostics' too; H1-P's override
+    runs on every low-utilisation pool, and its band is reported on the others where two or more are left."""
+    _world(store, low=True, noisy=True, few=("WETH", "LINK"))
+    blinding.draw(settings)
+    df = panel.load_panel(settings, window="pilot", pools="lending")
+    assert set(df.loc[df["few_suppliers"], "pool"]) == {"Core WETH"}
+    est, both = estimation.sample(df), estimation.sample(df, keep_few=True)
+    assert set(est["pool"]) == {"Core USDC"} and set(both["pool"]) == {"Core USDC", "Core WETH"}
+    assert est.attrs["pools_left_out_few_suppliers"] == ["Core WETH"]
+    assert len(both) == len(estimation.sample(df.drop(columns="few_suppliers")))    # no flag: every pool
+    sim = power._regressors(settings, "pilot", "lending", ["aave_core"])
+    assert set(sim["pool"]) == {"Core USDC"}
+    assert set(power._regressors(settings, "pilot", "lending", ["aave_core"], keep_few=True)["pool"]) == {
+        "Core USDC", "Core WETH"}
+    low = panel.load_panel(settings, window="pilot", pools="low utilisation")
+    eq, _ = confirmatory.h1p(estimation.sample(low, keep_few=True), 0.001)
+    assert eq.u_bar == pytest.approx(estimation.sample(low, keep_few=True)["u10"].mean())
+    with pytest.raises(ValueError):                                     # one pool left: nothing to estimate
+        confirmatory.h1p(estimation.sample(low), 0.001)
+    assert list(falsification.left_out(settings, "pilot", ["aave_core"]).index) == ["Core USDC", "all"]
+    assert list(falsification.left_out(settings, "pilot", ["aave_core"], keep_few=True).index) == [
+        "Core USDC", "Core WETH", "all"]
+    assert robustness.shock_variance(settings, "pilot", ["aave_core"], keep_few=True)["pools"] == 2

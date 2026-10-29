@@ -13,7 +13,10 @@ Two rules decided on 27 October 2026 (docs/decisions.md): the hours above 99% ut
 A5, as the design reads; `keep_full` keeps them, for the robustness check), and a regressor with no variation left
 once the fixed effects are out, such as a covariate constant within every pool-month or S2 in pools with almost no
 debt, is left out of the regression and named (`Fit.dropped`), rather than stopping the estimator with a singular
-matrix.
+matrix. A third, decided with the author on 29 October 2026: the pools that had fewer than 100 non-intermediated
+suppliers before they entered (D6_pools; the panel's `few_suppliers`) are left out of the primary sample, the
+design's robustness check made the rule (`keep_few` keeps them, for the robustness check, and for H1-P's
+override).
 """
 
 from __future__ import annotations
@@ -33,13 +36,16 @@ TOL = 1e-9                          # a regressor keeping less than this part of
 HOUR = pd.Timedelta(hours=1)
 
 
-def sample(df: pd.DataFrame, columns=EQ1, y: str | None = "y", keep_full: bool = False) -> pd.DataFrame:
+def sample(df: pd.DataFrame, columns=EQ1, y: str | None = "y", keep_full: bool = False,
+           keep_few: bool = False) -> pd.DataFrame:
     """The pool-hours the estimation keeps (notebook 03, section 1): every variable present, outside the excluded
     hours (A6), at utilisation of 99% or less (A5: in a full pool nobody can withdraw, so the outcome is capped;
-    decided on 27 October 2026; `keep_full` keeps them, for the robustness check), and after the pool entered the
-    sample (not applied in the pilot, where every pool is still being measured). The depeg exists only for
-    stablecoin pools and net issuance only for USDC and USDT: elsewhere they are set to 0, which with the
-    pool-month fixed effects is the same as leaving them out there."""
+    decided on 27 October 2026; `keep_full` keeps them, for the robustness check), after the pool entered the
+    sample (not applied in the pilot, where every pool is still being measured), and in pools that had 100 or more
+    non-intermediated suppliers before they entered (decided on 29 October 2026; `keep_few` keeps the others; a
+    frame without the panel's `few_suppliers` keeps every pool). The depeg exists only for stablecoin pools and net
+    issuance only for USDC and USDT: elsewhere they are set to 0, which with the pool-month fixed effects is the
+    same as leaving them out there."""
     d = df.copy()
     if "own_depeg" in columns:
         d["own_depeg"] = d["own_depeg"].where(d["stablecoin"].astype(bool), 0.0)
@@ -50,10 +56,14 @@ def sample(df: pd.DataFrame, columns=EQ1, y: str | None = "y", keep_full: bool =
     entered = ~d["before_entry"].astype(bool) | (d.attrs.get("window") == "pilot")
     utilisation = d["utilisation"] if "utilisation" in d else d["u10"] / 10
     full = (utilisation > FULL) & (not keep_full)
-    keep = d[need].notna().all(axis=1) & ~d["excluded"].astype(bool) & ~full & entered
+    few = (d["few_suppliers"].astype(bool) if "few_suppliers" in d else pd.Series(False, index=d.index)) & (
+        not keep_few)
+    keep = d[need].notna().all(axis=1) & ~d["excluded"].astype(bool) & ~full & entered & ~few
     out = d.loc[keep, ["pool", "hour_utc", "pool_month", *need]].reset_index(drop=True)
-    out.attrs = dict(df.attrs) | {"full_hours_left_out": int((full & d[need].notna().all(axis=1)
-                                                                  & ~d["excluded"].astype(bool) & entered).sum())}
+    out.attrs = dict(df.attrs) | {
+        "full_hours_left_out": int((full & d[need].notna().all(axis=1) & ~d["excluded"].astype(bool) & entered
+                                    & ~few).sum()),
+        "pools_left_out_few_suppliers": sorted(d.loc[few, "pool"].unique()) if "pool" in d else []}
     return out
 
 

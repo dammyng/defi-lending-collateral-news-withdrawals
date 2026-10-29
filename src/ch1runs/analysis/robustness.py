@@ -14,9 +14,10 @@ Shocks (the variant replaces S1, or S2, wherever it enters: its own term and its
 * S1 with the shares of seven days before (A1); S1 and S2 at the oracles' prices (the design's check); S1 and S2
   with each unpriced asset moved by its oracle (24 October, row 4); S2 into liquidation and underwater (25 October).
 Samples: the hours above 99% utilisation kept (A5); the wider exclusion, 24 hours after any configuration change
-(A6's rule until 28 October); without the pools with fewer than 100 non-intermediated suppliers before entry (25
-October); without the pool-hours whose uncovered loss passes 0.5% of supply (24 October, row 5); the stablecoin
-pools alone (A1); without the USDS pools (an open question before G2).
+(A6's rule until 28 October); with the pools that had fewer than 100 non-intermediated suppliers before entry, which
+the primary sample leaves out since 29 October (the check of 25 October turned round); without the pool-hours whose
+uncovered loss passes 0.5% of supply (24 October, row 5); the stablecoin pools alone (A1). The check without the
+USDS pools is gone: the primary sample leaves out both.
 Groups: the pure suppliers without the debt floor (`pure_strict`, 25 October), and without vaults and other
 contracts (`pure_direct`, 25 October; also falsification.py's).
 Three of their own:
@@ -52,10 +53,10 @@ NOT_RUN = {
 
 
 def fit_row(kind: str, check: str, df: pd.DataFrame, columns=estimation.EQ1, y: str = "y",
-            keep_full: bool = False, term: str = estimation.TARGET) -> dict:
+            keep_full: bool = False, term: str = estimation.TARGET, keep_few: bool = False) -> dict:
     """Equation (1) (or `columns`) on the pool-hours of `df` that the sample rule keeps: one row of the table. A
     sample with nothing left to estimate (one pool alone under the hour effects) gives an empty row that says so."""
-    est = estimation.sample(df, columns, y=y, keep_full=keep_full)
+    est = estimation.sample(df, columns, y=y, keep_full=keep_full, keep_few=keep_few)
     try:
         f = estimation.fit(est, columns, y=y)
     except (ValueError, IndexError, np.linalg.LinAlgError) as e:
@@ -123,18 +124,14 @@ def shocks(df: pd.DataFrame) -> list[dict]:
 
 def samples(settings, df: pd.DataFrame) -> list[dict]:
     """The sample checks."""
-    pl = data.pools(data.connect(settings))
-    few = set(pl.loc[pl["fewer_than_100_suppliers"].fillna(False).astype(bool), "pool"])
-    usds = set(pl.loc[pl["symbol"] == "USDS", "pool"])
     stable = df["stablecoin"].astype(bool)
     loss = df["uncovered_loss_share"].fillna(0.0) > 0.005
     return [
         fit_row("sample", "the hours above 99% utilisation kept", df, keep_full=True),
         fit_row("sample", "the wider exclusion: any configuration change", df.assign(excluded=df["excluded_wide"])),
-        fit_row("sample", "without the pools with fewer than 100 suppliers", df[~df["pool"].isin(few)]),
+        fit_row("sample", "with the pools with fewer than 100 suppliers", df, keep_few=True),
         fit_row("sample", "without uncovered loss above 0.5% of supply", df[~loss]),
         fit_row("sample", "the stablecoin pools alone", df[stable]),
-        fit_row("sample", "without the USDS pools", df[~df["pool"].isin(usds)]),
     ]
 
 
@@ -197,11 +194,13 @@ def eth_volatility(settings, window: str, markets: list[str], group: str = "pure
     return fit_row("shock", "ETH's realised volatility in place of S1", as_s1(p, "eth_vol"))
 
 
-def shock_variance(settings, window: str, markets: list[str]) -> dict:
-    """A1's numbers, from D6_shocks alone (the module's head)."""
+def shock_variance(settings, window: str, markets: list[str], keep_few: bool = False) -> dict:
+    """A1's numbers, from D6_shocks alone (the module's head), on the primary sample's lending pools (100 or more
+    non-intermediated suppliers before entry; `keep_few` for all)."""
     start, end = data.windows(settings)[window]
     pl = data.pools(data.connect(settings))
-    keys = pl[(pl["class"] == "lending") & pl["market"].isin(markets)][["market", "reserve", "pool"]]
+    few = pl["fewer_than_100_suppliers"].fillna(False).astype(bool) & (not keep_few)
+    keys = pl[(pl["class"] == "lending") & pl["market"].isin(markets) & ~few][["market", "reserve", "pool"]]
     sh = panel._read(settings, "derived/D6_shocks", ["s1"], start, end, keys).merge(keys, on=["market", "reserve"])
     sh = sh[sh["s1"].notna()].reset_index(drop=True)
     sh["pool_month"] = sh["pool"] + " " + sh["hour_utc"].dt.strftime("%Y-%m")

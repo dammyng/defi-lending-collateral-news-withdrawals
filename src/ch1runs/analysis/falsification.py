@@ -236,13 +236,15 @@ def groups(settings, window: str, markets: list[str], outcome: str | None = None
     return pd.DataFrame.from_dict(rows, orient="index")
 
 
-def left_out(settings, window: str, markets: list[str]) -> pd.DataFrame:
-    """What each narrower group leaves out of the pure suppliers in each lending pool of `markets`: the share of
-    their balance, in dollars added over the window's hours, held by the wallets linked to the bots and by vaults
-    and other contracts (D6_state alone: no outcome, no shock), with the pools together in the last row."""
+def left_out(settings, window: str, markets: list[str], keep_few: bool = False) -> pd.DataFrame:
+    """What each narrower group leaves out of the pure suppliers in each lending pool of `markets` that the primary
+    sample keeps (100 or more non-intermediated suppliers before entry; `keep_few` for all): the share of their
+    balance, in dollars added over the window's hours, held by the wallets linked to the bots and by vaults and
+    other contracts (D6_state alone: no outcome, no shock), with the pools together in the last row."""
     start, end = data.windows(settings)[window]
     pl = data.pools(data.connect(settings))
-    keys = pl[(pl["class"] == "lending") & pl["market"].isin(markets)][["market", "reserve", "pool"]]
+    few = pl["fewer_than_100_suppliers"].fillna(False).astype(bool) & (not keep_few)
+    keys = pl[(pl["class"] == "lending") & pl["market"].isin(markets) & ~few][["market", "reserve", "pool"]]
     cols = ["pure_balance", "pure_no_bots_balance", "pure_direct_balance"]
     st = panel._read(settings, "derived/D6_state", ["price_usd", *cols], start, end, keys).merge(
         keys, on=["market", "reserve"])

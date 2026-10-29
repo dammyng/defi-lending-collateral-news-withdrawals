@@ -3,6 +3,33 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.22.0, 29 Oct 2026
+
+The primary sample and H1-P's part in the decision, settled with the author before G2 from supplier counts and a
+simulation that reads no outcome (docs/decisions.md, 29 October 2026).
+
+- The primary sample: Aave v3's lending pools with 100 or more non-intermediated suppliers before entry, Core DAI,
+  USDC, USDT and WETH and Prime WETH (`estimation.sample`; the panel's `few_suppliers`, from D6_pools). `keep_few`
+  keeps the others, for the robustness check (β with every lending pool) and for H1-P. Power at the smallest
+  effect of interest is 94% and the minimum detectable effect 0.78 times it (63% and 1.21 times with three times
+  the noise in the worst 1% of hours), against 100% and 0.15 times with the three thin pools, two of which would
+  carry 67% of β's precision.
+- H1-P counts through its override alone, on every low-utilisation pool. Its equivalence is reported with the
+  narrowest band its 90% interval shows (`Equivalence.band`), on all of them and on the three with 100 or more
+  suppliers (`Result.h1p_few`), and `decide` marks the conditions it reads (`read`). With no response,
+  equivalence at ±0.00173 would be shown 78% of the time on all eleven pools and 1% on the three; the override
+  catches a response of that size 82% of the time, with false alarms 1.6% of the time.
+- The robustness set's sample row is β with the pools of few suppliers, and the row without the USDS pools goes.
+  A1's diagnostics (`robustness.shock_variance`, `variants.heavy_collateral`), the narrower groups' shares
+  (`falsification.left_out`) and the power simulation (`power.Simulation(keep_few=...)`) follow the primary sample.
+- The design: its sample, H1-P's part, hours of cover, and the reason for fixed-b critical values (β's precision
+  over about 150 effective days, not a few hundred), with three rows in its deviations log. Notebooks 04 (sections
+  2, 3, 6, 7, 12, 19, 20 and 22, and the notes), 03 (part 4: the primary sample, with the thin pools beside it in
+  section 20), 02 (the flag and its count) and 01 (its notes on the thin pools). Docs: decisions.md (three rows;
+  the open questions on H1-P's power, the primary sample and the bandwidth answered), the data dictionary,
+  pipeline.md, the notebooks' README and the README. Tests: the sample rule and the pools of the simulation and the
+  diagnostics; H1-P on every pool, with its band on the others. 341 tests.
+
 ## 0.21.0, 29 Oct 2026
 
 Three choices for the registered analysis, settled with the author before G2, and the design's reason for fixed-b

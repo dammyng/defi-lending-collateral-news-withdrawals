@@ -20,8 +20,9 @@ Exclusions and flags: `excluded` marks the hours from the start of a freeze, a p
 supply or borrow cap to 24 hours after it ends (assumption A6 as the design writes it, decided on 28 October 2026:
 `cap_change`, from R04's SupplyCapChanged and BorrowCapChanged); `excluded_wide`, the rule before it and now its
 robustness check, marks the same around any change to the pool's configuration that R18 records (D6_state's
-`governance_action`). `u_above_99` (A5) and `before_entry` (the hours before the pool enters the sample, D6_pools)
-are flags for the analysis to use, not drops.
+`governance_action`). `u_above_99` (A5), `before_entry` (the hours before the pool enters the sample, D6_pools)
+and `few_suppliers` (the pool had fewer than 100 non-intermediated suppliers before it entered, D6_pools: left out
+of the primary sample, decided with the author on 29 October 2026) are flags for the analysis to use, not drops.
 
 The moderator `hours_of_cover` is the definition decided with the author on 29 October 2026 (`hours_of_cover`
 below): spare cash over the median of the pool's daily withdrawals in the 90 whole days before, divided by 24. It
@@ -317,7 +318,8 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
         pick = pick[pick["market"].isin(markets)]
     if pick.empty:
         raise ValueError(f"no pool matches {pools!r}" + (f" in {markets}" if markets else ""))
-    keys = pick[["market", "reserve", "symbol", "pool", "class", "enters_utc"]].reset_index(drop=True)
+    keys = pick[["market", "reserve", "symbol", "pool", "class", "enters_utc",
+                 "fewer_than_100_suppliers"]].reset_index(drop=True)
     # the pool's state at each hour's start, and the group's outflows after it (the week before, for the lags)
     state = _read(settings, "derived/D6_state", ["symbol", *STATE], start, end, keys)
     state = state.drop(columns="hours_of_cover").merge(hours_of_cover(settings, start, end, keys),
@@ -353,7 +355,9 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
                                                .itertuples(index=False)})
         df = df.merge(sh, on=["market", "reserve", "hour_utc"], how="left")
     # the variables of equation (1)
-    df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc"]], on=["market", "reserve"], how="left")
+    df = df.merge(keys[["market", "reserve", "pool", "class", "enters_utc", "fewer_than_100_suppliers"]],
+                  on=["market", "reserve"], how="left")
+    df["few_suppliers"] = df.pop("fewer_than_100_suppliers").fillna(False).astype(bool)
     df = df.sort_values(["pool", "hour_utc"]).reset_index(drop=True)
     df["y"] = df[outcome or f"outflow_{horizon}h"]
     if from_bar:                                                    # the bar moved with the shocks, the outcome not

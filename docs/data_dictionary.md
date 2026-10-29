@@ -1548,7 +1548,7 @@ pilot for pools listed before it began, else in the first 90 days after listing.
 | `listed_utc`, `measure_from_utc`, `measure_to_utc`, `enters_utc` | timestamp[s, UTC] | Listing, the measurement window, and when it enters (the window's end, not before the confirmatory window) |
 | `hours_measured`, `borrowing_on_share`, `mean_supply_usd`, `median_utilisation`, `p90_utilisation` | int64, float64 | What the window shows; borrowing counts as on in an hour where the flag is on and the borrow cap, if any, allows $1m or more of borrowing (0.8.1) |
 | `non_intermediated_suppliers_median` | float64 | The median of `pure_direct_count` in the window |
-| `fewer_than_100_suppliers` | bool | That median is below 100: left out by the robustness check of 25 October (0.8.1) |
+| `fewer_than_100_suppliers` | bool | That median is below 100: left out of the primary sample since 29 October 2026 (`analysis.estimation.sample`, the analysis panel's `few_suppliers`), kept by the robustness check and by H1-P's override (0.8.1; 0.22.0) |
 | `class` | string | `lending` (borrowing on, mean supply $50m or more, median utilisation 50% or more), `low utilisation` (the same supply, 90th-percentile utilisation below 30%), `design placebo` (SparkLend DAI and USDS, used only with 200 non-intermediated suppliers or more; `design placebo (too thin)` otherwise), `neither`, `not measured` |
 | `design_names` | string | What the design's sample table names the pool, for comparison |
 

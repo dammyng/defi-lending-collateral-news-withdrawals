@@ -25,6 +25,9 @@ v3's lending pools join the primary sample at G2). Decided on 27 October 2026 (d
   with no variation once the fixed effects are out are left out, as in estimation.fit; and the pools the pilot
   lacked take the noise of a pilot pool of their kind (BTC, staked ETH), or of any pilot pool if it has none of
   theirs (`any_kind`). The two one-sided tests' power is `equivalence_power`.
+* The sample follows the registered rule (`estimation.sample`), the pools with fewer than 100 non-intermediated
+  suppliers before entry left out since 29 October 2026; `keep_few=True` keeps them (the robustness check, and
+  H1-P's override, which runs on every low-utilisation pool).
 """
 
 from __future__ import annotations
@@ -78,7 +81,7 @@ def noise_matrix(pools: pd.Series, hours: pd.Series, residuals, seed: int = 2026
     return m
 
 
-def _regressors(settings, window: str, pools, markets) -> pd.DataFrame:
+def _regressors(settings, window: str, pools, markets, keep_few: bool = False) -> pd.DataFrame:
     """Private: equation (1)'s terms that are not outcomes, at their realised alignment, for the pool-hours kept
     (the module's head). Reads D6_state and D6_shocks only."""
     start, end = data.windows(settings)[window]
@@ -88,7 +91,7 @@ def _regressors(settings, window: str, pools, markets) -> pd.DataFrame:
         pick = pick[pick["market"].isin(markets)]
     if pick.empty:
         raise ValueError(f"no pool matches {pools!r}" + (f" in {markets}" if markets else ""))
-    keys = pick[["market", "reserve", "pool", "enters_utc"]].reset_index(drop=True)
+    keys = pick[["market", "reserve", "pool", "enters_utc", "fewer_than_100_suppliers"]].reset_index(drop=True)
     on = ["market", "reserve", "hour_utc"]
     df = (panel._read(settings, "derived/D6_state", STATE_COLUMNS, start, end, keys)
           .merge(panel._read(settings, "derived/D6_shocks", SHOCK_COLUMNS, start, end, keys), on=on, how="left")
@@ -99,8 +102,9 @@ def _regressors(settings, window: str, pools, markets) -> pd.DataFrame:
     df["pool_month"] = df["pool"] + " " + df["hour_utc"].dt.strftime("%Y-%m")
     panel.exclusions(df, panel.cap_changes(settings, start, end, keys))           # A6, as the panel's
     df["before_entry"] = df["hour_utc"] < pd.to_datetime(df["enters_utc"], utc=True)
+    df["few_suppliers"] = df.pop("fewer_than_100_suppliers").fillna(False).astype(bool)
     df.attrs.update({"window": window, "start": start, "end": end})
-    return estimation.sample(df, REGRESSORS, y=None)
+    return estimation.sample(df, REGRESSORS, y=None, keep_few=keep_few)
 
 
 class Simulation:
@@ -108,8 +112,8 @@ class Simulation:
     draws noise as often as asked (`draws`); the regressors stay inside."""
 
     def __init__(self, settings, *, window: str = "confirmatory", pools="lending", markets=AAVE_V3,
-                 bandwidth: int = estimation.BANDWIDTH, contrast: dict | str | None = None):
-        self._prepare(_regressors(settings, window, pools, markets), bandwidth, contrast)
+                 bandwidth: int = estimation.BANDWIDTH, contrast: dict | str | None = None, keep_few: bool = False):
+        self._prepare(_regressors(settings, window, pools, markets, keep_few), bandwidth, contrast)
 
     def _prepare(self, est: pd.DataFrame, bandwidth: int, contrast: dict | str | None = None) -> None:
         """`contrast`: the combination of the coefficients to follow, as weights by regressor; None for beta alone,

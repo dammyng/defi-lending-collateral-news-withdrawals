@@ -3,10 +3,11 @@ to the shocks before the blinding moves them (`panel.load_panel(..., leave_out=.
 outcome, and never set beside the blinded panel's own columns, which would show the shift.
 
 * S1 without an asset (A1's "leave one collateral out"; decided with the author on 28 October 2026: each collateral
-  that backs at least 10% of some lending pool's debt on average over the window, one at a time). S1 is recomputed
-  by shocks.py's own code with that asset's share of the pool's debt set to 0, so that the debt it backs moves with
-  no price, as debt backed by nothing does. Where S1 is defined, so is S1 without any one asset (leaving an asset
-  out can only lower the unpriced share), so the variant has no gap of its own.
+  that backs at least 10% of some lending pool's debt on average over the window, one at a time; the pools those of
+  the primary sample since 29 October). S1 is recomputed by shocks.py's own code with that asset's share of the
+  pool's debt set to 0, so that the debt it backs moves with no price, as debt backed by nothing does. Where S1 is
+  defined, so is S1 without any one asset (leaving an asset out can only lower the unpriced share), so the variant
+  has no gap of its own.
 * ETH's realised volatility (the check the design keeps from its first version; decided on 28 October 2026: in
   place of S1 wherever S1 enters): 100 x the square root of the sum of ETH's squared 5-minute log returns in the
   hour (D5_five_minute, along ETH's path in D5), in per cent, the same for every pool; empty in an hour without any
@@ -40,13 +41,16 @@ def symbols(settings) -> dict[str, str]:
     return dict(zip(names["reserve"].str.lower(), names["symbol"], strict=True))
 
 
-def heavy_collateral(settings, window: str, markets: list[str], floor: float = HEAVY) -> pd.DataFrame:
+def heavy_collateral(settings, window: str, markets: list[str], floor: float = HEAVY,
+                     keep_few: bool = False) -> pd.DataFrame:
     """The collateral that backs at least `floor` of some lending pool's debt on average over the window's days (D4;
-    a day on which it backs none of the pool's debt counts as 0): one row per asset, with its symbol, the largest
-    such average and the pool it backs, largest first. No outcome and no shock is read."""
+    a day on which it backs none of the pool's debt counts as 0), the pools those of the primary sample (100 or
+    more non-intermediated suppliers before entry; `keep_few` for all): one row per asset, with its symbol, the
+    largest such average and the pool it backs, largest first. No outcome and no shock is read."""
     start, end = data.windows(settings)[window]
     pl = data.pools(data.connect(settings))
-    keys = pl[(pl["class"] == "lending") & pl["market"].isin(markets)][["market", "reserve", "pool"]]
+    few = pl["fewer_than_100_suppliers"].fillna(False).astype(bool) & (not keep_few)
+    keys = pl[(pl["class"] == "lending") & pl["market"].isin(markets) & ~few][["market", "reserve", "pool"]]
     con = duckdb.connect()
     con.execute("SET TimeZone = 'UTC'")
     con.register("keys", keys)

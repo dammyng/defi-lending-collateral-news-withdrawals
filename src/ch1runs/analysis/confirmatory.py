@@ -1,16 +1,22 @@
 """Equation (1)'s registered test (chunk 11; Experimental design v2, "Hypotheses" and "Inference, power and decision
 rules"): H1's estimate and interval, H1-P's test of equivalence, the pre-shock placebo and the decision rule, with
-the three cases the design's table leaves open decided with the author on 27 October 2026 (docs/decisions.md).
+the three cases the design's table leaves open decided with the author on 27 October 2026, and the primary sample
+and H1-P's part in the rule decided with the author on 29 October 2026 (docs/decisions.md).
 Notebook 04 runs it; randomisation inference's p comes from randomisation.py. To be registered at G2 with
 estimation.py and randomisation.py.
 
-* H1: beta, the coefficient on S1 x U in equation (1) on Aave v3's lending pools, with its Driscoll-Kraay standard
-  error (48 hours) and the fixed-b critical value c of its sample; its 95% interval is beta +/- c x se.
+* H1: beta, the coefficient on S1 x U in equation (1) on Aave v3's lending pools with 100 or more
+  non-intermediated suppliers before they entered (`estimation.sample`; all of them is the robustness check), with
+  its Driscoll-Kraay standard error (48 hours) and the fixed-b critical value c of its sample; its 95% interval is
+  beta +/- c x se.
 * H1-P: equation (1) on the low-utilisation pools, and their response to a 1% adverse move at their mean
-  utilisation, phi + beta x U-bar, with its standard error from the coefficients' covariance. Equivalent to zero
-  when both one-sided tests reject at 5% against a bound of the smallest effect of interest, read as a response
-  to a 1% move: that is, when its 90% interval lies inside +/- the bound. Significantly positive, the design's
-  override, when its 95% interval lies above zero.
+  utilisation, phi + beta x U-bar, with its standard error from the coefficients' covariance. Significantly
+  positive, the design's override, when its 95% interval lies above zero, on every low-utilisation pool: there a
+  thin pool can only count against H1. Equivalent to zero when both one-sided tests reject at 5% against a bound
+  of the smallest effect of interest, read as a response to a 1% move, that is, when its 90% interval lies inside
+  +/- the bound; since 29 October 2026 that is reported, with the narrowest band it shows (`Equivalence.band`), on
+  every low-utilisation pool and on those with 100 or more suppliers, and no longer decides Support: on the three
+  well-populated pools it would be shown 1% of the time even with no response.
 * The pre-shock placebo (assumption A3): equation (1) with its outcome-based terms taken 25 hours earlier, so that
   the outcome is the outflow over the 24 hours before t (hours t-24 to t-1) and the lagged outflows and the
   balance are those before it; the shock terms stay at t, S1's own 24-hour sum among them. Significant when beta's
@@ -20,10 +26,9 @@ estimation.py and randomisation.py.
 * The decision, in this order (the design's table, and the cases it leaves open as decided):
   1. Not supported (override): H1-P's response significantly positive, or the placebo significant.
   2. Beta's 95% interval below the smallest effect of interest: "Support, below the smallest effect of interest" if
-     it also lies above zero, randomisation's p is below 0.05 and H1-P is equivalent to zero; otherwise "Precise
-     null".
+     it also lies above zero and randomisation's p is below 0.05; otherwise "Precise null".
   3. Beta's interval above zero (and reaching the smallest effect of interest): "Support" if randomisation's p is
-     below 0.05 and H1-P is equivalent to zero; otherwise "Inconclusive", naming what failed.
+     below 0.05; otherwise "Inconclusive", naming what failed.
   4. Otherwise, the interval holding both zero and the smallest effect of interest: "Inconclusive".
 * The smallest effect of interest: 10% of the mean 24-hour outflow in the pilot's estimation sample (Aave Core's
   lending pools, pure suppliers), per 1% adverse move, per 10 points of utilisation ("the mean is read from the
@@ -142,6 +147,12 @@ class Equivalence:
     def positive(self) -> bool:
         return self.value - self.cv95 * self.se > 0
 
+    @property
+    def band(self) -> float:
+        """The narrowest band the two one-sided tests show the response inside: the 90% interval's farther end
+        from zero (equivalence at any bound wider than this; the counterpart of a p-value)."""
+        return max(-self.lower90, self.upper90)
+
 
 def h1(est: pd.DataFrame, bandwidth: int = estimation.BANDWIDTH) -> tuple[Estimate, estimation.Fit]:
     """Beta in equation (1) on the pool-hours kept (`estimation.sample`), with the fit."""
@@ -218,25 +229,32 @@ class Decision:
     conditions: pd.DataFrame
 
 
-def decide(beta: Estimate, ri_p: float, eq: Equivalence, pre: Estimate, sesoi_value: float) -> Decision:
-    """The design's decision rule (the module's head)."""
+def decide(beta: Estimate, ri_p: float, eq: Equivalence, pre: Estimate, sesoi_value: float,
+           eq_few: Equivalence | None = None) -> Decision:
+    """The design's decision rule (the module's head): `eq` is H1-P on every low-utilisation pool, whose override
+    the rule reads; its equivalence, and `eq_few`'s on the pools with 100 or more suppliers, are reported in the
+    conditions (`read` False), not read."""
     rows = [
-        ("beta's 95% interval lies above zero", f"{beta.lower:.5f} to {beta.upper:.5f}", beta.lower > 0),
-        ("randomisation's p is below 0.05", f"{ri_p:.3f}", ri_p < LEVEL),
-        ("H1-P: the response's 90% interval lies inside the bound",
-         f"{eq.lower90:.5f} to {eq.upper90:.5f}, bound +/-{eq.bound:.5f}", eq.equivalent),
+        ("beta's 95% interval lies above zero", f"{beta.lower:.5f} to {beta.upper:.5f}", beta.lower > 0, True),
+        ("randomisation's p is below 0.05", f"{ri_p:.3f}", ri_p < LEVEL, True),
         ("H1-P: the response is not significantly positive",
-         f"{eq.value:.5f} - {eq.cv95:.3f} x {eq.se:.5f} = {eq.value - eq.cv95 * eq.se:.5f}", not eq.positive),
+         f"{eq.value:.5f} - {eq.cv95:.3f} x {eq.se:.5f} = {eq.value - eq.cv95 * eq.se:.5f}", not eq.positive, True),
         ("the pre-shock placebo is not significant at 5%", f"t = {pre.t:.2f}, critical value {pre.cv:.3f}",
-         not pre.significant),
+         not pre.significant, True),
         ("beta's 95% interval lies below the smallest effect of interest",
-         f"upper end {beta.upper:.5f}, smallest effect {sesoi_value:.5f}", beta.upper < sesoi_value),
+         f"upper end {beta.upper:.5f}, smallest effect {sesoi_value:.5f}", beta.upper < sesoi_value, True),
+        ("H1-P: the response's 90% interval lies inside the bound (every low-utilisation pool)",
+         f"{eq.lower90:.5f} to {eq.upper90:.5f}, bound +/-{eq.bound:.5f}; narrowest band +/-{eq.band:.5f}",
+         eq.equivalent, False),
     ]
-    table = pd.DataFrame(rows, columns=["condition", "value", "holds"]).set_index("condition")
+    if eq_few is not None:
+        rows.append(("H1-P: the same, the pools with 100 or more suppliers",
+                     f"{eq_few.lower90:.5f} to {eq_few.upper90:.5f}; narrowest band +/-{eq_few.band:.5f}",
+                     eq_few.equivalent, False))
+    table = pd.DataFrame(rows, columns=["condition", "value", "holds", "read"]).set_index("condition")
     override = [r for r, ok in (("H1-P's response is significantly positive", eq.positive),
                                 ("the pre-shock placebo is significant", pre.significant)) if ok]
-    failed = [r for r, ok in (("randomisation's p is not below 0.05", ri_p < LEVEL),
-                              ("H1-P is not shown equivalent to zero", eq.equivalent)) if not ok]
+    failed = [r for r, ok in (("randomisation's p is not below 0.05", ri_p < LEVEL),) if not ok]
     if override:
         outcome, why = "Not supported (override)", "; ".join(override)
     elif beta.upper < sesoi_value:
@@ -267,6 +285,7 @@ class Result:
     decision: Decision
     samples: dict
     placebo_lagged: Estimate | None = None      # utilisation at t-25: reported, not read by the decision
+    h1p_few: Equivalence | None = None          # H1-P on the pools with 100 or more suppliers: reported
 
 
 def run(settings, window: str = "pilot", group: str = "pure", outcome: str | None = None) -> Result:
@@ -279,15 +298,20 @@ def run(settings, window: str = "pilot", group: str = "pure", outcome: str | Non
     value = sesoi(settings, outcome)
     est = estimation.sample(lending)
     beta, f = h1(est)
-    est_low = estimation.sample(low)
+    est_low = estimation.sample(low, keep_few=True)          # the override: every low-utilisation pool
     eq, f_low = h1p(est_low, value)
+    try:                                                       # reported: the pools with 100 or more suppliers
+        eq_few, _ = h1p(estimation.sample(low), value)
+    except (ValueError, IndexError):                          # fewer than two such pools: nothing to report
+        eq_few = None
     pre, _ = placebo(lending)
     pre_lagged, _ = placebo(lending, utilisation="t-25")
     ri_p, null = randomisation_p(settings, lending)
-    decision = decide(beta, ri_p, eq, pre, value)
+    decision = decide(beta, ri_p, eq, pre, value, eq_few)
     samples = {"lending": len(est), "low utilisation": len(est_low),
-               "hours above 99% left out": est.attrs.get("full_hours_left_out", 0)}
-    return Result(window, value, beta, f, eq, f_low, pre, ri_p, null, decision, samples, pre_lagged)
+               "hours above 99% left out": est.attrs.get("full_hours_left_out", 0),
+               "pools left out for few suppliers": est.attrs.get("pools_left_out_few_suppliers", [])}
+    return Result(window, value, beta, f, eq, f_low, pre, ri_p, null, decision, samples, pre_lagged, eq_few)
 
 
 def summary(r: Result) -> pd.DataFrame:
@@ -299,8 +323,11 @@ def summary(r: Result) -> pd.DataFrame:
         "randomisation p": r.ri_p,
         "H1-P: response at the mean utilisation": r.h1p.value, "H1-P: its standard error": r.h1p.se,
         "H1-P: 90% interval, lower": r.h1p.lower90, "H1-P: 90% interval, upper": r.h1p.upper90,
+        "H1-P: narrowest band": r.h1p.band,
         "placebo: beta": r.placebo.value, "placebo: t": r.placebo.t,
     }
+    if r.h1p_few is not None:
+        rows["H1-P, 100 or more suppliers: narrowest band"] = r.h1p_few.band
     if r.placebo_lagged is not None:
         rows.update({"placebo, utilisation at t-25: beta": r.placebo_lagged.value,
                      "placebo, utilisation at t-25: t": r.placebo_lagged.t})

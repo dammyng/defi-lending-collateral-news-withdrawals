@@ -6,8 +6,8 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.21.0 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
-the code passes 340 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
+**Status, version 0.22.0 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+the code passes 341 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
 January 2023; chunk 4, R13 and the Compound v3 ledger from August 2022) and pass their checks, the hand audit
@@ -49,7 +49,10 @@ of collateral elsewhere, `elsewhere`), reported beside the decision. 0.20.0 adds
 (`inference`) and the robustness set (`robustness`, with the shock variants of `variants`), and makes A6 the
 design's rule as written, the wider exclusion a robustness check. 0.21.0 settles three choices before G2: the hours
 of cover over days, the two-way check's larger error, and a second pre-shock placebo, with utilisation 25 hours
-earlier, beside the first. The rest of chunk 11 and chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md).
+earlier, beside the first. 0.22.0 makes Aave v3's lending pools with 100 or more suppliers of their own the
+primary sample, every lending pool the robustness check, and lets H1-P count through its override alone, its
+equivalence reported with the narrowest band it shows. The rest of chunk 11 and chunk 12 are planned in
+[docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -63,7 +66,7 @@ earlier, beside the first. The rest of chunk 11 and chunk 12 are planned in [doc
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
-| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.21.0): exploration, the blinding, the blinded panel, the pilot regression and power, and notebook 04 rehearsed on the pilot (parts 1 to 3) |
+| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.22.0): exploration, the blinding, the blinded panel, the pilot regression and power, and notebook 04 rehearsed on the pilot (parts 1 to 3) |
 | 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
 
 ## Contents
@@ -85,7 +88,7 @@ On macOS or Linux, from this folder:
 
 ```bash
 make setup        # Python 3.11 virtual environment in .venv with the pinned packages
-make test         # 340 offline tests, a few minutes, no network (the analysis's 47 skip without its packages)
+make test         # 341 offline tests, a few minutes, no network (the analysis's 48 skip without its packages)
 cp .env.example .env
 #   then edit .env: ETH_RPC_URL (an archive endpoint) and CH1RUNS_DATA_DIR (outside iCloud)
 make smoke        # fifteen probes: are the endpoint and the exchanges good enough for chunks 1 to 5?
