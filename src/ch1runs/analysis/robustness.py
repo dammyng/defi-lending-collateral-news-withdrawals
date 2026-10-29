@@ -42,7 +42,8 @@ from ch1runs.analysis import confirmatory, data, estimation, panel, variants
 
 COLS = ["kind", "check", "beta", "se", "t", "lower", "upper", "significant", "pool-hours", "left out"]
 NOT_RUN = {
-    "failed withdrawals through routers (A5)": "R14's scan of BigQuery's traces (failed.py) waits for its dry run",
+    "failed withdrawals through routers (A5)": "R14's scan of BigQuery's traces (failed.py) is priced by its dry run "
+    "(29 October 2026) and waits for its run; the check that reads it is written after",
     "Morpho Blue debt among the pure suppliers (A4)": "R19, optional, was not collected",
     "debt over 30 days rather than 24 hours (A4)": "not among D6's groups",
     "the paused pools left out of the whole episode (24 October)": "only Compound v3 paused withdrawals: run with "

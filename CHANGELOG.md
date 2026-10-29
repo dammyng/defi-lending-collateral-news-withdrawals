@@ -3,6 +3,19 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.23.1, 29 Oct 2026
+
+R14's dry run, run by the author: 31 months, 5,866 GiB, $35.80 at the list price before the free TiB a month (6,443
+GiB, $39.33, with the revert data), the columns read named as expected (`action.from_address`, `action.to_address`,
+`action.input`, `result.output`).
+
+- `config/study.yaml`: `bigquery.max_gib_per_query` from 200 to 400 GiB, as R14's months from September 2025 on scan
+  203 to 328 GiB (359 with the revert data); the limit on a command stays at $40, and each job's at its estimate
+  plus 10%. The guards' tests read the limit from the config.
+- The texts that said R14 waits for its dry run (`robustness.NOT_RUN`; notebook 04, section 24 and Next) say it is
+  priced and waits for its run; the README, pipeline.md and decisions.md (R14's row and its open question) carry its
+  figures. 355 tests.
+
 ## 0.23.0, 29 Oct 2026
 
 Notebook 04's part 4, the secondary horizons and the replications, and R14's scan of BigQuery's traces for the

@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.23.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.23.1): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -555,7 +555,7 @@ list of contracts) or with `--requery`.
 the calldata (`input`, read for the selector) is the largest. The whole window is estimated at 2 to 4 TiB,
 about $10 to $25 at the October 2026 list price of $6.25 per TiB (the first TiB each month free). Three
 guards (`bq.py`): every query is dry-run first, free, and is not run if the estimate exceeds
-`max_gib_per_query` (200 GiB); a command adds up its months' estimates before running any and stops above
+`max_gib_per_query` (400 GiB); a command adds up its months' estimates before running any and stops above
 `max_usd_per_command` ($40; `--max-usd` overrides it); and each job is sent with `maximum_bytes_billed` at
 its estimate plus 10% (and at least 100 MB more, for BigQuery's minimum of 10 MB a table; never above
 `max_gib_per_query`), so BigQuery fails it rather than bill more. Every job is appended to
@@ -1479,12 +1479,14 @@ the transaction's sender and target (`transactions`, `receipts`), in the months 
 low-utilisation pool passed 95% utilisation (31 of 36: the design's rule saves little). The names it reads in
 `traces` come from the table's metadata (free), and the revert data, which names each error, only with
 `--revert-data`. Tested on a fake BigQuery and its SQL on DuckDB; `ch1runs failed-withdrawals --dry-run` prices
-each month before anything is billed.
+each month before anything is billed. Its months from September 2025 on scan 203 to 328 GiB each (359 with the
+revert data), so `max_gib_per_query` is 400 GiB since 29 October (200 before).
 
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above). To come: R14's scan, after its dry run (`ch1runs
-  failed-withdrawals --dry-run`); the code and the pilot-based numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification
+* **11. Confirmatory analysis.** Begun (above). To come: R14's scan (its dry run of 29 October: 31 months, 5,866
+  GiB, $35.80 at the list price; 6,443 GiB, $39.33, with the revert data) and the check that reads it; the code
+  and the pilot-based numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification
   tests, checks and robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
@@ -1493,7 +1495,7 @@ each month before anything is billed.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.23.0)
+## Module map (version 0.23.1)
 
 | Module | Role |
 | --- | --- |

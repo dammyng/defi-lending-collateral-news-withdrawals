@@ -64,7 +64,8 @@ bigquery:
   # On-demand list price per TiB scanned (cloud.google.com/bigquery/pricing, opened 16 Oct 2026); the first
   # TiB each month is free. Used only for the estimates printed before anything runs.
   price_usd_per_tib: 6.25
-  # A query whose dry run (free) estimates more than this is not run, and no job may bill more.
-  max_gib_per_query: 200
+  # A query whose dry run (free) estimates more than this is not run, and no job may bill more. 400 since 29 Oct
+  # 2026 (200 before): R14's months of traces from September 2025 on scan 203 to 328 GiB (359 with revert data).
+  max_gib_per_query: 400
   # A command whose queries add up to more than this stops before running any (`--max-usd` overrides it).
   max_usd_per_command: 40

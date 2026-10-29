@@ -505,15 +505,16 @@ def test_saved_jobs_that_cannot_serve(settings, store, caplog):
 
 def test_budget_stops_before_anything_runs(settings, store):
     s, client, chain, hidx, registry, comets, _w = build_world(settings, store)
+    cap = s.bigquery.max_gib_per_query
     with pytest.raises(SystemExit, match=r"above bigquery\.max_gib_per_query"):
-        run(s, store, FakeBigQuery(chain, estimate=300 * GIB), client, hidx, registry, comets)
+        run(s, store, FakeBigQuery(chain, estimate=int((cap + 1) * GIB)), client, hidx, registry, comets)
     bq = FakeBigQuery(chain, estimate=150 * GIB)
     with pytest.raises(SystemExit, match=r"about \$1.83 .* above the limit of \$1.00"):
         run(s, store, bq, client, hidx, registry, comets, max_usd=1.0)
     assert not bq.runs and not store.files(SOURCE)
     budget = Budget(s.bigquery, s.reports_dir, "test")
     assert budget.cap(GIB) == int(1.1 * GIB) and budget.cap(10) == 10 + 100_000_000
-    assert budget.cap(199 * GIB) == 200 * GIB
+    assert budget.cap(int((cap - 1) * GIB)) == int(cap * GIB)      # never above the limit per query
 
 
 def test_stored_logs_must_be_current(settings, store):
@@ -629,7 +630,7 @@ def test_bigquery_config(tmp_path, monkeypatch):
     monkeypatch.setenv("GOOGLE_CLOUD_PROJECT", "my-project")
     s = load_settings(tmp_path / "config", root=tmp_path)
     assert s.bigquery.project == "my-project" and s.bigquery.location == "US"
-    assert s.bigquery.max_gib_per_query == 200 and s.bigquery.price_usd_per_tib == 6.25
+    assert s.bigquery.max_gib_per_query == 400 and s.bigquery.price_usd_per_tib == 6.25
     study = tmp_path / "config" / "study.yaml"
     study.write_text(study.read_text().replace("dataset: bigquery-public-data.goog_blockchain_ethereum_mainnet_us",
                                                "dataset: \"x`; DROP TABLE y\""))

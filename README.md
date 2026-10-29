@@ -6,7 +6,7 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
-**Status, version 0.23.0 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
+**Status, version 0.23.1 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
 the code passes 355 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
 DuckDB when it is installed). Chunks 1 to 7 have been run against Ethereum up to September 2026 (from
@@ -67,7 +67,7 @@ rest of chunk 11 and chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
-| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.23.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), and R14's code |
+| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.23.1): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), and R14's code |
 | 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
 
 ## Contents
@@ -396,7 +396,7 @@ someone else's project needs your Google account added to it, with the BigQuery 
 Consumer, to make it the quota project).
 
 Three guards keep the cost known: every query is dry-run first (free) and not run above
-`bigquery.max_gib_per_query` (200 GiB); a command stops before running anything if its queries add up to
+`bigquery.max_gib_per_query` (400 GiB); a command stops before running anything if its queries add up to
 more than `bigquery.max_usd_per_command` ($40, or `--max-usd`); and each job is capped at its estimate plus
 10% (at least 100 MB more, never above the per-query limit), so BigQuery refuses rather than bills more. Every
 job is logged in `reports/bigquery/jobs.jsonl` as soon as it finishes; if its rows then fail to download, the
@@ -554,6 +554,11 @@ ch1runs failed-withdrawals --revert-data          # with each call's revert data
 
 The traces table is partitioned by month and not clustered, so a month's query pays for the calls' input over the
 whole month; the dry run also writes its figures to reports/bigquery/r14_dry_run.json.
+
+Its dry run of 29 October 2026: 31 months, 5,866 GiB ($35.80 at the list price, before the free TiB a month), or
+6,443 GiB ($39.33) with the revert data. The months from September 2025 on scan 203 to 328 GiB each (359 with the
+revert data), hence the limit per query of 400 GiB. A project without billing (1 TiB a month) answers a few
+months; the same command, under another project, carries on from there.
 
 ### Governance actions and incidents (chunk 6, 0.6.1)
 
