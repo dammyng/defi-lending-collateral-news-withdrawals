@@ -1564,14 +1564,18 @@ ch1runs g2                           # the tag's check passing too
 
 The tag lifts the blinding (`blinding.may_unblind`): from then on the loader unblinds and notebook 04 runs on the
 confirmatory window, and a change to any file of the record is a deviation, for the design's deviations log, which
-`ch1runs g2` names. Before it, the supervisors confirm the decisions of 24 to 29 October (docs/decisions.md, open
-questions).
+`ch1runs g2` names. The supervisors confirmed the decisions of 24 to 29 October before it.
+
+**Passed on 29 October 2026.** The tag `code-g2` is on 31ef25c, its message carrying the record's SHA-256
+(d80b56cc742f99d1ea022130338ca9272529053fbe1a228445215fcfd300e7e4); `ch1runs g2` passes all seven checks. Next is
+G3: notebook 04 run once on the confirmatory window, its `WINDOW` set to "confirmatory", the one change the
+record allows.
 
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above); data v2.2 frozen on 29 October; G2's record and its check written
-  (0.25.0). To come: the tag `code-g2`, which freezes the code and the pilot-based numbers (G2); equation (1) once
-  on the confirmatory window, with its falsification tests, checks and robustness set; decision recorded (G3).
+* **11. Confirmatory analysis.** Begun (above); data v2.2 frozen on 29 October, and G2 passed the same day (0.25.0's
+  record, git tag `code-g2`). To come: equation (1) once on the confirmatory window, with its falsification tests,
+  checks and robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
