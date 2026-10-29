@@ -23,6 +23,11 @@ robustness check, marks the same around any change to the pool's configuration t
 `governance_action`). `u_above_99` (A5) and `before_entry` (the hours before the pool enters the sample, D6_pools)
 are flags for the analysis to use, not drops.
 
+The moderator `hours_of_cover` is the definition decided with the author on 29 October 2026 (`hours_of_cover`
+below): spare cash over the median of the pool's daily withdrawals in the 90 whole days before, divided by 24. It
+replaces D6_state's own column, the design's literal definition over hours, which is empty wherever fewer than half
+the hours have a withdrawal.
+
 Two additions for the falsification tests (notebook 04, part 2; 0.19.0): `elsewhere=True` adds the placebo of
 collateral elsewhere (`s1_elsewhere`, elsewhere.py), joined to the shocks before the blinding moves them, so that it
 moves with them; `destinations=True` adds where the group's withdrawals over the next 24 hours went within the hour
@@ -63,6 +68,7 @@ GROUPS = ("pure", "pure_strict", "pure_direct", "pure_no_bots", "levered", "sky"
 DESTINATIONS = ("lending", "same_pool", "exchange", "swap", "held", "unidentified", "unobserved")
 HOUR = pd.Timedelta(hours=1)
 CAP_EVENTS = ("SupplyCapChanged", "BorrowCapChanged")     # A6's cap changes (R04, the Aave-family markets)
+COVER_DAYS = 90                                             # the hours of cover's window of daily withdrawals
 
 
 def _read(settings, table: str, columns: list[str], lo: pd.Timestamp, hi: pd.Timestamp,
@@ -219,6 +225,35 @@ def shock_terms(df: pd.DataFrame) -> pd.DataFrame:
     return df
 
 
+def hours_of_cover(settings, start: pd.Timestamp, end: pd.Timestamp, keys: pd.DataFrame) -> pd.DataFrame:
+    """The hours of cover (decided with the author on 29 October 2026): spare cash at the hour's start over the
+    typical hourly withdrawal, the median of the pool's daily withdrawals (all wallets, net of same-transaction
+    round trips: D6_state's `withdrawn`) over the 90 whole days before the hour's day, divided by 24. Empty where
+    that median is zero (more than half of those days without a withdrawal) or the 90 days reach before D6_state.
+    The design's version, D6_state's own `hours_of_cover`, takes the median over hours, which is zero wherever
+    fewer than half the hours have a withdrawal (every hour of Core DAI's in the confirmatory window). One row per
+    pool and hour of [start, end): market, reserve, hour_utc, hours_of_cover."""
+    lo = start.floor("D") - pd.Timedelta(days=COVER_DAYS)
+    st = _read(settings, "derived/D6_state", ["withdrawn", "spare_cash"], lo, end, keys)
+    out = []
+    for _pool, g in st.groupby(["market", "reserve"], sort=False):
+        g = g.sort_values("hour_utc")
+        hours = pd.DatetimeIndex(pd.to_datetime(g["hour_utc"], utc=True))
+        day = hours.floor("D")
+        daily = g["withdrawn"].astype(float).groupby(day).sum(min_count=1)
+        daily = daily.reindex(pd.date_range(daily.index.min(), daily.index.max(), freq="D"))   # no rows: no data
+        typical = daily.rolling(COVER_DAYS, min_periods=COVER_DAYS).median().shift(1) / 24
+        t = typical.reindex(day).to_numpy()
+        with np.errstate(divide="ignore", invalid="ignore"):
+            cover = np.where(t > 0, g["spare_cash"].to_numpy(dtype=float) / t, np.nan)
+        inside = np.asarray((hours >= start) & (hours < end))
+        rows = g.loc[inside, ["market", "reserve", "hour_utc"]].reset_index(drop=True)
+        out.append(rows.assign(hours_of_cover=cover[inside]))
+    if not out:
+        return pd.DataFrame(columns=["market", "reserve", "hour_utc", "hours_of_cover"])
+    return pd.concat(out, ignore_index=True)
+
+
 def within_24h_after(flag: pd.Series, hours: pd.Series, pools: pd.Series) -> pd.Series:
     """True from each flagged hour to 24 hours after it, pool by pool (the hours t-24 to t)."""
     out = np.zeros(len(flag), dtype=bool)
@@ -285,6 +320,8 @@ def load_panel(settings=None, *, window: str = "confirmatory", pools: str | list
     keys = pick[["market", "reserve", "symbol", "pool", "class", "enters_utc"]].reset_index(drop=True)
     # the pool's state at each hour's start, and the group's outflows after it (the week before, for the lags)
     state = _read(settings, "derived/D6_state", ["symbol", *STATE], start, end, keys)
+    state = state.drop(columns="hours_of_cover").merge(hours_of_cover(settings, start, end, keys),
+                                                        on=["market", "reserve", "hour_utc"], how="left")
     have = _columns(settings, "derived/D6_outcomes")
     if outcome is not None and outcome not in have:
         raise ValueError(f"D6_outcomes has no column {outcome!r}: rebuild it (`ch1runs panel`)")

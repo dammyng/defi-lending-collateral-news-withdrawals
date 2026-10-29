@@ -15,10 +15,12 @@ these alone.
   A w - beta q (u, A and q from the sample once, `Bootstrap`), so that a draw costs a product of a few hundred
   numbers, not a regression. The 24-hour outcomes of adjacent days overlap, so days are not quite independent, and
   the check errs on the narrow side.
-* Two-way clustering by pool and day (Cameron, Gelbach and Miller 2011): var = V_pool + V_day - V_pool x day, each
-  with its small-sample factor G / (G - 1); where that is not positive, the larger of the two one-way variances.
-  The t is read against Student's t with G - 1 degrees of freedom, G the smaller number of clusters: the pools,
-  four in the pilot and eight after it, so the check is coarse.
+* Two-way clustering by pool and day (Cameron, Gelbach and Miller 2011): V_pool + V_day - V_pool x day, each with
+  its small-sample factor G / (G - 1). The error reported is the largest of that and the two one-way errors
+  (decided with the author on 29 October 2026): with few pools the formula can come out below clustering by day
+  alone, when the pool-by-day cells hold more of the variance than the pools, and the check should not be the
+  narrower for it. The t is read against Student's t with G - 1 degrees of freedom, G the smaller number of
+  clusters: the pools, four in the pilot and eight after it, so the check is coarse.
 * Leaving out each episode (D5_episodes: the design's, and those its rule adds), newest first, April 2026's first:
   beta without the pool-hours of the episode's block, [start_utc, end_utc), the day after its last included. No
   episode falls in the pilot.
@@ -146,21 +148,24 @@ def wild_bootstrap(est: pd.DataFrame, columns=estimation.EQ1, y: str = "y", reps
 
 
 def two_way(est: pd.DataFrame, columns=estimation.EQ1, y: str = "y", fe=estimation.FE) -> dict:
-    """Two-way clustering by pool and day (the module's head)."""
+    """Two-way clustering by pool and day (the module's head): `se` is the largest of the formula's error
+    (`se (formula)`, empty where its variance is not positive) and the two one-way errors; `floored` says a one-way
+    error was the larger."""
     x, e = residuals(est, columns, y, fe=fe)
     day = pd.to_datetime(est["hour_utc"], utc=True).dt.floor("D")
     v_pool, n_pool = clustered(x, e, est["pool"])
     v_day, n_day = clustered(x, e, day)
     v_both, _ = clustered(x, e, est["pool"].astype(str) + " " + day.astype(str))
-    v = v_pool + v_day - v_both
-    floored = v <= 0
-    v = max(v_pool, v_day) if floored else v
+    v_formula = v_pool + v_day - v_both
+    v = max(v_formula, v_pool, v_day)
+    floored = v > v_formula                                  # a one-way error is the larger: it is reported
     beta = float((x @ e) / (x @ x))
     df = min(n_pool, n_day) - 1
     cv = t_quantile(0.975, df)
     se = float(np.sqrt(v))
     return {"beta": beta, "se": se, "t": beta / se, "critical value": cv, "degrees of freedom": df,
             "lower": beta - cv * se, "upper": beta + cv * se, "significant": abs(beta / se) > cv,
+            "se (formula)": float(np.sqrt(v_formula)) if v_formula > 0 else float("nan"),
             "se by pool": float(np.sqrt(v_pool)), "se by day": float(np.sqrt(v_day)), "pools": n_pool, "days": n_day,
             "floored": bool(floored)}
 

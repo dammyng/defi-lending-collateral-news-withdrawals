@@ -9,7 +9,7 @@ import os
 import pytest
 
 pd = pytest.importorskip("pandas")
-pytest.importorskip("duckdb")
+duckdb = pytest.importorskip("duckdb")
 import numpy as np  # noqa: E402
 import pyarrow as pa  # noqa: E402
 
@@ -505,6 +505,16 @@ def test_the_placebo_takes_the_outcome_from_before_the_shock(settings, store):
     assert usdc.loc[t, "log_balance_before"] == usdc.loc[before, "log_balance"]
     assert usdc.loc[t, "s_u"] == df.set_index(["pool", "hour_utc"]).loc[("Core USDC", t), "s_u"]
     assert usdc["y_pre"].iloc[:25].isna().all() and len(d) == len(df)
+    # beside it, with utilisation 25 hours earlier too: u10 and its products, the shocks at t
+    lag = confirmatory.placebo_frame(df, utilisation="t-25")
+    u, orig = lag[lag["pool"] == "Core USDC"].set_index("hour_utc"), df[df["pool"] == "Core USDC"].set_index("hour_utc")
+    assert u.loc[t, "u10"] == orig.loc[before, "u10"] != orig.loc[t, "u10"] and u.loc[t, "s"] == orig.loc[t, "s"]
+    for prod, shock in (("s_u", "s"), ("s2_u", "s2"), ("s_prev24_u", "s_prev24")):
+        assert np.isclose(u.loc[t, prod], orig.loc[t, shock] * orig.loc[before, "u10"])
+    assert u.loc[t, "y_pre"] == usdc.loc[t, "y_pre"] and u["u10"].iloc[:25].isna().all()
+    assert confirmatory.placebo(df, utilisation="t-25")[0].name == "placebo, utilisation at t-25"
+    with pytest.raises(ValueError, match="'t' or 't-25'"):
+        confirmatory.placebo_frame(df, utilisation="t-1")
 
 
 def test_the_equivalence_test():
@@ -566,6 +576,8 @@ def test_the_registered_test_runs_on_the_pilot_and_waits_for_g2(settings, store,
     assert np.isclose(r.beta.value, confirmatory.beta_t(panel.load_panel(settings, window="pilot",
                                                                            pools="lending")) * r.beta.se)
     assert confirmatory.summary(r).index[0] == "smallest effect of interest"
+    assert r.placebo_lagged.name == "placebo, utilisation at t-25" and "placebo, utilisation at t-25: t" in (
+        confirmatory.summary(r).index)
     with pytest.raises(PermissionError, match="waits for gate G2"):
         confirmatory.run(settings, "confirmatory")
     monkeypatch.setattr(blinding, "may_unblind", lambda settings: True)
@@ -936,7 +948,13 @@ def test_two_way_clustering():
 
     day = f["hour_utc"].dt.floor("D")
     v = one(f["pool"]) + one(day) - one(f["pool"] + " " + day.astype(str))
-    assert np.isclose(r["se"], np.sqrt(v if v > 0 else max(one(f["pool"]), one(day))))
+    assert np.isclose(r["se"], np.sqrt(max(v, one(f["pool"]), one(day))))      # the largest is reported
+    assert np.isclose(r["se (formula)"], np.sqrt(v)) and r["floored"] == (v < max(one(f["pool"]), one(day)))
+    # the formula below the error by day: the day's is reported, and the interval is the wider for it
+    slope = rng.standard_normal(12) * 3                                      # a slope of each day's own
+    dd = (day - day.min()).dt.days.to_numpy()
+    r2 = inference.two_way(f.assign(y=f["y"] + slope[dd] * f["s_u"]), cols)
+    assert np.isclose(r2["se"], max(np.nan_to_num(r2["se (formula)"]), r2["se by pool"], r2["se by day"]))
     assert r["degrees of freedom"] == 3 and np.isclose(r["critical value"], inference.t_quantile(0.975, 3))
     assert np.isclose(r["se by day"], np.sqrt(one(day))) and r["pools"] == 4 and r["days"] == 12
 
@@ -1126,3 +1144,35 @@ def test_the_number_formats():
     assert [style.usd(x) for x in (1.234e9, 3.4e8, 12_000, 950, -2.5e6)] == ["$1.2bn", "$340m", "$12k", "$950",
                                                                              "-$2.5m"]
     assert style.pct(0.1234, 1) == "12.3%" and style.usd(float("nan")) == ""
+
+
+def test_hours_of_cover_takes_the_median_day(settings, store):
+    """The hours of cover (29 October 2026): spare cash over the median of the 90 whole days' withdrawals before
+    the hour's day, over 24; empty where more than half of those days have none, and before 90 days of D6_state;
+    the loader's column is it, in place of D6_state's own."""
+    _world(store)
+    con = duckdb.connect()
+    path = str(store.root / "derived/D6_state/market=*/month=*/part-0.parquet")
+    state = con.execute(f"SELECT * FROM read_parquet('{path}', union_by_name = true)").df()
+    state["hour_utc"] = pd.to_datetime(state["hour_utc"], utc=True)
+    n = ((state["hour_utc"] - START) / pd.Timedelta(hours=1)).astype(int)
+    d, h = n // 24, n % 24
+    usdc = state["reserve"] == USDC
+    whale = usdc & (d == 50) & (h == 9)                                     # one large withdrawal: the median holds
+    state["withdrawn"] = np.where(usdc & (h == 5), 24.0 * (d % 7 + 1), 0.0) + np.where(whale, 1e6, 0.0)
+    state.loc[~usdc & (h == 5) & (d % 3 == 0), "withdrawn"] = 10.0         # WETH: one day in three
+    state["spare_cash"] = 1000.0
+    state["hours_of_cover"] = 7.0                                           # D6_state's own: replaced
+    _write(store, "derived/D6_state", state)
+    keys = pd.DataFrame({"market": ["aave_core"] * 2, "reserve": [USDC, WETH]})
+    cover = panel.hours_of_cover(settings, START, END, keys)
+    days = np.array([24.0 * (k % 7 + 1) + (1e6 if k == 50 else 0.0) for k in range(DAYS)])
+    for k in (89, 90, 91, 120, 150):
+        got = cover[(cover["reserve"] == USDC) & (cover["hour_utc"] == START + pd.Timedelta(days=k, hours=13))]
+        want = np.nan if k < 90 else 1000.0 / (np.median(days[k - 90:k]) / 24)
+        assert np.allclose(got["hours_of_cover"], want, equal_nan=True)
+    assert cover.loc[cover["reserve"] == WETH, "hours_of_cover"].isna().all()       # the median day: none
+    blinding.draw(settings)
+    p = panel.load_panel(settings, window="pilot", pools="lending").set_index(["reserve", "hour_utc"])
+    c = cover.set_index(["reserve", "hour_utc"])["hours_of_cover"]
+    assert np.allclose(p["hours_of_cover"], c.reindex(p.index), equal_nan=True) and (p["hours_of_cover"] != 7.0).all()

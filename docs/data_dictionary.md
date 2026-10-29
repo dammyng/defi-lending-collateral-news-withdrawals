@@ -1459,7 +1459,7 @@ One row per pool and hour · key `reserve`, `hour_utc`. State at the hour's star
 | `pure_count`, `pure_direct_count`, `all_count` | int64 | | Wallets holding $1 or more |
 | `pure_top10`, `coverage_shortfall` | float64 | tokens, share | The ten largest pure balances, and their sum ÷ `spare_cash` (H1-S) |
 | `intermediated_share` | float64 | share | Vaults, other contracts, treasuries and Sky's accounts ÷ all supply |
-| `hours_of_cover` | float64 | hours | `spare_cash` ÷ the median hourly withdrawal (net of round trips) of the 90 days before; empty where that median is zero |
+| `hours_of_cover` | float64 | hours | `spare_cash` ÷ the median hourly withdrawal (net of round trips) of the 90 days before; empty where that median is zero. The design's definition: the analysis replaces it with the median day's withdrawals over 24 (`analysis.panel.hours_of_cover`, decided on 29 October 2026) |
 | `unknown_status_wallets` | int64 | | Wallets holding a balance without a D3 status (expected zero) |
 | `withdrawn`, `deposited`, `borrowed`, `repaid` | float64 | tokens | Amounts in the hour, all wallets; withdrawals and deposits net of same-transaction round trips (from rules 3, 0.9.0) |
 | `withdrawn_round_trips` | float64 | tokens | What was withdrawn and deposited back by the same wallet in the same pool and transaction in the hour, left out of `withdrawn` and `deposited` |

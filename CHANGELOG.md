@@ -3,6 +3,28 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.21.0, 29 Oct 2026
+
+Three choices for the registered analysis, settled with the author before G2, and the design's reason for fixed-b
+critical values reworded (docs/decisions.md, 29 October 2026).
+
+- Hours of cover, a moderator: spare cash over the median of the pool's daily withdrawals in the 90 whole days
+  before, divided by 24 (`panel.hours_of_cover`; the loader's column, in place of D6_state's). The design's median
+  hourly withdrawal is empty in every hour of Core DAI and Comet WETH and, where it is defined, made tiny by dust (a
+  median cover of 18 years in Comet USDC); the daily median is defined in every hour of every lending pool but Prime
+  USDS and Spark PYUSD. D6_state keeps the design's column, and a gap in it on 1 May 2025 and 2026 is recorded.
+- Two-way clustering reports the largest of its formula's error and the two one-way errors (`inference.two_way`):
+  in the blinded pilot the formula gives 0.00126, below the error by day (0.00173), which is now reported.
+- The pre-shock placebo with utilisation 25 hours earlier, reported beside the one the override reads
+  (`confirmatory.placebo(..., utilisation="t-25")`, `Result.placebo_lagged`).
+- The design's Inference section: fixed-b critical values keep the test's size right at any bandwidth, and β's
+  precision spreads over a few hundred days, not "about a dozen episodes".
+- Notebooks 04 (sections 4 and 16) and 01 (its notes on hours of cover). Docs: decisions.md (four rows; the
+  simulated options for H1-P's power and the supplier counts behind the choice of primary sample, both still open),
+  the data dictionary, pipeline.md, the README. Tests: hours of cover by hand (the median day, one large withdrawal
+  that leaves it be, a pool where most days have none), the placebo's lagged utilisation, the largest error. 340
+  tests.
+
 ## 0.20.0, 28 Oct 2026
 
 Notebook 04, part 3: the design's checks on the errors and the robustness set, rehearsed on the blinded pilot and

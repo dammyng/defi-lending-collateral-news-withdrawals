@@ -142,6 +142,10 @@ leaves open or implement it.
 | 28 Oct 2026 | Robustness (ETH's realised volatility in place of S1) | ETH's realised volatility in the hour, 100 × the square root of the sum of its squared 5-minute log returns (D5_five_minute, along ETH's path in D5), in per cent and the same for every pool, replaces S1 wherever S1 enters: its own term, its product with U, its 24-hour sum and that sum's product with U (`variants.eth_volatility`, 0.20.0). It is joined to the shocks before the blinding moves them, so that it moves with S1, and read as a comparison, version 1's shock on version 2's data, not as a test | The design keeps it "as a check" from its first version. Being common to every pool, its own term and its 24-hour sum are absorbed by the hour fixed effects, and only its products with U are left. Decided with the author |
 | 28 Oct 2026 | Inference (the checks on the errors) | The code's reading of the design's checks (`inference.py`, 0.20.0), each on the registered sample: a wild bootstrap over days with the null imposed, β's t clustered by day, Webb's six-point weights the same for every pool and hour of a day, 9,999 draws (seed 20261028), p the share of draws whose absolute t is at least the actual one; two-way clustering by pool and day (Cameron, Gelbach and Miller 2011), each part with G/(G − 1) and the larger one-way variance where their sum is not positive, read against Student's t with one fewer degrees of freedom than pools; β without each episode of D5_episodes, newest first; and β's error and fixed-b interval at 24, 48, 96 and 168 hours | The design names the checks ("a wild bootstrap over days, two-way clustering by pool and day, and leave-one-episode-out estimates, starting with April 2026") but not their details. Webb's six-point weights give more distinct draws than Rademacher's two (with 176 days either would do); Student's t because the pools are few (four in the pilot, eight after it: 3.18 and 2.36 at 5%). The 24-hour outcomes of adjacent days overlap, so the bootstrap errs on the narrow side. In the blinded pilot β's error is 0.00173 by day and 0.00126 both ways (0.00094 by pool), and at a week's bandwidth the interval is 12% wider than at 48 hours |
 | 28 Oct 2026 | Robustness (the set, one change at a time) | The code's gathering of the checks the design and the rows above attach to A1, A2, A4, A5 and A6, each on the pool-hours the sample rule keeps with its change and reported beside the decision (`robustness.run`, 0.20.0; notebook 04, section 20): the outcome without what is put back within a day, uncapped, over spare cash, with the exits made by borrowing, and from the 5-minute bar of the adverse move; S1 with the shares of seven days before, S1 and S2 at the oracles' prices and with unpriced assets moved by their oracle, S2 into liquidation and underwater, and ETH's volatility; the hours above 99% kept, the wider exclusion, without the pools of fewer than 100 suppliers, without uncovered loss above 0.5% of supply, the stablecoin pools alone and without the USDS pools; the pure suppliers without the debt floor and without vaults and contracts; and S1 without each heavy collateral. A shock variant replaces the registered one wherever it enters. Not run, with why (`robustness.NOT_RUN`): failed withdrawals through routers (R14), Morpho Blue debt (R19), debt over 30 days, the paused pools out of their whole episode, and the pool-hours of uncovered loss alone | One table, with each sample's size and what it leaves out, lets the reader see after G2 whether β keeps its sign and rough size, and which change moves it most. A1's report, from D6_shocks alone: S1 keeps 30% of its variance after the hour effects and 25% after both sets in the pilot, carried by about 50 effective days of 183; 40%, 32.5% and about 220 of 913 in the confirmatory window |
+| 29 Oct 2026 | Moderators (hours of cover) | Hours of cover divide spare cash at the hour's start by the median of the pool's daily withdrawals over the 90 whole days before the hour's day, divided by 24 (all wallets, net of same-transaction round trips: D6_state's `withdrawn`), and are empty where that median is zero (`panel.hours_of_cover`, 0.21.0: the loader's column). D6_state keeps the design's definition, the median hourly withdrawal of the 90 days before. A change of a variable's definition: a deviation to log | The hourly median is zero wherever fewer than half the hours have a withdrawal, and where it is not, dust makes it tiny: over the confirmatory window, after entry, it is empty in every hour of Core DAI, Comet WETH, Prime USDS and Spark PYUSD, and its median cover is 159,086 hours in Comet USDC and 3.9 million in Core USDS. The daily median is defined in every such hour of every lending pool but Prime USDS (12%) and Spark PYUSD (98%), is not moved by one large withdrawal (a pool's largest hour holds a median 2% to 39% of its 90 days' withdrawals), and counts the hours that carry a day's withdrawals: Core USDC's median cover is 161 hours against the hourly median's 546, Core WETH's 188 against 271. The mean hourly withdrawal is defined everywhere, but in the thin pools one hour can make a third of it. The author left the choice to the code |
+| 29 Oct 2026 | Inference (two-way clustering: the largest error) | The two-way check reports the largest of its formula's error (V_pool + V_day − V_pool × day) and the two one-way errors, the formula's own beside it (`inference.two_way`, 0.21.0) | With four pools the formula came out below clustering by day alone in the blinded pilot (0.00126 against 0.00173; 0.00094 by pool), the pool-by-day cells holding more of the variance than the pools, and a check with two dimensions should not be the narrower for it. With the error by day, the pilot's interval runs from −0.0058 to 0.0052 against Student's t on 3 degrees of freedom. Decided with the author |
+| 29 Oct 2026 | Inference (the pre-shock placebo: utilisation at t, and at t − 25 beside it) | The placebo the override reads keeps utilisation at t, as in equation (1). Beside it, reported and not read by the decision, the same with utilisation 25 hours earlier in u10 and in its products with S1, S2 and S1's 24-hour sum (`confirmatory.placebo(..., utilisation="t-25")`, 0.21.0) | The first is equation (1)'s own regressor with the outcome moved, the usual test of a pre-trend; the second removes the mechanical link through which the placebo window's withdrawals raise utilisation at t. Either one triggering the override would add false alarms to its one in sixteen, so one decides and the other is reported; the two disagreeing would itself be read. In the blinded pilot: −0.00125 (t = −0.60) and −0.00070 (t = −0.40). Decided with the author |
+| 29 Oct 2026 | Inference (the reason for fixed-b critical values: the design's text) | In the design's Inference section, "because the variation comes from about a dozen episodes" gives way to: fixed-b values keep the test's size right at any bandwidth, since the long-run variance of correlated errors is itself estimated with noise; β's precision is spread over a few hundred days rather than a dozen episodes, so at 48 hours the correction is small (1.971 against 1.96 in the confirmatory window). The bandwidth stays twice the horizon | With the realised regressors of the confirmatory window β's precision spreads over about 229 effective days of 913 (notebook 03, section 20). The critical values cost little and keep the test's size at the longer bandwidths of the checks (24 to 168 hours, notebook 04, section 18). A change to the design's wording, not to its method. Decided with the author |
 
 ## Further choices (no change to the design)
 
@@ -557,6 +561,11 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   equal those of the last ReserveDataUpdated log before every hour but one: Aave Core WETH at 05:00 on 28 April
   2026, where the indexes moved on after the last log with the rates unchanged, a call that updates the state
   without the event. Nothing in D1 to D6 depends on the logs' indexes.
+* **Hours of cover on 1 May** (D6_state). A month's build reads the three months before it, which from February to
+  April make 89 days when February has 28, so on 1 May 2025 and 2026 the first day of the 90-day window counts as
+  without withdrawals, and `hours_of_cover` is off in those hours (by up to 97% in Comet USDC). The analysis
+  computes hours of cover from D6_state's `withdrawn` over whole days instead (29 October 2026), so nothing it
+  reads depends on the column.
 
 ## Open questions
 
@@ -611,8 +620,8 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
 * **The reason for fixed-b critical values (before G2).** The design gives "the variation comes from about a dozen
   episodes". With the realised regressors of the confirmatory window, β's precision spreads over about 229 effective
   days of 913 (the top 20 days give 21%; notebook 03, section 20), and at a 48-hour bandwidth the correction is
-  small (1.971 against 1.96). To reword the reason in the design before registering; the critical values cost
-  little and can stay.
+  small (1.971 against 1.96). Answered on 29 October 2026 (second table): the reason is reworded in the design,
+  and the critical values stay.
 * **The bandwidth (before G2).** The design sets 48 hours; Lazarus, Lewis, Stock and Watson (2018) recommend a
   longer one with fixed-b critical values (about 85 hours in the pilot and 190 in the confirmatory window), or the
   equal-weighted cosine estimator. On the blinded pilot, since the number was drawn again, β's standard error is
@@ -631,13 +640,20 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   accept it and say so; widen the bound; add SparkLend's low-utilisation pools to H1-P; or let H1-P count only
   through its override. The sensitivity notebook 03 ran for the lending pools, each pool's noise at its own spread
   in the confirmatory window, would read the low-utilisation pools' confirmatory outcomes with no shock, so it
-  waits for the author's agreement.
+  waits for the author's agreement. The options simulated on 29 October (1,000 draws each, the same noise):
+  power is 93% at ±1.25 times the bound and 98% at ±1.5 times (the bound reached 90% of the time is 1.17 times,
+  95% 1.30 times), and 48% at the registered bound if the response is half of it; a week's bandwidth changes
+  nothing (78%); SparkLend's four low-utilisation pools raise it to 92%, but they have 1 to 19 non-intermediated
+  suppliers each and take the noise of well-populated pools; the three low-utilisation pools with 100 or more
+  (Core LINK, WBTC and wstETH) give 1% (2.3 times the bound for 80%). The override alone catches a response the size
+  of the bound 82% of the time (27% on the three pools), with false alarms of 1.6%.
 * **The pre-shock placebo's specification (before G2).** The code's reading of the design (`confirmatory.placebo`,
   0.18.0): equation (1) with its outcome-based terms taken 25 hours earlier, so that the outcome is the outflow over
   hours t − 24 to t − 1 and the lagged outflows and the balance are those before that day; the shock terms at t,
   S1's own 24-hour sum among them ("lagged S and S × U controlled in both regressions"); utilisation at t, as in
   equation (1), although withdrawals in the placebo's window raise it (that mechanical link loads on utilisation's
-  own coefficient, not on S1 × U, as long as S1 is not anticipated). To confirm, or to take utilisation at t − 25.
+  own coefficient, not on S1 × U, as long as S1 is not anticipated). Answered on 29 October 2026 (second table):
+  both, utilisation at t read by the override and at t − 25 reported beside it.
 * **The placebo of collateral elsewhere moves with S1 (before G2).** Answered on 28 October 2026 (second table):
   the test is read on the WETH pools, with every pool's placebo beside it. In the pilot the placebo and S1
   correlate 0.61 to 0.84 in the stablecoin pools and 0.30 in WETH (notebook 04, section 10; the pair moves together
@@ -668,7 +684,12 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   swings most are those with the fewest suppliers of their own. To decide which sample is primary and which a
   registered robustness check (500 draws each, 28 October 2026, on the pilot's noise as it is since the number was
   drawn again, with the hours above 99% left out (0.18.0) and A6 as the design writes it (0.20.0);
-  `power.Simulation`: no outcome beside a shock).
+  `power.Simulation`: no outcome beside a shock). On the window's own state (D6_state, after entry): the median
+  number of pure suppliers is 169 in Core USDS and 501 in Core USDe (22 and 16 non-intermediated before entry, the
+  rule's measure) and nine in Prime USDS; the ten largest hold 78% of Core USDS's pure balance, 100% of Prime
+  USDS's, 66% of Core WETH's and 35% of Core USDC's; Sky's accounts make 99% of Prime USDS's hourly moves in
+  supply, while Core USDS's utilisation moves mostly with borrowing (77% of the variance of its moves within
+  months).
 * **The scope of A6's exclusion (before G2).** Answered on 28 October 2026 (second table): A6 as the design writes
   it is primary, freezes, pauses and cap changes, each "from its start to 24 hours after it ends" (`excluded`,
   0.20.0), and the panel's rule of 0.14.0, the 24 hours after any change to the pool's configuration that R18
@@ -743,8 +764,8 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
   pools, all but USDC and WETH (DAI and USDT among them). Over the confirmatory window, after each pool enters, it
   is empty in every hour of Core DAI, Prime USDS, Comet WETH and Spark PYUSD, and in 53% to 92% of the hours of Core
   USDS, Core USDe, Prime WETH, Comet USDC and Spark WETH; only Core USDC, Core USDT and Core WETH have it throughout
-  (D6_state, 27 October). The mean hourly withdrawal, or the median of the hours with one, would define it
-  everywhere; to decide before the moderators are used (G2).
+  (D6_state, 27 October). Answered on 29 October 2026 (second table): the median day's withdrawals over 24,
+  defined in every hour of every lending pool but Prime USDS and Spark PYUSD.
 * **Licence for the data.** CC BY 4.0 is suggested for the deposited data and documentation; to confirm
   with the supervisors and the university's research data policy. Binance's data come under CC BY-NC-SA 4.0,
   whose share-alike terms would reach the tables built from them (exchange prices, above).

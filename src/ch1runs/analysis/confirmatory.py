@@ -14,7 +14,9 @@ estimation.py and randomisation.py.
 * The pre-shock placebo (assumption A3): equation (1) with its outcome-based terms taken 25 hours earlier, so that
   the outcome is the outflow over the 24 hours before t (hours t-24 to t-1) and the lagged outflows and the
   balance are those before it; the shock terms stay at t, S1's own 24-hour sum among them. Significant when beta's
-  t in it passes the 5% fixed-b critical value.
+  t in it passes the 5% fixed-b critical value. Beside it, reported and not read by the decision (decided with the
+  author on 29 October 2026): the same with utilisation taken 25 hours earlier too, in u10 and its products, so
+  that no withdrawal of the placebo's own window moves it (`placebo(..., utilisation="t-25")`).
 * The decision, in this order (the design's table, and the cases it leaves open as decided):
   1. Not supported (override): H1-P's response significantly positive, or the placebo significant.
   2. Beta's 95% interval below the smallest effect of interest: "Support, below the smallest effect of interest" if
@@ -159,28 +161,39 @@ def h1p(est: pd.DataFrame, bound: float, bandwidth: int = estimation.BANDWIDTH) 
     return Equivalence(value, se, bound, cv[0.90], cv[0.95], u_bar), f
 
 
-def placebo_frame(df: pd.DataFrame) -> pd.DataFrame:
+def placebo_frame(df: pd.DataFrame, utilisation: str = "t") -> pd.DataFrame:
     """The panel with the placebo's outcome, `y_pre`, the outcome 25 hours earlier, which covers hours t-24 to t-1
     (for the 24-hour outflow, the panel's y_prev24), and its outcome-based controls from 25 hours earlier too: the
-    outflows over the 24 hours and the 7 days before that day, and the log balance at its start."""
+    outflows over the 24 hours and the 7 days before that day, and the log balance at its start. With
+    `utilisation="t-25"`, utilisation 25 hours earlier as well: u10 and its products with S1, S2 and S1's 24-hour
+    sum, the shocks themselves staying at t."""
+    if utilisation not in ("t", "t-25"):
+        raise ValueError(f"utilisation is taken at 't' or 't-25', not {utilisation!r}")
     d = df.copy()
-    back = d[["pool", "hour_utc", "y", "y_prev24", "y_prev168", "log_balance"]].rename(columns={
-        "y": "y_pre", "y_prev24": "y_prev24_before", "y_prev168": "y_prev168_before",
-        "log_balance": "log_balance_before"})
+    cols = ["pool", "hour_utc", "y", "y_prev24", "y_prev168", "log_balance"]
+    cols += ["u10"] if utilisation == "t-25" else []
+    back = d[cols].rename(columns={"y": "y_pre", "y_prev24": "y_prev24_before", "y_prev168": "y_prev168_before",
+                                   "log_balance": "log_balance_before", "u10": "u10_before"})
     back["hour_utc"] = back["hour_utc"] + 25 * HOUR
     d = d.merge(back, on=["pool", "hour_utc"], how="left")
+    if utilisation == "t-25":
+        d["u10"] = d.pop("u10_before")
+        d["s_u"], d["s2_u"], d["s_prev24_u"] = d["s"] * d["u10"], d["s2"] * d["u10"], d["s_prev24"] * d["u10"]
     d.attrs = dict(df.attrs)
     return d
 
 
-def placebo(df: pd.DataFrame, bandwidth: int = estimation.BANDWIDTH) -> tuple[Estimate, estimation.Fit]:
-    """The pre-shock placebo: beta's coefficient with the outcome taken before the shock (`placebo_frame`)."""
-    est = estimation.sample(placebo_frame(df), PLACEBO, y="y_pre")
+def placebo(df: pd.DataFrame, bandwidth: int = estimation.BANDWIDTH,
+            utilisation: str = "t") -> tuple[Estimate, estimation.Fit]:
+    """The pre-shock placebo: beta's coefficient with the outcome taken before the shock (`placebo_frame`); the
+    decision reads it with utilisation at t, as in equation (1), and reports it with utilisation at t-25."""
+    est = estimation.sample(placebo_frame(df, utilisation), PLACEBO, y="y_pre")
     f = estimation.fit(est, PLACEBO, y="y_pre", bandwidth=bandwidth)
     if estimation.TARGET in f.dropped:
         raise ValueError("S1 x U has no variation left in the placebo's sample")
     row = f.table.loc[estimation.TARGET]
-    return Estimate("placebo", float(row["coefficient"]), float(row["se"]), critical_values(f, bandwidth)[0.95]), f
+    name = "placebo" if utilisation == "t" else "placebo, utilisation at t-25"
+    return Estimate(name, float(row["coefficient"]), float(row["se"]), critical_values(f, bandwidth)[0.95]), f
 
 
 def beta_t(p: pd.DataFrame) -> float:
@@ -253,6 +266,7 @@ class Result:
     null: pd.DataFrame
     decision: Decision
     samples: dict
+    placebo_lagged: Estimate | None = None      # utilisation at t-25: reported, not read by the decision
 
 
 def run(settings, window: str = "pilot", group: str = "pure", outcome: str | None = None) -> Result:
@@ -268,11 +282,12 @@ def run(settings, window: str = "pilot", group: str = "pure", outcome: str | Non
     est_low = estimation.sample(low)
     eq, f_low = h1p(est_low, value)
     pre, _ = placebo(lending)
+    pre_lagged, _ = placebo(lending, utilisation="t-25")
     ri_p, null = randomisation_p(settings, lending)
     decision = decide(beta, ri_p, eq, pre, value)
     samples = {"lending": len(est), "low utilisation": len(est_low),
                "hours above 99% left out": est.attrs.get("full_hours_left_out", 0)}
-    return Result(window, value, beta, f, eq, f_low, pre, ri_p, null, decision, samples)
+    return Result(window, value, beta, f, eq, f_low, pre, ri_p, null, decision, samples, pre_lagged)
 
 
 def summary(r: Result) -> pd.DataFrame:
@@ -286,5 +301,8 @@ def summary(r: Result) -> pd.DataFrame:
         "H1-P: 90% interval, lower": r.h1p.lower90, "H1-P: 90% interval, upper": r.h1p.upper90,
         "placebo: beta": r.placebo.value, "placebo: t": r.placebo.t,
     }
+    if r.placebo_lagged is not None:
+        rows.update({"placebo, utilisation at t-25: beta": r.placebo_lagged.value,
+                     "placebo, utilisation at t-25: t": r.placebo_lagged.t})
     return pd.Series(rows, name=r.window).to_frame()
 
