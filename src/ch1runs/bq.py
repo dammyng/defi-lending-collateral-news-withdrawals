@@ -83,6 +83,19 @@ def _first_line(exc: Exception) -> str:
     return message.strip().splitlines()[0][:300] if message else type(exc).__name__
 
 
+def leaves(fields, prefix: str = "") -> list[dict[str, Any]]:
+    """A schema's fields that a query names directly: a record's own (not repeated) as `record.field`, at any depth;
+    a repeated record, which needs UNNEST, as itself."""
+    out: list[dict[str, Any]] = []
+    for f in fields:
+        name = prefix + f.name
+        if str(f.field_type).upper() in ("RECORD", "STRUCT") and f.fields and f.mode != "REPEATED":
+            out += leaves(f.fields, name + ".")
+        else:
+            out.append({"name": name, "type": f.field_type, "mode": f.mode})
+    return out
+
+
 class BigQueryRunner:
     """Queries on BigQuery through google-cloud-bigquery. The tests use a fake with the same methods."""
 
@@ -169,11 +182,13 @@ class BigQueryRunner:
 
     def describe(self, table: str) -> dict[str, Any]:
         """A table's kind (TABLE, VIEW, ...), columns, partitioning, clustering, rows and size (metadata: free). A
-        view reports no partitioning, rows or size of its own: those of the tables under it are not shown."""
+        view reports no partitioning, rows or size of its own: those of the tables under it are not shown. `leaves`
+        names the fields a query can read, those of a record as `record.field` (`leaves`)."""
         t = self._call(lambda: self.client.get_table(table))
         part = t.time_partitioning
         return {"kind": t.table_type, "columns": [{"name": f.name, "type": f.field_type, "mode": f.mode}
                                                   for f in t.schema],
+                "leaves": leaves(t.schema),
                 "partitioning": f"{part.type_} on {part.field}" if part else None,
                 "clustering": list(t.clustering_fields or []), "rows": t.num_rows, "bytes": t.num_bytes}
 

@@ -24,6 +24,7 @@ from ch1runs.analysis import (  # noqa: E402
     panel,
     power,
     randomisation,
+    replication,
     robustness,
     style,
     variants,
@@ -48,7 +49,8 @@ def _write(store, table, df, month_col=True):
                     store.partition(table, market=mk, month=mo), name=table.split("/")[1])
 
 
-def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False, few=()):
+def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False, few=(), replicas=False,
+           paused=()):
     """Two lending pools of Aave Core over the pilot window (and the week before, for the lags): S1 equal to the
     hours since the window's start, the outflow to that over 1,000 (kept out: over 4,000), utilisation 0.5.
     `listed`: the hours of the window before Core WETH has any row (a pool listed late); `gap`: the hours in which
@@ -62,23 +64,32 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     floor, equal to it) and levered; Sky's savings rates as in the pilot (no SSR yet), the DSR raised on day 100;
     `few`: the symbols of the pools with fewer than 100 suppliers of their own (none unless asked); the outflow from
     each 5-minute bar of the hour (the k-th
-    adds (12 - k) / 12 thousandths), and, when noisy, the hour's adverse bar (none in every fifth hour)."""
-    spec = [(USDC, "USDC", "lending", START), (WETH, "WETH", "lending", START + pd.Timedelta(days=31))]
+    adds (12 - k) / 12 thousandths), and, when noisy, the hour's adverse bar (none in every fifth hour). The
+    outflows over 1, 6 and 72 hours are the 24-hour one times 1/24, 1/4 and 3. `replicas`: three lending pools of
+    the replication markets, SparkLend's WETH and Compound v3's USDC and WETH; `paused`: the hours (counted from the
+    window's start) in which Compound v3 USDC paused withdrawals."""
+    spec = [(USDC, "USDC", "lending", START, "aave_core"),
+            (WETH, "WETH", "lending", START + pd.Timedelta(days=31), "aave_core")]
     if low:
-        spec += [(WBTC, "WBTC", "low utilisation", START), (LINK, "LINK", "low utilisation", START)]
-    pools = pd.DataFrame({"market": "aave_core", "reserve": [x[0] for x in spec], "symbol": [x[1] for x in spec],
-                          "class": [x[2] for x in spec], "enters_utc": [x[3] for x in spec],
-                          "fewer_than_100_suppliers": [x[1] in few for x in spec]})
+        spec += [(WBTC, "WBTC", "low utilisation", START, "aave_core"),
+                 (LINK, "LINK", "low utilisation", START, "aave_core")]
+    if replicas:
+        spec += [(WETH, "WETH", "lending", START, "sparklend"), (USDC, "USDC", "lending", START, "comet_usdc"),
+                 (WETH, "WETH", "lending", START, "comet_weth")]
+    pools = pd.DataFrame({"market": [x[4] for x in spec], "reserve": [x[0] for x in spec],
+                          "symbol": [x[1] for x in spec], "class": [x[2] for x in spec],
+                          "enters_utc": [x[3] for x in spec], "fewer_than_100_suppliers": [x[1] in few for x in spec]})
     _write(store, "derived/D6_pools.parquet", pools, month_col=False)
     hours = pd.date_range(START - pd.Timedelta(days=8), END - pd.Timedelta(hours=1), freq="h", tz="UTC")
     rows = []
-    for k, (reserve, symbol, cls, _) in enumerate(spec):
-        f = pd.DataFrame({"market": "aave_core", "reserve": reserve, "hour_utc": hours, "symbol": symbol})
+    for k, (reserve, symbol, cls, _, market) in enumerate(spec):
+        f = pd.DataFrame({"market": market, "reserve": reserve, "hour_utc": hours, "symbol": symbol})
         f["n"] = (f["hour_utc"] - START) / pd.Timedelta(hours=1)
         f["k"], f["low"] = k, cls == "low utilisation"
         rows.append(f)
     base = pd.concat(rows, ignore_index=True)
-    state = base[(base["hour_utc"] >= START) & ((base["reserve"] != WETH) | (base["n"] >= listed))].copy()
+    state = base[(base["hour_utc"] >= START) & ((base["reserve"] != WETH) | (base["market"] != "aave_core")
+                                                  | (base["n"] >= listed))].copy()
     for c in panel.STATE:
         state[c] = 0.0
     state["ssr"], state["dsr"] = np.nan, np.where(state["n"] >= 100 * 24, 0.08, 0.05)
@@ -97,7 +108,9 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
     state["du_borrow"], state["du_supply"] = part * du, (1 - part) * du      # they add up to the hour's change
     for c in ("frozen_any", "paused_any", "governance_action"):
         state[c] = False
-    state.loc[(state["reserve"] == USDC) & state["hour_utc"].isin([GOV, GOV2]), "governance_action"] = True
+    state.loc[(state["market"] == "comet_usdc") & state["n"].isin(list(paused)), "paused_any"] = True
+    state.loc[(state["reserve"] == USDC) & (state["market"] == "aave_core") & state["hour_utc"].isin([GOV, GOV2]),
+              "governance_action"] = True
     _write(store, "raw/R04_lending_config_logs", pd.DataFrame({"market": ["aave_core"], "hour_utc": [GOV],
                                                                "event": ["SupplyCapChanged"], "asset": [USDC]}))
     state["rate_regime"] = "vote"
@@ -115,6 +128,8 @@ def _world(store, kept=True, listed=0, gap=(), w7_gap=(), low=False, noisy=False
             o["outflow_24h"] += 0.01 * rng.standard_normal(len(o))
         elif noisy:
             o["outflow_24h"] = out[0]["outflow_24h"].to_numpy()             # as pure
+        o["outflow_1h"], o["outflow_6h"], o["outflow_72h"] = (o["outflow_24h"] / 24, o["outflow_24h"] / 4,
+                                                              3 * o["outflow_24h"])
         o["outflow_168h"] = o["n"] / 2000
         o["outflow_24h_kept_out"] = o["n"] / 4000
         o["outflow_24h_from_bar"] = [[v + (12 - k) / 12000 for k in range(12)] for v in o["outflow_24h"]]
@@ -1214,3 +1229,63 @@ def test_the_primary_sample_leaves_out_the_thin_pools(settings, store):
     assert list(falsification.left_out(settings, "pilot", ["aave_core"], keep_few=True).index) == [
         "Core USDC", "Core WETH", "all"]
     assert robustness.shock_variance(settings, "pilot", ["aave_core"], keep_few=True)["pools"] == 2
+
+
+def test_the_horizons_scale_with_their_outflows(settings, store):
+    """Beta at 1, 6, 24 and 72 hours, each at twice its horizon's bandwidth: the world's outflows over them are the
+    24-hour one times 1/24, 1/4 and 3, so beta is too, and the 24-hour row is the registered beta."""
+    _world(store, noisy=True)
+    blinding.draw(settings)
+    h = replication.horizons(settings, "pilot")
+    assert list(h.index) == [1, 6, 24, 72] and list(h["bandwidth"]) == [2, 12, 48, 144]
+    b24 = float(h.loc[24, "beta"])
+    assert np.isclose(h.loc[1, "beta"], b24 / 24) and np.isclose(h.loc[6, "beta"], b24 / 4)
+    assert np.isclose(h.loc[72, "beta"], 3 * b24)
+    beta, _ = confirmatory.h1(estimation.sample(panel.load_panel(settings, window="pilot", pools="lending")))
+    assert np.isclose(b24, beta.value) and np.isclose(h.loc[24, "se"], beta.se) and np.isclose(h.loc[24, "c95"], beta.cv)
+
+
+def test_the_replication_its_rule_and_the_second_look(settings, store):
+    """SparkLend's and Compound v3's pools together, each protocol's beside (SparkLend's one pool cannot carry the
+    hour effects), the design's rule against the primary beta's sign, and the second look on every market's pools."""
+    _world(store, noisy=True, replicas=True)
+    blinding.draw(settings)
+    rep = replication.replication(settings, "pilot", primary_beta=1.0)
+    t = rep["table"]
+    assert rep["pools"] == ["Comet USDC", "Comet WETH", "Spark WETH"] and rep["left out for few suppliers"] == []
+    assert t.loc["SparkLend and Compound v3", "pools"] == 3 and t.loc["Compound v3", "pools"] == 2
+    assert t.loc["SparkLend", "note"].startswith("not estimable") and np.isnan(t.loc["SparkLend", "beta"])
+    pooled, v = t.loc["SparkLend and Compound v3"], rep["verdict"]
+    assert v["same sign"] == bool(pooled["beta"] > 0)
+    assert v["90% interval excludes zero"] == bool(pooled["lower90"] > 0 or pooled["upper90"] < 0)
+    assert v["replicates"] == (v["same sign"] and v["90% interval excludes zero"]) and pooled["c90"] < pooled["c95"]
+    assert replication.replication(settings, "pilot")["verdict"]["replicates"] is None    # no primary beta to match
+    look = replication.second_look(settings, "pilot")
+    assert look["pools"] == ["Comet USDC", "Comet WETH", "Core USDC", "Core WETH", "Spark WETH"]
+    assert look["fit"]["pools"] == 5 and look["markets"] == ["aave_core", *replication.replication_markets(settings)]
+    assert replication.replication_markets(settings) == ["comet_usdc", "comet_usds", "comet_usdt", "comet_weth",
+                                                         "comet_wsteth", "sparklend"]
+
+
+def test_the_paused_pools_are_left_out_of_their_whole_episode(settings, store):
+    """Compound v3 USDC pauses for ten hours of an episode: the check leaves the pool out of the whole episode, and
+    nothing of an episode in which no pool paused."""
+    _world(store, noisy=True, replicas=True, paused=range(1000, 1010))
+    episodes = [("e1", START + 990 * HOUR, START + 1100 * HOUR), ("e2", START + 3000 * HOUR, START + 3050 * HOUR)]
+    store.write(pa.Table.from_pylist([{"episode": e, "source": "design", "start_utc": a.to_pydatetime(),
+                                       "end_utc": b.to_pydatetime()} for e, a, b in episodes]),
+                store.root / "derived" / "D5_episodes.parquet", name="D5_episodes")
+    blinding.draw(settings)
+    paused = replication.paused_in_episodes(settings, "pilot", replication.replication_markets(settings))
+    assert paused[["pool", "episode", "paused hours"]].values.tolist() == [["Comet USDC", "e1", 10]]
+    est = replication.replication(settings, "pilot")["est"]
+    kept = replication.without_paused_episodes(est, paused)
+    inside = (est["pool"] == "Comet USDC") & (est["hour_utc"] >= START + 990 * HOUR) & (
+        est["hour_utc"] < START + 1100 * HOUR)
+    assert inside.sum() > 0 and len(kept) == len(est) - inside.sum()
+    assert not (est["pool"].eq("Comet USDC") & est["hour_utc"].between(START + 1000 * HOUR, START + 1033 * HOUR)).any()
+    out = replication.run(settings, "pilot", primary_beta=0.5)
+    assert out["without paused episodes"]["pool-hours"] == len(kept) and out["not run"] == replication.NOT_RUN
+    assert out["replication"]["verdict"]["the primary beta"] == 0.5 and list(out["horizons"].index) == [1, 6, 24, 72]
+    with pytest.raises(PermissionError, match="waits for gate G2"):
+        replication.run(settings, "confirmatory")

@@ -3,6 +3,30 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.23.0, 29 Oct 2026
+
+Notebook 04's part 4, the secondary horizons and the replications, and R14's scan of BigQuery's traces for the
+withdrawals that failed, ready for its dry run.
+
+- `analysis/replication.py`: beta at 1, 6, 24 and 72 hours on the primary sample, each at a bandwidth of twice its
+  horizon; the replication on SparkLend's and Compound v3's lending pools together, each protocol's beside, with the
+  design's rule against the primary beta; Compound v3's paused pools left out of their whole episode (D5_episodes),
+  the check of 24 October; and the second look on every market's lending pools, for an Inconclusive outcome.
+- Notebook 04, sections 25 to 29: the horizons' table and figure; the replication, with its power on the
+  confirmatory window from the pilot's noise (69% at the smallest effect of interest); the paused pools (five
+  pool-episodes in the confirmatory window); the second look; and what part 4 does not run (the response at every
+  hour from 1 to 48, which D6_outcomes does not hold, and the prospective window).
+- `failed.py` (R14): the calls, at any depth, to the Aave-family Pools and the Compound v3 markets with a
+  withdrawal's selector that failed or whose transaction failed, in the months in which a lending or
+  low-utilisation pool passed 95% utilisation (31 of 36), from `traces` with `transactions` and `receipts`. The
+  names it reads in `traces` come from the table's metadata, and the revert data only with `--revert-data`.
+  `ch1runs failed-withdrawals --dry-run` prices every month (free) and writes reports/bigquery/r14_dry_run.json.
+  `bq.describe` names a record's fields (`leaves`).
+- Docs: decisions.md (two rows; R14's open question, and a new one on the figure's horizons), the data dictionary
+  (R14), pipeline.md, the notebooks' README and the README. Tests: R14's months, columns, dry run, cap, decoding
+  and revert data, and its SQL on DuckDB (with sqlglot); the horizons scaling with their outflows, the
+  replication's rule and the second look, the paused episodes. 355 tests.
+
 ## 0.22.0, 29 Oct 2026
 
 The primary sample and H1-P's part in the decision, settled with the author before G2 from supplier counts and a

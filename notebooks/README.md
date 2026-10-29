@@ -13,7 +13,7 @@ again.
 | `01_explore.ipynb` | Looks at the frozen data (data v2.0): the pools, utilisation, spare cash, rates, who supplies, the flows, who withdraws, the outcome, the shocks, the episodes, where withdrawn money goes, the wallets | Reads the outcomes and the shocks separately and never joins them |
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
 | `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); the design's power simulation, on the primary sample with the pools of few suppliers beside it (part 4) | Blinded; S1 shifted only by `randomisation.null_statistics`; the power simulation's realised regressors stay inside `power.Simulation` |
-| `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval on the primary sample, H1-P's override and its band of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and what H1-P can show (part 1); the design's falsification tests (part 2); the checks on the errors and the robustness set (part 3); the secondary horizons and the replications to come | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
+| `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval on the primary sample, H1-P's override and its band of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and what H1-P can show (part 1); the design's falsification tests (part 2); the checks on the errors and the robustness set (part 3); the secondary horizons and the replications, with the second look (part 4) | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
 | `05` onwards (to come) | The secondary hypotheses (chunk 12) | Blinded until G2 |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the
@@ -42,8 +42,8 @@ of `variants.py` (S1 without one collateral, ETH's realised volatility).
    extensions if it asks, open a notebook, then *Select Kernel* → *Python Environments* → `.venv`.
 4. The notebooks read the same `.env` as the pipeline: `CH1RUNS_DATA_DIR` says where the data are.
 
-Then *Run All*, or Shift+Enter cell by cell. On the Mac's data notebook 01 takes about half a minute and notebook
-03 under two minutes.
+Then *Run All*, or Shift+Enter cell by cell. On the Mac's data notebook 01 takes about half a minute, notebook 03
+under two minutes and notebook 04 a little over two.
 
 ## The blinding, until gate G2
 

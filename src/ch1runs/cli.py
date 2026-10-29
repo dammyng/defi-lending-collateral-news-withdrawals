@@ -1033,6 +1033,18 @@ def cmd_blind(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_failed_withdrawals(settings: Settings, args) -> int:
+    """Chunk 11: R14, the withdrawals that failed, from BigQuery's traces (after D6_state and D6_pools; no endpoint).
+    With --dry-run, only what each month would scan and cost (free)."""
+    from ch1runs.bq import LazyRunner
+    from ch1runs.failed import build_failed
+
+    _print(build_failed(settings, _store(settings), LazyRunner(settings), first=args.start_month,
+                        last=args.end_month, revert_data=args.revert_data, dry_run=args.dry_run, force=args.force,
+                        requery=args.requery, max_usd=args.max_usd, max_gib=args.max_gib))
+    return 0
+
+
 def cmd_report(settings: Settings, args) -> int:
     """The data report for the freeze (G1): reports/data_report.md, from the QA reports, the manifests and the hand
     checks; reads no table."""
@@ -1290,6 +1302,25 @@ def build_parser() -> argparse.ArgumentParser:
                                                       "away first); the reason is written beside the new "
                                                       "fingerprint")
     s.set_defaults(func=cmd_blind)
+    s = sub.add_parser("failed-withdrawals", help="chunk 11: R14, the withdrawals that failed (calls to the pools at "
+                                                  "any depth, from BigQuery's traces), in the months in which a "
+                                                  "pool passed 95% utilisation (after D6_state and D6_pools)")
+    s.add_argument("--start-month", help="first month, YYYY-MM")
+    s.add_argument("--end-month", help="last month, YYYY-MM")
+    s.add_argument("--dry-run", action="store_true",
+                   help="only estimate what each month's query would read and cost, with and without the revert "
+                        "data (free), write nothing")
+    s.add_argument("--revert-data", action="store_true",
+                   help="also read the calls' output, the revert data that names each error (costs more: see the "
+                        "dry run)")
+    s.add_argument("--max-usd", type=float, help="stop before running anything if the queries would cost more "
+                                                 "(default: bigquery.max_usd_per_command)")
+    s.add_argument("--max-gib", type=float,
+                   help="scan months, oldest first, only while this run's scans add up to at most this many GiB; "
+                        "the rest are left for a later run")
+    s.add_argument("--force", action="store_true", help="rebuild R14 from the stored answers (no query, free)")
+    s.add_argument("--requery", action="store_true", help="scan again even months answered (billed)")
+    s.set_defaults(func=cmd_failed_withdrawals)
     s = sub.add_parser("report", help="the data report for the freeze (G1), reports/data_report.md: the design's "
                                       "eleven checks, the QA reports (and whether each is current), the hand checks, "
                                       "the tables and the open questions; reads no table; exits 1 until the data may "

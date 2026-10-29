@@ -871,6 +871,53 @@ and the `first` 20: block, log index, transaction, address), `days`, `days_beyon
 apart), `day_differences`, `sample_pool` and `sampled` (the transactions compared field by field with the
 endpoint) and `rpc_host`.
 
+## R14: withdrawals that failed (chunk 11, 0.23.0)
+
+Built by `ch1runs failed-withdrawals` (after D6_state and D6_pools; BigQuery's `traces`, `transactions` and
+`receipts`, no endpoint) for the months of the extraction window in which some lending or low-utilisation pool
+passed 95% utilisation in an hour, the design's rule. A call is kept when it was made, at any depth, to the Pool of
+an Aave-family market with `withdraw(address,uint256,address)` or to a Compound v3 market with `withdraw`,
+`withdrawTo` or `withdrawFrom`, and failed, or its transaction did.
+
+### `source/bigquery_failed/month=YYYY-MM/part-0.parquet`
+
+BigQuery's answer to the month's query, as returned (the SQL is `SQL` in `src/ch1runs/failed.py`, with the names it
+reads in `traces` taken from the table's metadata) · one row per call · columns `block_number`, `block_timestamp`,
+`transaction_hash`, `transaction_index`, `trace_address` (the call's place in its transaction, as JSON), `caller`,
+`target`, `input`, `error`, `output` (with `--revert-data`; else empty), `sender`, `tx_target`, `status`.
+
+`job.json` sits beside a month's answer only while a job that ran has not had its rows stored: the next run fetches
+that job's rows instead of querying again.
+
+Manifest `params`: `query_key` (`month`, `dataset`, `revert_data`, `sql_sha256`, `start`, `stop`, `targets`,
+`selectors`), `job`, `estimate_bytes`, `usd_at_list_price` and `recovered`.
+
+### `raw/R14_failed_withdrawals/month=YYYY-MM/part-0.parquet`
+
+One row per failed call · key `transaction_hash`, `trace_address` · sorted by block, transaction and place.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market` | string | | The market of the pool called |
+| `block_number`, `block_timestamp` | int64, timestamp[s, UTC] | | |
+| `transaction_hash`, `transaction_index` | string, int32 | | |
+| `trace_address`, `depth` | string, int16 | | The call's place in its transaction (a JSON list; `[]` for the transaction's own call) and its depth (-1 when unreadable) |
+| `direct` | bool | | The call is the transaction's own, sent straight to the pool (R13 has it too) |
+| `sender`, `tx_target` | string | | The transaction's sender, and the account it called (a router, a gateway, a bulker, a wallet contract, or the pool) |
+| `caller`, `target` | string | | Who called the pool, and the pool |
+| `function` | string | | `withdraw`, `withdrawTo`, `withdrawFrom`; `unknown` for a withdrawal's selector sent to the other protocol's pool |
+| `asset`, `amount` | string, string | token units | The asset and the amount asked for (a uint256, as text) |
+| `withdraw_all` | bool | | The amount is the largest uint256, Aave's "all of it" |
+| `owner`, `receiver` | string | | Whose balance the call draws on (the caller; for `withdrawFrom`, its source) and who would be paid |
+| `base_asset` | bool | | The asset is the market's base token (on Compound v3; else the call withdraws collateral); always true on Aave |
+| `call_failed`, `tx_failed` | bool | | The call failed (the trace's error); its transaction failed (receipt status 0), which undoes a call that went through |
+| `error` | string | | BigQuery's error text for the call |
+| `revert_data`, `reason` | string, string | | With `--revert-data`: the call's output, and its reason (an `Error(string)`'s text, else the custom error's selector) |
+| `malformed` | bool | | The input or the place could not be read in full |
+
+Manifest `params`: `month`, `rules`, `answer_sha256`, `revert_data`, and what the build found: `calls`, `direct`,
+`through_contracts`, `call_failed`, `only_the_transaction_failed`, `malformed`, `by_market`.
+
 ## R15: wallet labels (chunk 6, 0.6.2)
 
 Built by `ch1runs labels` for every wallet that held a position in the studied markets: each owner in the
