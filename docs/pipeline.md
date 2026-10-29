@@ -26,7 +26,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 8 | Compound v3 debt; position spells and wallet status; pure-supplier check; manual checks of the 500 largest suppliers | D1 (Compound v3 debt), D2, D3 | W7 | Run (0.7.0, 25 Oct 2026), checks pass; hand checks done (into R15 with 0.6.8) |
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
-| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.24.1): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set |
+| 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Begun (0.14.0 to 0.24.1): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test rehearsed with its falsification tests, checks on the errors and robustness set; data v2.2 frozen (29 Oct 2026), git tag `data-v2.2` |
 | 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Planned |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
@@ -1509,11 +1509,15 @@ shasum -a 256 ~/ch1-data/CHECKSUMS.sha256 ~/ch1-data/reports/data_report.md
 git tag -a data-v2.2 -m "Data v2.2: R14; D6_outcomes with 12 and 48 hours and A5's outflows; CHECKSUMS.sha256 <hash>, data_report.md <hash>"
 ```
 
+Frozen on 29 October 2026 from 0.24.1's code (0f91343), once `qa panel` passed: git tag `data-v2.2`,
+`CHECKSUMS.sha256` 92cead0ecb59fbc9aba49f2f827182918ca230faa7f940e76e5c84e329282b43 (7,306 files),
+`data_report.md` dbe4959788a1a7ebaf604fc886e4a4fbe491638ea4e0ab597f0465752182eabb.
+
 ## Chunks 11 and 12 (to come)
 
-* **11. Confirmatory analysis.** Begun (above). To come: data v2.2 frozen (above); the code and the pilot-based
-  numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification tests, checks and
-  robustness set; decision recorded (G3).
+* **11. Confirmatory analysis.** Begun (above); data v2.2 frozen on 29 October. To come: the code and the
+  pilot-based numbers frozen (G2); equation (1) once on the confirmatory window, with its falsification tests,
+  checks and robustness set; decision recorded (G3).
 * **12. Secondary analyses and prospective run.** H1-S and H2 to H6 with backstops (R16), the Lido queue
   (R17), exit histories (D7), borrowing events (D8) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27

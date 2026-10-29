@@ -54,8 +54,8 @@ primary sample, every lending pool the robustness check, and lets H1-P count thr
 equivalence reported with the narrowest band it shows. 0.23.0 adds notebook 04's part 4, the secondary horizons and
 the replications, and R14's scan of BigQuery's traces for the withdrawals that failed, run on 29 October with the
 revert data (0.23.2 decodes their reasons in full). 0.24.0 makes A5's check read R14, with the outflow wanted,
-and adds the horizons of 12 and 48 hours to D6_outcomes: data v2.2. The rest of chunk 11 and chunk 12 are
-planned in [docs/pipeline.md](docs/pipeline.md).
+and adds the horizons of 12 and 48 hours to D6_outcomes: data v2.2, frozen on 29 October 2026 (git tag
+`data-v2.2`). The rest of chunk 11 and chunk 12 are planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ planned in [docs/pipeline.md](docs/pipeline.md).
 | 8 | Compound v3 debt (beside D1); position spells D2; wallet status D3 with the pure-supplier status; hand checks of the 500 largest suppliers | D2, D3 | Run (0.7.0, 25 Oct 2026), checks pass, endpoint samples included; hand checks done |
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
-| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.24.1): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), and R14's code |
+| 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Begun (0.14.0 to 0.24.1): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, and data v2.2 frozen (29 Oct 2026), git tag `data-v2.2` |
 | 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Planned |
 
 ## Contents
@@ -568,8 +568,8 @@ failed-withdrawals --force` rebuilds R14 from the stored answers with no query, 
 reasons.
 
 A5's check (notebook 04, section 20) reads R14 through D6_outcomes: after `failed-withdrawals`, `ch1runs panel`
-rebuilds the Aave-family markets' outcomes (R14 is in their digest), and the data are frozen again (data v2.2:
-docs/pipeline.md).
+rebuilds the Aave-family markets' outcomes (R14 is in their digest), and the data are frozen again (data v2.2,
+frozen on 29 October 2026: docs/pipeline.md).
 
 ### Governance actions and incidents (chunk 6, 0.6.1)
 

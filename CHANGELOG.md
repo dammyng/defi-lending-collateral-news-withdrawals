@@ -9,7 +9,8 @@ log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing th
 in Aave Core's April 2026. Each was netted from its own first attempt in the window, so where a wallet withdrew
 between a smaller attempt and one above the spare cash, the strict outflow netted less. Both are now netted from the
 window's first attempt of either kind, so the strict one is never above the other (outcome rules 7). The other
-outflow is unchanged. D6_outcomes is rebuilt again (the outcomes alone) before data v2.2 is frozen.
+outflow is unchanged. D6_outcomes was rebuilt again (the outcomes alone), and data v2.2 frozen from this version's
+code on 29 October 2026: git tag `data-v2.2`, `CHECKSUMS.sha256` 92cead0ecb59…, `data_report.md` dbe4959788a1….
 
 - `panel.py`: `_a5_added` takes the window's first attempt from all of them; outcome rules 7.
 - Notebook 04 (section 25): the pilot's errors at 12 and 48 hours (0.00133 and 0.00227).
