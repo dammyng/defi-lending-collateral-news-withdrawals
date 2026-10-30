@@ -2123,6 +2123,14 @@ a run would have had to take about a fifth of the balance beyond the usual turno
 tell why they stayed: trust in the recovery proposed from 24 April, inattention or the cost of leaving. aWETH's price
 on the secondary market after 6 May would say, and is not read here.
 
+**A look after the run, not registered.** The five months can hide a burst, so the same cohorts' one-month retained
+share was read for each month start (`after_the_run_one_month.csv`, kept with the tables). In a median month Core's
+pure cohort kept 85% of its balance (26 months from November 2023 to December 2025; quartiles 79% and 88%). From 1 May
+2026 it kept 61%, the third-lowest month, and from 1 June 80%. The lowest was July 2025 (37%), the week in which about
+$1.7bn of ether left Aave as staking loops unwound, with no loss in sight; February 2024 (59%) came next. So May was a
+heavy month, but not beyond what ordinary reallocations by large holders have produced. Whether May's exits came as
+cash returned after the full spell or after the deficit was recorded on 6 May is not read here.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
