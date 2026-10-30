@@ -9,7 +9,10 @@ Exploratory, for the paper: the split of the pure suppliers decided on 27 Octobe
 table), equation (1) for the direct holders and the managed suppliers apart. Nothing registered changes: no record
 names these files, and `ch1runs g2`, `ch1runs g2s` and `ch1runs g2h3` still pass. Its readings, with what would make
 the holder-type channel worth a paper in the line of the fund-fragility literature, are written in the module and
-committed before it is run on the confirmatory window.
+committed before it is run on the confirmatory window. Run once on the confirmatory window the same day
+(docs/pipeline.md, "For the paper: who holds the pool"): every reading null, neither part amplifying, holder type
+making no difference and neither part responding to bad news at its mean utilisation; the holder-type channel is
+absent.
 
 - `exploratory.suppliers`: the managed part's outflow, exact as the capped outflow is a sum over wallets, (y_pure ×
   b_pure − y_direct × b_direct) ÷ (b_pure − b_direct), with its lagged outflows and log balance, where it holds $1m or

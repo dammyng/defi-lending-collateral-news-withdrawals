@@ -1870,6 +1870,36 @@ With H3 in, the family shows no sign that scarcity amplifies the pure suppliers'
 measured by utilisation (H1), the largest claims' coverage (H1-S), the kink (H2) or the size of a wallet's own claim
 (H3), nor that liquidity news alone moves them (H4); its one rejection remains H1-S's, against its prediction (G3s).
 
+## For the paper: who holds the pool (notebook 08, exploratory; 30 October 2026)
+
+The first of the two analyses added for the paper on 27 October 2026 (docs/decisions.md, second table): equation (1)
+for the direct holders and the managed suppliers (vaults and other contracts) apart (`exploratory/suppliers.py`,
+0.30.0). Its readings were committed in 7ff6102 before it was run once on the confirmatory window, the same morning
+(no error, 23 seconds); the executed copy is kept with the data,
+`reports/notebooks/08_supplier_types.executed.ipynb`. It tests nothing registered.
+
+The managed suppliers hold a median of 1% to 10% of the pure balance pool by pool (Core USDC 10%, Core WETH 9%, Core
+USDT 6%, Prime WETH 4%, Core DAI 1%), and $1m or more in 89,249 of the primary sample's 102,580 pool-hours.
+
+| β on S1 × U (95% fixed-b interval) | The registered outflow | Without what is put back within a day |
+| --- | --- | --- |
+| All the pure suppliers (the registered β) | −0.00001 (−0.00105 to 0.00104) | 0.00040 (−0.00041 to 0.00120) |
+| Direct holders | −0.00018 (−0.00128 to 0.00092) | 0.00027 (−0.00060 to 0.00114) |
+| Managed suppliers (89,249 pool-hours) | 0.00019 (−0.00212 to 0.00251) | 0.00107 (−0.00114 to 0.00328) |
+| Managed less direct | 0.00037 (−0.00215 to 0.00290) | 0.00080 (−0.00159 to 0.00319) |
+| Managed less direct, on the same pool-hours | 0.00001 (−0.00256 to 0.00259) | 0.00054 (−0.00190 to 0.00298) |
+| Response to S1 at mean utilisation (83%), direct | 0.00080 (−0.00021 to 0.00181) | 0.00026 (−0.00067 to 0.00118) |
+| The same, managed | 0.00054 (−0.00267 to 0.00376) | 0.00195 (−0.00103 to 0.00494) |
+
+**What it found.** Every reading comes out null: neither part amplifies, holder type makes no difference (in both
+versions, for both outcomes), and neither part's response to bad news at its mean utilisation is distinguishable
+from zero. The direct holders' response is 0.0008 of their balance over a day for each per cent of adverse move, its
+interval reaching 0.0018, about a tenth of a typical day's outflow (1.73%). So H1's null does not hide two parts
+pulling apart, and there is little run on bad news for utilisation to amplify in the first place. For the paper, the
+reading written before the run is that the holder-type channel is absent: the case for a paper in the line of the
+fund-fragility literature (Chen, Goldstein and Jiang 2010; Goldstein, Jiang and Ng 2017; Morris, Shim and Shin 2017)
+rests on the allocators' cash hoarding, the second analysis of 27 October, which needs new data.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
