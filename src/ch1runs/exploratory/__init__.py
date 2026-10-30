@@ -17,6 +17,9 @@ they find is recorded as exploratory (docs/pipeline.md).
   Core USDC, USDT and WETH from 5 June 2025: whether the response and its gradient fall together.
 * `receivers`: beside H5 (asked for after its run): to whom the stranded suppliers of a full pool transferred their
   aTokens, and what the receivers did with them (borrowed against them, withdrew them, passed them on, held them).
+* `shortfall`: beside H5 (asked for on 30 October 2026, before Core WETH's balances after April 2026 were read):
+  whether Core WETH's pure suppliers ran from the pool after its deficit of 6 May 2026 (a pool that broke the buck),
+  against the other WETH lending pools and the five-month spans before the exploit.
 
 Nothing here is part of a registered test: no record (G2's, G2s's, H3's) names these files, and the registered
 packages (analysis, secondary, h3) do not import them.

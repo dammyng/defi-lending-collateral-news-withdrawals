@@ -2066,6 +2066,34 @@ what a buffer should do. The design warned that this is weak, and the reading sh
 pools, the Safety Module already in place, and an after period that holds the crash of October 2025 and the run of
 April 2026 in the largest of them. It is described, not a test of buffers.
 
+## Beside H5: a pool that broke the buck (exploratory; 0.36.0)
+
+At 18:00 UTC on 6 May 2026 Aave Core's WETH reserve recorded a deficit of 52,964 WETH, about 2.6% of its supply,
+still uncovered on 30 September (docs/decisions.md, 24 October, row 5). aWETH still pays out at par, so if nobody
+covers the hole it falls on whoever withdraws last: the first-mover advantage that dilution gives in a fund, which
+H1's pools lack. `exploratory/shortfall.py` asks whether Core WETH's pure suppliers ran. Its readings were written in
+the module and committed before it was run, and before any balance, flow or utilisation of Core WETH after April 2026
+was read.
+
+A span's cohort is a pool's pure suppliers holding $1 or more at its start, a month boundary; its retained share is
+the share of their balance at the start still held at the end, wallet by wallet in scaled units and capped at one.
+The treated span runs from 1 May to 1 October 2026; the placebo spans are the 25 five-month spans from 1 November
+2023 that end by 1 April 2026, before the exploit. Core's retained share is set against the other WETH lending pools'
+(Aave Prime, SparkLend and Compound v3, each with $1m or more in its cohort, pooled in tokens) and against Prime's
+alone, an Aave v3 pool like Core's and so as exposed to any pull towards Aave V4. They *ran* if both gaps are below
+every placebo span's, *stayed more than usual* if the first is above every one, it is *mixed* if one of the two is
+below every one, and otherwise they *stayed*; the balances are *not readable* if Core sat at 99% utilisation or more
+in half the treated hours or more, when staying was not a choice. Beside them: the wanted withdrawals (A5's 24-hour
+outflow from 00:00 UTC with the attempts that failed for want of cash), Core's less the controls'; the ten largest
+wallets' retained share less the rest's; and a flag if Core's rival-rate gap over the span is above every placebo
+span's, when yield-chasing could explain a run too. A check, which reads nothing, starts on 1 June, after the deficit
+was recorded, and so leaves out the withdrawals decided in April by suppliers stuck in the full spell.
+
+```bash
+python -c "from ch1runs.config import load_settings; from ch1runs.exploratory import shortfall as S; \
+r = S.run(load_settings()); print(r['reading'], r['check reading'])"
+```
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
@@ -2079,7 +2107,7 @@ April 2026 in the largest of them. It is described, not a test of buffers.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.34.0)
+## Module map (version 0.36.0)
 
 | Module | Role |
 | --- | --- |
@@ -2171,4 +2199,6 @@ April 2026 in the largest of them. It is described, not a test of buffers.
 | `exploratory/hoarding.py` | Exploratory, for the paper (decided on 27 October 2026): the allocators' cash hoarding, the vault-day panel from R20, D1 and D6_state, the withdrawals and the change in idle cash on redemptions with vault and day effects and two-way clustered errors, the wrappers' rule, seven checks and the liquidity layers apart, with the readings and the paper's go/no-go written before any vault's flows or cash were read (0.32.0) |
 | `exploratory/contagion.py` | Exploratory, H5: the full hours of the Aave-family lending pools, their stranded pure suppliers' borrowing in the market's other pools and its shares of those pools' borrowing and rise in utilisation, their outflow against matched hours, the routes out of each spell, and the order of exits in the named episodes (the design's D9, computed), with the readings written before the run (0.33.0) |
 | `exploratory/buffers.py` | Exploratory, H6: equation (1) with S1 and S1 × U interacted with Umbrella's cover of Core USDC, USDT and WETH from 5 June 2025, the covered pools' response and gradient before and after, β/φ and its change, with the readings written before the run (0.34.0) |
+| `exploratory/receivers.py` | Exploratory, beside H5: to whom the stranded pure suppliers of each full spell transferred their aTokens, each receiver classed by what it did next, by type and by how the transfer was sent, and the largest receivers with R15's label (0.35.0) |
+| `exploratory/shortfall.py` | Exploratory, beside H5: whether Core WETH's pure suppliers ran after the deficit of 6 May 2026, the cohorts' retained shares against the other WETH lending pools and the five-month spans before the exploit, the wanted withdrawals and the ten largest against the rest, with the readings written before the run (0.36.0) |
 | `cli.py` | The `ch1runs` command |

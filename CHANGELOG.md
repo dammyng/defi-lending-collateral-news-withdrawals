@@ -3,6 +3,18 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.36.0, 30 Oct 2026
+
+Exploratory, beside H5 (asked for on 30 October 2026, before any balance, flow or utilisation of Core WETH after April
+2026 was read): `exploratory/shortfall.py`, whether Core WETH's pure suppliers ran after the pool recorded its deficit
+of 52,964 WETH on 6 May 2026, about 2.6% of its supply and still uncovered at the window's end: a pool that broke the
+buck. Cohorts of pure suppliers at month boundaries and the share of their balance still held five months on (scaled
+balances, so that interest does not count): Core's against the other WETH lending pools' (Aave Prime, SparkLend and
+Compound v3, pooled; Prime also alone) and against the 25 five-month spans from November 2023 that end before the
+exploit; the ten largest against the rest; the wanted withdrawals (A5's outflow with the attempts that failed for want
+of cash); Core's share of full hours, which leaves the balances unreadable at half or more. Readings written in the
+module before it is run, and a check from 1 June that reads nothing. tests/test_shortfall.py.
+
 ## 0.35.0, 30 Oct 2026
 
 Exploratory, beside H5 (asked for after notebook 10's run): `exploratory/receivers.py`, to whom the stranded pure
