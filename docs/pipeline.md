@@ -1955,7 +1955,45 @@ utilisation, and those pools' pure outflow against matched hours. Beside them co
 which each spell's stranded suppliers leave (withdrawals when cash appears, aToken transfers, borrowing), and the
 order of exits in the named episodes (the design's D9, computed rather than stored). These are the hours H1 leaves
 out (A5). The definitions and readings are in the module and in docs/decisions.md ("H5 and H6"), committed before the
-run: rehearsed on the pilot window, then run once on the confirmatory window.
+run: rehearsed on the pilot window, then run once on the confirmatory window on 30 October 2026 (f07e3f4, 82 seconds;
+a first attempt stopped with an error before showing anything, fixed in 0.33.2). The executed copy is kept with the
+data, `reports/notebooks/10_contagion.executed.ipynb`.
+
+The Aave-family lending pools were full in 832 pool-hours (154 spells), nearly all in the rsETH episode of April 2026:
+Core WETH from 20:00 on 18 April for 259 hours, Core USDT for 135 hours from 02:00 on 19 April, Core USDC for 45 and
+then 44 hours, and USDe and DAI in shorter spells.
+
+| Pooled over the full hours | |
+| --- | --- |
+| Stranded borrowing | $492m |
+| Its share of the borrowed pools' borrowing | 18.8% |
+| Its share of their rise in utilisation (in dollars of borrowing) | 107% (other flows pulled utilisation down) |
+| The borrowed pools' pure 24-hour outflow, full hours against matched hours | 3.67% against 1.83%; 29 of 43 pairs above |
+
+**Readings.** Borrowing carries the squeeze, the borrowed pools' suppliers leave more, and contagion through borrowing
+is seen. Most of it runs from Core USDT. Its stranded suppliers borrowed $298m of USDe: 78% of USDe's borrowing in
+those hours, and 85% of the rise in its utilisation (29 of 34 points). They also borrowed $104m of USDC (53% of its
+borrowing, 48% of its rise). WETH's stranded pure suppliers borrowed little: $14m of USDC, 3% of its borrowing then.
+
+**Routes out**, in the spell and the day after it, as shares of the stranded pure suppliers' balance when the pool
+filled:
+
+| Pool (balance when it filled) | Withdrawn as cash appeared | aTokens transferred out | Borrowed elsewhere |
+| --- | --- | --- | --- |
+| Core WETH ($1.39bn) | 26% | 37% | 2% |
+| Core USDT ($3.23bn) | 53% | 7% | 14% |
+| Core USDC ($2.12bn) | 27% | 6% | 6% |
+
+**Order of exits.** In the rsETH episode the 10 largest pure suppliers led in every large Core pool, in Prime WETH and
+in SparkLend WETH. In Core WETH they withdrew 35% of their $881m within the day, half of it within two hours of the
+exploit; the other 13,867 wallets withdrew 16% of their $313m, half of it after four hours. In Core USDT the 10
+largest withdrew 42% of $1.79bn, half within 101 minutes; the rest withdrew 21%, half after ten hours. In the crash of
+10 October 2025 the order was mixed.
+
+**Limits.** One episode carries nearly all of it. The matched hours are calm hours, so the borrowed pools' higher
+outflow cannot be told apart from the crisis's own news; the design asks for signs and sizes, not a test. A transfer
+of aTokens moves the claim: it may be a sale or a move between one holder's wallets, and who received them is not
+traced here.
 
 ## Chunks 11 and 12
 
