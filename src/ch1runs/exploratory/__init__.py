@@ -15,6 +15,8 @@ they find is recorded as exploratory (docs/pipeline.md).
   against matched hours, the routes out of the full pool and the order of exits in the named episodes.
 * `buffers`: H6 (the design's exploratory row): equation (1) with S1 and S1 x U interacted with Umbrella's cover of
   Core USDC, USDT and WETH from 5 June 2025: whether the response and its gradient fall together.
+* `receivers`: beside H5 (asked for after its run): to whom the stranded suppliers of a full pool transferred their
+  aTokens, and what the receivers did with them (borrowed against them, withdrew them, passed them on, held them).
 
 Nothing here is part of a registered test: no record (G2's, G2s's, H3's) names these files, and the registered
 packages (analysis, secondary, h3) do not import them.

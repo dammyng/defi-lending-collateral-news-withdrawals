@@ -3,6 +3,16 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.35.0, 30 Oct 2026
+
+Exploratory, beside H5 (asked for after notebook 10's run): `exploratory/receivers.py`, to whom the stranded pure
+suppliers of each full spell of six hours or more transferred their aTokens, in the spell and the day after it. Each
+receiver is classed, first match first, as an exchange or a protocol's own account, one that borrowed in the market
+after receiving, one that withdrew from the pool, one that passed the aTokens on, or one that held them; also by
+the receiver's type, whether the supplier sent the transaction itself, whether it was inside a call to another
+contract than the aToken, and the largest receivers with R15's label. A description, written before it is run;
+tests/test_receivers.py.
+
 ## 0.34.1, 30 Oct 2026
 
 `qa allocators` counts the vaults' daily reads from each vault's first study-pool event on, and the days read before
