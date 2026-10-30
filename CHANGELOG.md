@@ -3,6 +3,22 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.34.0, 30 Oct 2026
+
+Exploratory: H6, loss buffers (Experimental design v2, H6 and equation (7)). Nothing registered changes: no record
+names these files, and `ch1runs g2`, `ch1runs g2s` and `ch1runs g2h3` still pass. Its readings are written in the
+module and committed before it is run; rehearsed on the blinded pilot with a stand-in date, as the pilot ends before
+Umbrella.
+
+- `exploratory/buffers.py`: equation (1) as registered, with S1 and S1 x U interacted with CP, Core USDC, USDT and
+  WETH from 5 June 2025 (Umbrella's activation); the covered pools' phi and beta before and after, their response at
+  their mean utilisation with the old coefficients and the new, beta / phi before and after and its change (delta
+  method), and the readings.
+- Notebook 11 (`11_loss_buffers.ipynb`): the confirmatory window only.
+- tests/test_buffers.py: a buffer that halves the response and its gradient (the prediction holds), one that turns
+  the gradient alone (it fails), and the readings.
+- Docs: decisions.md (H6's reading), pipeline.md, notebooks/README.md, the README.
+
 ## 0.33.2, 30 Oct 2026
 
 H5's first run on the confirmatory window stopped with an error before showing anything: under the analysis

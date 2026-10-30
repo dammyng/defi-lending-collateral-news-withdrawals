@@ -13,6 +13,8 @@ they find is recorded as exploratory (docs/pipeline.md).
 * `contagion`: H5 (the design's exploratory row): when a lending pool is full, its stranded suppliers' borrowing in
   the market's other pools, its share of their borrowing and of their rise in utilisation, their suppliers' outflow
   against matched hours, the routes out of the full pool and the order of exits in the named episodes.
+* `buffers`: H6 (the design's exploratory row): equation (1) with S1 and S1 x U interacted with Umbrella's cover of
+  Core USDC, USDT and WETH from 5 June 2025: whether the response and its gradient fall together.
 
 Nothing here is part of a registered test: no record (G2's, G2s's, H3's) names these files, and the registered
 packages (analysis, secondary, h3) do not import them.

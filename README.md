@@ -79,7 +79,7 @@ chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md). 0.30.0 adds noteboo
 the direct holders and the managed suppliers apart; neither amplifies, and holder type makes no difference. 0.31.0
 builds R20, the allocators' own flows and idle cash, and 0.32.0 adds notebook 09, their cash hoarding, its readings
 and the paper's go/no-go written before it reads them. 0.33.0 adds notebook 10, H5: contagion through borrowing
-when a pool is full, its readings written before it is run.
+when a pool is full, its readings written before it is run; 0.34.0 adds notebook 11, H6: the loss buffers.
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |

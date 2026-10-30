@@ -1995,6 +1995,15 @@ outflow cannot be told apart from the crisis's own news; the design asks for sig
 of aTokens moves the claim: it may be a sale or a move between one holder's wallets, and who received them is not
 traced here.
 
+## H6: loss buffers (notebook 11, exploratory; 0.34.0)
+
+`exploratory/buffers.py` and notebook 11 estimate the design's equation (7): equation (1) as registered, with S1 and
+S1 × U interacted with Umbrella's cover of Core USDC, USDT and WETH from 5 June 2025. The question is whether the
+covered pools' response to S1 and its utilisation gradient fall together, leaving β/φ unchanged. The readings,
+written before the run, say beforehand that the prediction cannot be read where β before holds zero, as H1 found. The
+pilot ends before Umbrella, so the notebook runs on the confirmatory window only; it was rehearsed on the blinded
+pilot with a stand-in date.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
@@ -2010,7 +2019,7 @@ traced here.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.33.0)
+## Module map (version 0.34.0)
 
 | Module | Role |
 | --- | --- |
@@ -2101,4 +2110,5 @@ traced here.
 | `exploratory/suppliers.py` | Exploratory, for the paper (decided on 27 October 2026): equation (1) for the direct holders and the managed suppliers (vaults and other contracts) apart, the managed part's outflow exact, the difference of their β from one stacked regression with joint errors, and each part's response at its mean utilisation, with the readings written before the run (0.30.0) |
 | `exploratory/hoarding.py` | Exploratory, for the paper (decided on 27 October 2026): the allocators' cash hoarding, the vault-day panel from R20, D1 and D6_state, the withdrawals and the change in idle cash on redemptions with vault and day effects and two-way clustered errors, the wrappers' rule, seven checks and the liquidity layers apart, with the readings and the paper's go/no-go written before any vault's flows or cash were read (0.32.0) |
 | `exploratory/contagion.py` | Exploratory, H5: the full hours of the Aave-family lending pools, their stranded pure suppliers' borrowing in the market's other pools and its shares of those pools' borrowing and rise in utilisation, their outflow against matched hours, the routes out of each spell, and the order of exits in the named episodes (the design's D9, computed), with the readings written before the run (0.33.0) |
+| `exploratory/buffers.py` | Exploratory, H6: equation (1) with S1 and S1 × U interacted with Umbrella's cover of Core USDC, USDT and WETH from 5 June 2025, the covered pools' response and gradient before and after, β/φ and its change, with the readings written before the run (0.34.0) |
 | `cli.py` | The `ch1runs` command |
