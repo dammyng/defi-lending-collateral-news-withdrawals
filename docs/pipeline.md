@@ -2094,6 +2094,35 @@ python -c "from ch1runs.config import load_settings; from ch1runs.exploratory im
 r = S.run(load_settings()); print(r['reading'], r['check reading'])"
 ```
 
+**What it found (exploratory).** Run once on 30 October 2026, after 2910579, the commit that holds its readings: the
+cohorts and end balances read pool by pool with the module's own `shortfall.cohort` and `shortfall.scaled`, then
+`shortfall.run` on them, which reads the rest. Its tables, the readings and the two scripts are kept with the data,
+`reports/exploratory/shortfall_2026-10-30/`. The reading: they *stayed*; the wanted withdrawals show *no sign*; *no
+difference by size*; no rival-rate flag. The check from 1 June reads the same.
+
+| From 1 May to 1 October 2026 | Treated | Placebo spans: min, median, max (n) | p, as low |
+| --- | --- | --- | --- |
+| R, Core's pure cohort (13,418 wallets, 332,485 WETH at the start) | 0.456 | 0.273, 0.449, 0.702 (25) | 0.54 |
+| R, the other WETH pools pooled; Prime alone | 0.664; 0.622 | | |
+| G, Core less the other pools | −0.208 | −0.431, 0.005, 0.288 (25) | 0.23 |
+| G_prime, Core less Prime | −0.166 | −0.347, 0.081, 0.365 (16) | 0.18 |
+| D_top, the 10 largest less the rest | −0.263 | −0.464, −0.224, 0.093 (25) | 0.31 |
+| W, wanted withdrawals a day, Core less the other pools | 0.0054 | −0.0110, −0.0010, 0.0115 (25) | 0.92 (as high, 0.12) |
+
+Core sat at 99% utilisation or more in 0.5% of the treated hours; its uncovered loss averaged 2.5% of its supply over
+the span, its supply rate 1.5% a year and its rival-rate gap 0.1 points (the placebo spans' median, 0.3).
+
+**Readings.** Core WETH's pure suppliers kept 46% of their balance of 1 May by 1 October, about the median of the 25
+earlier five-month spans, and the gaps to the other WETH pools and to Prime's alone sit inside their earlier ranges.
+Their wanted withdrawals, 0.95% of the pure balance a day, lay in the lower part of the pool's own history (0.8% to
+2.8%). From 1 June the cohort kept 68% over four months, above the median of 51%. A pool with an uncovered hole of
+about 2.6% of its supply for five months shows no sign of a run by its pure suppliers.
+
+**Limits.** The test sees only a large run: in ordinary five-month spans Core's retained share ran from 27% to 70%, so
+a run would have had to take about a fifth of the balance beyond the usual turnover to fall below them all. It cannot
+tell why they stayed: trust in the recovery proposed from 24 April, inattention or the cost of leaving. aWETH's price
+on the secondary market after 6 May would say, and is not read here.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
