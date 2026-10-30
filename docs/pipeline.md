@@ -2025,6 +2025,23 @@ outflow cannot be told apart from the crisis's own news; the design asks for sig
 of aTokens moves the claim: it may be a sale or a move between one holder's wallets, and who received them is not
 traced here.
 
+**Who received the aTokens** (`exploratory/receivers.py`, 0.35.0, written before it was run and run once the same
+day). The trace follows each transfer of a spell's stranded pure suppliers, in the spell and the day after it, to its
+receiver, classed by what the receiver did next:
+
+| Spell (aTokens transferred out) | Withdrew them later | Held them | Passed them on | Borrowed against them |
+| --- | --- | --- | --- | --- |
+| Core WETH, from 18 April ($520m, 37% of the stranded balance) | 55% | 25% | 18% | 2% |
+| Core USDT, from 19 April ($238m, 7%) | 52% | 1% | 7% | 40% |
+| Core USDC, from 19 April ($128m, 6%) | 84% | 0% | 3% | 13% |
+
+None went to an exchange's or a protocol's own account. Most of Core WETH's were moved inside calls to other
+contracts (81%), and the two largest receivers, unlabelled contracts, took $172m from about 700 suppliers through
+Uniswap v4's Universal Router and withdrew the WETH as cash came back: stranded claims sold on a market to holders
+willing to wait, at a price not measured here. In Core USDT, $96m went from one supplier through a Safe to one wallet
+that then borrowed. With these, borrowing took 2.6% of Core WETH's stranded balance out (1.8% directly), 16.5% of
+Core USDT's (13.5%) and 6.5% of Core USDC's (5.7%).
+
 ## H6: loss buffers (notebook 11, exploratory; 0.34.0)
 
 `exploratory/buffers.py` and notebook 11 estimate the design's equation (7): equation (1) as registered, with S1 and
