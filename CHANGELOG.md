@@ -3,6 +3,15 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.37.0, 30 Oct 2026
+
+Exploratory, beside H5 and the shortfall test (asked for on 30 October 2026, before any aWETH price was read):
+`exploratory/claimprice.py`, aWETH's price in WETH on Uniswap v3's two aWETH/WETH pools before the exploit of 18 April
+2026, in Core WETH's full spell and after it, from the pools' swaps; what the sellers gave up in the lock, and the
+discount against the shortfall that Aave's incident report modelled on Core WETH. `claimprice.pull` fetches the pools'
+Swap, Mint and Burn logs with the pipeline's RPC into `exploratory/E1_aweth_pool_logs`, outside the frozen data.
+Readings written in the module before the pull. tests/test_claimprice.py.
+
 ## 0.36.0, 30 Oct 2026
 
 Exploratory, beside H5 (asked for on 30 October 2026, before any balance, flow or utilisation of Core WETH after April

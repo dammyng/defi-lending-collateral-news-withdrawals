@@ -2131,6 +2131,36 @@ $1.7bn of ether left Aave as staking loops unwound, with no loss in sight; Febru
 heavy month, but not beyond what ordinary reallocations by large holders have produced. Whether May's exits came as
 cash returned after the full spell or after the deficit was recorded on 6 May is not read here.
 
+## Beside H5: the price of a stuck claim (exploratory; 0.37.0)
+
+aWETH redeems one for one in WETH whenever Core WETH holds spare cash, so a sale below par is arbitraged away at once
+by buying and withdrawing. In Core WETH's full spell of 18 to 29 April 2026 that arbitrage stopped: a supplier could
+leave only by selling the claim, and a borrower with WETH debt could buy it below par and retire it against the debt
+at par (repayWithATokens), which needs no spare cash. `exploratory/claimprice.py` reads the claim's price from the
+swaps of Uniswap v3's two aWETH/WETH pools (R12_destination_probes: 0xad729a…, trading from April 2025, and 0xb6dab6…,
+opened on 19 April 2026), before the exploit, in the lock and after it. After the lock the price cannot say whether
+the market believed the recovery: once cash is back it is pinned at par whatever the market thinks of the deficit.
+Its readings were written in the module and committed before any price was read.
+
+The statistic is the volume-weighted discount on aWETH sold into the pools, 1 − WETH paid / aWETH sold. Before the
+exploit it is *at par* below 0.1%; in the lock it shows *a discount* at 0.5% or more, and is read against a benchmark
+B, the shortfall on Core WETH modelled in the first scenario of Aave's incident report of 20 April (1.54%) plus the
+interest a buyer waited for (the hour's supply rate times the lock's remaining hours): *less than the modelled loss*
+below half of B, *about the modelled loss* up to twice B, *more than the modelled loss (a price for liquidity)* above
+it; after the lock it is *back at par* below 0.1%. Beside them: what the sellers gave up in the lock, in WETH and in
+dollars, the discount day by day and pool by pool, and D1's aWETH retired against debt, withdrawn and transferred in
+the lock. Trades elsewhere (CoW Protocol's solvers' own inventory, over the counter) are not seen.
+
+The pools' logs are pulled with the pipeline's RPC (18 months, April 2025 to September 2026) into
+`exploratory/E1_aweth_pool_logs`, outside the frozen data, then read:
+
+```bash
+.venv/bin/python -c "from ch1runs.config import load_settings; from ch1runs.exploratory import claimprice as P; \
+print(P.pull(load_settings()))"
+.venv/bin/python -c "from ch1runs.config import load_settings; from ch1runs.exploratory import claimprice as P; \
+print(P.run(load_settings())['reading'])"
+```
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
@@ -2144,7 +2174,7 @@ cash returned after the full spell or after the deficit was recorded on 6 May is
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.36.0)
+## Module map (version 0.37.0)
 
 | Module | Role |
 | --- | --- |
@@ -2238,4 +2268,5 @@ cash returned after the full spell or after the deficit was recorded on 6 May is
 | `exploratory/buffers.py` | Exploratory, H6: equation (1) with S1 and S1 × U interacted with Umbrella's cover of Core USDC, USDT and WETH from 5 June 2025, the covered pools' response and gradient before and after, β/φ and its change, with the readings written before the run (0.34.0) |
 | `exploratory/receivers.py` | Exploratory, beside H5: to whom the stranded pure suppliers of each full spell transferred their aTokens, each receiver classed by what it did next, by type and by how the transfer was sent, and the largest receivers with R15's label (0.35.0) |
 | `exploratory/shortfall.py` | Exploratory, beside H5: whether Core WETH's pure suppliers ran after the deficit of 6 May 2026, the cohorts' retained shares against the other WETH lending pools and the five-month spans before the exploit, the wanted withdrawals and the ten largest against the rest, with the readings written before the run (0.36.0) |
+| `exploratory/claimprice.py` | Exploratory, beside H5: aWETH's price on Uniswap v3's two aWETH/WETH pools before the exploit, in Core WETH's lock and after it, from their swaps (pulled into `exploratory/E1_aweth_pool_logs`), what the sellers gave up and the discount against the modelled loss, with the readings written before the run (0.37.0) |
 | `cli.py` | The `ch1runs` command |

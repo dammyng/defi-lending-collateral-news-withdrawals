@@ -20,6 +20,9 @@ they find is recorded as exploratory (docs/pipeline.md).
 * `shortfall`: beside H5 (asked for on 30 October 2026, before Core WETH's balances after April 2026 were read):
   whether Core WETH's pure suppliers ran from the pool after its deficit of 6 May 2026 (a pool that broke the buck),
   against the other WETH lending pools and the five-month spans before the exploit.
+* `claimprice`: beside H5 and `shortfall` (asked for on 30 October 2026, before any aWETH price was read): aWETH's
+  price on Uniswap v3's aWETH/WETH pools before the exploit of 18 April 2026, in Core WETH's lock and after it, and
+  what the sellers of stuck claims gave up.
 
 Nothing here is part of a registered test: no record (G2's, G2s's, H3's) names these files, and the registered
 packages (analysis, secondary, h3) do not import them.
