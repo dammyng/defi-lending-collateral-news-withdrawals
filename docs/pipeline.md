@@ -1895,7 +1895,10 @@ USDT 6%, Prime WETH 4%, Core DAI 1%), and $1m or more in 89,249 of the primary s
 versions, for both outcomes), and neither part's response to bad news at its mean utilisation is distinguishable
 from zero. The direct holders' response is 0.0008 of their balance over a day for each per cent of adverse move, its
 interval reaching 0.0018, about a tenth of a typical day's outflow (1.73%). So H1's null does not hide two parts
-pulling apart, and there is little run on bad news for utilisation to amplify in the first place. For the paper, the
+pulling apart, and a pool whose collateral falls further than the others' in the same hour loses little more of its
+suppliers' balance, leaving little for utilisation to amplify. That is narrower than no runs: the hour's fixed
+effects take out whatever moves every pool at once, a market-wide run among them, and S1 is news about the
+collateral, against which liquidations protect the suppliers, not about the pools' solvency. For the paper, the
 reading written before the run is that the holder-type channel is absent: the case for a paper in the line of the
 fund-fragility literature (Chen, Goldstein and Jiang 2010; Goldstein, Jiang and Ng 2017; Morris, Shim and Shin 2017)
 rests on the allocators' cash hoarding, the second analysis of 27 October, which needs new data.
@@ -1916,8 +1919,32 @@ ch1runs vault-flows                      # R20: the vaults, their flows and thei
 ch1runs qa allocators                    # reports/qa/chunk12_allocators.md
 ```
 
-The analysis, with its readings written before it reads the vaults' flows and cash, follows in
-`exploratory/hoarding.py` and notebook 09.
+The analysis follows (0.32.0, below).
+
+## For the paper: the allocators' cash hoarding (notebook 09, exploratory; 0.32.0)
+
+`exploratory/hoarding.py` and notebook 09 build the vault-day panel that the decision of 27 October 2026 describes,
+from R20, D1 and D6_state:
+
+* R and D, the vault's own redemptions and deposits;
+* W and S, its withdrawals from and supplies to the study's pools of its own asset, each transaction netted across
+  them;
+* C, its idle cash at the day's end;
+* each of them over its total assets at the end of the day before;
+* U, its pools' utilisation at the day's start, weighted by its balances in them.
+
+Two regressions follow, with vault and day fixed effects and errors clustered by vault and by day: the withdrawals,
+and the change in idle cash, on redemptions, redemptions × U, U and deposits. Read per dollar redeemed at the mean U:
+
+* a vault that passes redemptions through withdraws a dollar and leaves its cash alone;
+* a pecking order pays from cash;
+* a hoarder withdraws more and keeps the rest.
+
+The prediction is that the cash kept rises with U. The analysis's rules (the wrappers left out, the sample, seven
+checks), its readings and the paper's go/no-go were written in the module (and in docs/decisions.md, "The paper's
+analyses"). They were committed before any vault's own flows or cash were read. The liquidity layers (Spark's and
+Grove's ALM proxies) are described apart. Once R20 is built and its checks pass, the notebook is rehearsed on the
+pilot window, then run once on the confirmatory window.
 
 ## Chunks 11 and 12
 
@@ -1933,7 +1960,7 @@ The analysis, with its readings written before it reads the vaults' flows and ca
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.31.0)
+## Module map (version 0.32.0)
 
 | Module | Role |
 | --- | --- |
@@ -2022,4 +2049,5 @@ The analysis, with its readings written before it reads the vaults' flows and ca
 | `h3/record.py` | H3's registration: the record `docs/g2h3_record.json` and its check, `ch1runs g2h3`, D7's freeze and files among what it checks (chunk 12, 0.29.0) |
 | `exploratory/concentration.py` | Exploratory, after G3s: H1-S's C taken apart into concentration within the pure suppliers, their share of the pool and the buffer, freed in equation (1b), beside equation (2)'s bins, and β_c without each pool; its readings written in the module before it was run (chunk 12, 0.27.0) |
 | `exploratory/suppliers.py` | Exploratory, for the paper (decided on 27 October 2026): equation (1) for the direct holders and the managed suppliers (vaults and other contracts) apart, the managed part's outflow exact, the difference of their β from one stacked regression with joint errors, and each part's response at its mean utilisation, with the readings written before the run (0.30.0) |
+| `exploratory/hoarding.py` | Exploratory, for the paper (decided on 27 October 2026): the allocators' cash hoarding, the vault-day panel from R20, D1 and D6_state, the withdrawals and the change in idle cash on redemptions with vault and day effects and two-way clustered errors, the wrappers' rule, seven checks and the liquidity layers apart, with the readings and the paper's go/no-go written before any vault's flows or cash were read (0.32.0) |
 | `cli.py` | The `ch1runs` command |

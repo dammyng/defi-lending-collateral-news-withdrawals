@@ -3,6 +3,25 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.32.0, 30 Oct 2026
+
+Exploratory, for the paper: the allocators' cash hoarding, the second analysis decided on 27 October 2026
+(docs/decisions.md). Nothing registered changes: no record names these files, and `ch1runs g2`, `ch1runs g2s` and
+`ch1runs g2h3` still pass. Its rules (which vaults are wrappers, the sample, seven checks), its readings and the
+paper's go/no-go are written in the module and committed before any vault's own flows or cash were read.
+
+- `exploratory/hoarding.py`: the vault-day panel from R20, D1 and D6_state (redemptions and deposits, withdrawals
+  from and supplies to the study's pools of the vault's own asset, idle cash, all over total assets the day before,
+  and the utilisation of the vault's pools at the day's start); the two regressions with vault and day effects and
+  errors clustered by vault and by day; the checks; the readings; the liquidity layers described apart.
+- Notebook 09 (`09_cash_hoarding.ipynb`), with WINDOW "pilot" until its one run on the confirmatory window.
+- tests/test_hoarding.py: a made-up world of hoarding allocators (the estimates recover the planted response and
+  the readings say go), the same world following a pecking order (no-go), wrappers and vaults with no pool of their
+  own asset told apart, the panel adding up, and the two-way clustered errors against least squares with dummies.
+- Docs: decisions.md (the analysis's rules and readings), pipeline.md, notebooks/README.md, the README. Notebook
+  08's finding is stated more narrowly in pipeline.md: the hour's fixed effects take out whatever moves every pool
+  at once, and S1 is news about the collateral, not about the pools' solvency, so it does not say runs are absent.
+
 ## 0.31.0, 30 Oct 2026
 
 For the paper: R20, the data of the allocators' cash-hoarding analysis decided on 27 October 2026

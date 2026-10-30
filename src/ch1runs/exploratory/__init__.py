@@ -6,6 +6,10 @@ they find is recorded as exploratory (docs/pipeline.md).
   H1-S's C taken apart into concentration within the pure suppliers, their share of the pool and the buffer.
 * `suppliers`: for the paper (decided on 27 October 2026, before it was estimated): equation (1) for the direct
   holders and the managed suppliers (vaults and other contracts) apart, and the difference of their beta.
+* `hoarding`: for the paper (decided on 27 October 2026, before any vault's own flows or cash were read): how the
+  allocators (ERC-4626 vaults holding a study pool, R20) meet their depositors' redemptions, from idle cash, by
+  passing them through or by withdrawing more and hoarding the rest, and whether more so where their pools are
+  fuller; the liquidity layers described apart.
 
 Nothing here is part of a registered test: no record (G2's, G2s's, H3's) names these files, and the registered
 packages (analysis, secondary, h3) do not import them.

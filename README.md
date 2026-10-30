@@ -76,7 +76,9 @@ rehearsed on the blinded pilot, with H3's record and its check (`ch1runs g2h3`),
 (git tag `code-g2h3`) and notebook 07 run once: β_w is not significant (p = 0.60, the same after Holm's
 adjustment), so H1-S's reversal stays the family's one rejection (docs/pipeline.md, G3s, H3). The rest of
 chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md). 0.30.0 adds notebook 08, exploratory, for the paper:
-the direct holders and the managed suppliers apart; neither amplifies, and holder type makes no difference.
+the direct holders and the managed suppliers apart; neither amplifies, and holder type makes no difference. 0.31.0
+builds R20, the allocators' own flows and idle cash, and 0.32.0 adds notebook 09, their cash hoarding, its readings
+and the paper's go/no-go written before it reads them.
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
