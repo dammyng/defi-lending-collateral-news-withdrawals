@@ -1900,6 +1900,25 @@ reading written before the run is that the holder-type channel is absent: the ca
 fund-fragility literature (Chen, Goldstein and Jiang 2010; Goldstein, Jiang and Ng 2017; Morris, Shim and Shin 2017)
 rests on the allocators' cash hoarding, the second analysis of 27 October, which needs new data.
 
+## For the paper: the allocators' flows and idle cash (R20; 0.31.0)
+
+The second analysis added for the paper on 27 October 2026: whether ERC-4626 vaults that lend in the study's pools
+hoard cash when their own depositors redeem, the analogue of Morris, Shim and Shin (2017). It needs data the
+pipeline did not have: each vault's own deposits and redemptions and its idle cash, day by day. `allocators.py`
+(`ch1runs vault-flows`) builds them: the vault list from R15 and D1 (454 vaults, 182 of them of USDC, 69 of USDT and
+63 of WETH; 356 touch one pool), their ERC-4626 Deposit and Withdraw logs, decoded, and at the end of each day their
+balance of their own asset and their totalAssets(), with Multicall3. It reads the endpoint, about 7,500 calls of
+Multicall3 and the logs of 36 months, and resumes month by month; `qa_allocators.py` (`ch1runs qa allocators`)
+checks that every month is built and current, every log decoded and 99% of the vault-days read.
+
+```bash
+ch1runs vault-flows                      # R20: the vaults, their flows and their daily cash (the endpoint)
+ch1runs qa allocators                    # reports/qa/chunk12_allocators.md
+```
+
+The analysis, with its readings written before it reads the vaults' flows and cash, follows in
+`exploratory/hoarding.py` and notebook 09.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
@@ -1914,7 +1933,7 @@ rests on the allocators' cash hoarding, the second analysis of 27 October, which
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.30.0)
+## Module map (version 0.31.0)
 
 | Module | Role |
 | --- | --- |
@@ -1976,6 +1995,8 @@ rests on the allocators' cash hoarding, the second analysis of 27 October, which
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
 | `exits.py` | D7, the wallets' exit histories: H3's risk-set sample for Aave v3's lending pools (the risk set, the exit rule and its 24-hour sit-out, every exit with 20 controls drawn by hash and their sampling weights, the gas cost of the hour before), and D7's own checksum file, `CHECKSUMS_D7.sha256` (chunk 12, 0.28.0) |
 | `qa_exits.py` | Checks and report for D7: built and current, the counts against D6_outcomes, the strata and the exit rule, the weights and weighted balances against the risk sets, 50 exits re-derived from D1, the gas cost (chunk 12, 0.28.0) |
+| `allocators.py` | R20, the allocators' flows and idle cash, for the paper: the vaults (R15's ERC-4626 vaults with a study-pool event in D1), their Deposit and Withdraw logs decoded, and each day's end their balance of their own asset and their totalAssets() (chunk 12, 0.31.0) |
+| `qa_allocators.py` | Checks and report for R20: built and current, every log decoded, 99% of the vault-days read (chunk 12, 0.31.0) |
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
 | `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |

@@ -618,6 +618,16 @@ A month reads D7's four months before it (the sit-outs that cross into it and th
 built in order and a change to one leaves those after it to be rebuilt. `--checksums` does not write over the file
 an `exits-v*` tag records, unless `--force`; data v2.2's `CHECKSUMS.sha256` is never touched.
 
+### The allocators' flows (R20, chunk 12, 0.31.0)
+
+For the paper's cash-hoarding analysis: the vaults that lend in the study's pools, their own deposits and
+redemptions, and their idle cash at the end of each day. It reads the endpoint and resumes month by month:
+
+```bash
+ch1runs vault-flows                      # the vault list, then each month's logs, flows and daily cash
+ch1runs qa allocators                    # reports/qa/chunk12_allocators.md
+```
+
 ### Governance actions and incidents (chunk 6, 0.6.1)
 
 R18 reads the governance contracts in `config/governance.yaml` over the whole hour index, and joins them to
@@ -726,7 +736,7 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|failed|exits|all`
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|failed|exits|allocators|all`
 reads the data, never changes it, and writes `reports/qa/<check>.md` (to read) and `.json` (for scripts). The
 command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 12 until they have data.
 
@@ -752,6 +762,7 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 | 10, D6_destinations | the exchanges' wallets built from the reference files as they are now; every address that received withdrawn funds probed at the extraction's last block (at most 1% of reads failed); the deposit addresses current; every month current; each row's classes adding up to its withdrawals, none below zero; the groups' withdrawals adding up to D6_state's, pool by pool and month by month; every withdrawal with its R12 window; no shock or exposure table among the inputs; 50 deposit addresses drawn for the hand check |
 | 11, R14 | the months those in which a lending or low-utilisation pool passed 95% utilisation, and no other; every month built from its stored answer under the current rules; every answer the code's query (its SQL for one of the layouts of `traces`, the dataset, the pools and selectors, the month's bounds) with the revert data; no row malformed; every row a failed withdrawal; revert data and reasons only on the calls that failed; A5's reading: on the Aave-family Pools, `Panic(0x11)` above the hour's spare cash at least half the time, each of the owner's own refusals at most a tenth of the time (where it has 20 calls) |
 | 12, D7 | (`qa exits`) every market-month D6 has for Aave v3 built under the current rules and from its current inputs; each pool-hour's count of pure suppliers holding $1 or more D6_outcomes'; every stratum one exit and at most 20 controls at its pool-hour, none of which exits there; every exit starting in hour t + 1, reaching half its feasible exit over 24 hours and holding $1 or more, no wallet starting two exits from a pool within 24 hours; the weights of each pool-hour adding up to its risk set, and the weighted balances to the risk sets' within 5%; 50 exits, drawn by hash, re-derived from D1 alone; the gas cost known in 99% of rows or more |
+| 12, R20 | (`qa allocators`) the vault list built, every vault with its asset's decimals; every month with its logs, decoded flows and daily cash reads, current; every log decoded; 99% of the vault-days read |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check

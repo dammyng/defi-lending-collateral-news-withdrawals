@@ -1137,6 +1137,42 @@ Columns: `snapshot_utc`, `block_number`, `kind`, `market_id`, `borrower` (positi
 (int64, seconds), `fee`; position rows: `supply_shares`, `borrow_shares`, `collateral`; `read_ok` (bool). The
 amounts are strings; the assets are as of the market's last accrual (`last_update`).
 
+## R20: the allocators' flows and idle cash (chunk 12, 0.31.0)
+
+For the paper's cash-hoarding analysis (decided on 27 October 2026, docs/decisions.md): ERC-4626 vaults that hold a
+position in a study pool, their own depositors' flows and their idle cash. Built by `ch1runs vault-flows`
+(`allocators.py`) from R15, D1 and the endpoint; checked by `ch1runs qa allocators`.
+
+### `raw/R20_vaults.parquet`
+
+One row per vault · key `address`. R15's wallets of type `vault` (asset() and totalAssets() answer), with their
+asset from R15's probe, that have a balance change in a study pool in D1. Columns: `address`, `asset`,
+`asset_decimals` (decimals(), read once at the hour index's last block), `detail` (R15's), `first_event_block`,
+`first_event_utc`, `last_event_block`, `last_event_utc`, `events` (D1 rows), `pools` (the study pools touched) and
+`reads_from_utc` (the first day of its cash reads: 31 days before its first event, or the start of the hourly
+state).
+
+### `source/vault_logs/month=YYYY-MM/part-0.parquet`
+
+Their ERC-4626 Deposit and Withdraw logs, as returned (the raw-log layout; filtered on the two topics).
+
+### `raw/R20_vault_flows/month=YYYY-MM/part-0.parquet`
+
+One row per event · key (`transaction_hash`, `log_index`). Columns: `vault`, `block_number`, `hour_utc`,
+`transaction_hash`, `log_index`, `event` (Deposit, Withdraw), `kind` (`deposit`, `redemption`), `assets` and
+`shares` (exact integers as text, in the asset's and the vault's units), `sender`, `owner`, `receiver` (the last for
+a redemption).
+
+### `raw/R20_vault_cash/month=YYYY-MM/part-0.parquet`
+
+One row per vault and day · key (`vault`, `day_utc`). The vault's idle cash, its balance of its own asset (`cash`),
+and its `total_assets`, at the end of the day: at the last block before 00:00 UTC of the next day (`snapshot_utc`,
+`block_number`); `cash_ok` and `total_ok` say whether each read succeeded. From its `reads_from_utc` to the end of
+the data.
+
+Which vaults are wrappers whose only asset is one aToken, left out of the analysis by the decision, is the
+analysis's to say from these tables, not the build's.
+
 ## D1: ledger of balance changes (chunk 7, 0.5.0)
 
 ### `derived/D1_ledger/market=<market>/month=YYYY-MM/part-0.parquet`
@@ -1849,7 +1885,8 @@ records, unless `--force`.
 `chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
 `chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`, `chunk8_positions.md|json` (0.7.0),
 `chunk9_returns.md|json`, `chunk9_exposure.md|json`, `chunk9_panel.md|json` and `chunk9_shocks.md|json` (0.8.0),
-`chunk10_destinations.md|json` (0.10.0), `chunk12_exits.md|json` (0.28.0): checks with pass or fail and summary
+`chunk10_destinations.md|json` (0.10.0), `chunk12_exits.md|json` (0.28.0), `chunk12_allocators.md|json`
+(0.31.0): checks with pass or fail and summary
 tables; the JSON records when it was written (`written_utc`, from 0.13.0). `reports/data_report.md|json` (0.13.0,
 `ch1runs report`): the data
 report for the freeze, built from the QA reports, the manifests, the hand checks and docs/decisions.md (the

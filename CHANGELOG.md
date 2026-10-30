@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.31.0, 30 Oct 2026
+
+For the paper: R20, the data of the allocators' cash-hoarding analysis decided on 27 October 2026
+(docs/decisions.md). Nothing registered changes: no record names these files, and `ch1runs g2`, `ch1runs g2s` and
+`ch1runs g2h3` still pass.
+
+- `allocators.py` and `ch1runs vault-flows`: the vaults (R15's ERC-4626 vaults with a study-pool event in D1), their
+  ERC-4626 Deposit and Withdraw logs and their decoding (R20_vault_flows), and at the end of each day their balance of
+  their own asset and their totalAssets() (R20_vault_cash), month by month, resumable.
+- `qa_allocators.py` and `ch1runs qa allocators` (and in `qa all`): built and current, every log decoded, 99% of the
+  vault-days read; `reports/qa/chunk12_allocators.md|json`.
+- tests/test_allocators.py.
+- Docs: data_dictionary.md (R20), decisions.md (the paper's analyses), pipeline.md, the README.
+
 ## 0.30.0, 30 Oct 2026
 
 Exploratory, for the paper: the split of the pure suppliers decided on 27 October 2026 (docs/decisions.md, second

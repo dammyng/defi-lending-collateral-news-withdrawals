@@ -681,6 +681,20 @@ def cmd_stablecoin_supply(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_vault_flows(settings: Settings, args) -> int:
+    """Chunk 12: the allocators' own flows and idle cash (R20), for the paper's cash-hoarding analysis."""
+    from ch1runs.allocators import build_allocators, vault_months
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    hour_index = HourIndex.from_store(store)
+    with _client(settings) as client:
+        out = build_allocators(settings, client, store, hour_index,
+                               vault_months(settings, args.start_month, args.end_month), force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or "all months already complete")
+    return 0
+
+
 def cmd_governance(settings: Settings, args) -> int:
     from ch1runs.governance import build_governance
     from ch1runs.timeindex import HourIndex
@@ -1037,6 +1051,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 11 (R14, the withdrawals that failed) not run yet: its checks are skipped")
         else:
             ok &= qa_failed(settings, store)
+    if args.which in ("allocators", "all"):
+        from ch1runs.allocators import VAULTS
+        from ch1runs.qa_allocators import qa_allocators
+
+        if args.which == "all" and not store.file(*VAULTS).is_file():
+            print("chunk 12 (R20, the allocators' flows) not run yet: its checks are skipped")
+        else:
+            ok &= qa_allocators(settings, store)
     if args.which in ("exits", "all"):
         from ch1runs.exits import D7
         from ch1runs.qa_exits import qa_exits
@@ -1279,7 +1301,10 @@ def build_parser() -> argparse.ArgumentParser:
             ("morpho-borrows", cmd_morpho_borrows,
              "chunk 6: Morpho Blue borrows, repayments and liquidations R19, with month-end reads of the contract"),
             ("stablecoin-supply", cmd_stablecoin_supply,
-             "chunk 6: USDC and USDT mints and burns (R12), with month-end reads of their total supply")):
+             "chunk 6: USDC and USDT mints and burns (R12), with month-end reads of their total supply"),
+            ("vault-flows", cmd_vault_flows,
+             "chunk 12: the allocators' ERC-4626 deposits and redemptions and their daily idle cash (R20), for the "
+             "paper's cash-hoarding analysis")):
         s = sub.add_parser(name, help=helptext)
         s.add_argument("--start-month", help="first month, YYYY-MM")
         s.add_argument("--end-month", help="last month, YYYY-MM")
@@ -1394,7 +1419,8 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
                                      "governance", "ledger", "labels", "transfers", "positions", "returns",
-                                     "exposure", "panel", "shocks", "destinations", "failed", "exits", "all"])
+                                     "exposure", "panel", "shocks", "destinations", "failed", "exits", "allocators",
+                                     "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("blind", help="chunk 11: draw the blinding's secret number of days once (the shocks are moved "
