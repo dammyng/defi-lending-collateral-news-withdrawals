@@ -72,8 +72,10 @@ concentration, and one pool, Core DAI, carries it. 0.28.0 builds the wallets' ex
 risk-set sample, with their checks (`qa exits`) and a checksum file of their own, to be frozen beside data
 v2.2 (git tag `exits-v1`, set the same day). 0.29.0 writes H3's code (`ch1runs.h3`) and notebook 07,
 rehearsed on the blinded pilot, with H3's record and its check (`ch1runs g2h3`), to be registered by the tag
-`code-g2h3` before its one run, which completes the family's Holm table. The rest of chunk 12 is planned in
-[docs/pipeline.md](docs/pipeline.md).
+`code-g2h3` before its one run, which completes the family's Holm table. H3 was registered the same morning
+(git tag `code-g2h3`) and notebook 07 run once: β_w is not significant (p = 0.60, the same after Holm's
+adjustment), so H1-S's reversal stays the family's one rejection (docs/pipeline.md, G3s, H3). The rest of
+chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -88,7 +90,7 @@ rehearsed on the blinded pilot, with H3's record and its check (`ch1runs g2h3`),
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
 | 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Done (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, G2 passed (29 Oct 2026), git tag `code-g2`, and G3: notebook 04 run once, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; D7, the exit histories, built and frozen (0.28.0, git tag `exits-v1`); H3's code written and rehearsed (0.29.0) |
+| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; D7 built and frozen (0.28.0, git tag `exits-v1`); H3 registered (git tag `code-g2h3`) and run once (notebook 07, 30 Oct 2026): not significant |
 
 ## Contents
 

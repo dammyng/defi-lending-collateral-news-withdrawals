@@ -8,7 +8,10 @@ log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing th
 Chunk 12 continues: H3's code, the last of the secondary family, written and rehearsed on the blinded pilot, with
 the record that will register it (decided with the author on 30 October 2026, docs/decisions.md, fourth table).
 Nothing registered changes: `ch1runs g2` and `ch1runs g2s` still pass. D7 was frozen the same day (git tag
-`exits-v1` on 2656e5c).
+`exits-v1` on 2656e5c). H3 was registered that morning (git tag `code-g2h3` on b9f717e, the commit of its record,
+`docs/g2h3_record.json`, sha256 68c2f0db9abe…), and notebook 07 then ran once on the confirmatory window
+(docs/pipeline.md, G3s, H3): β_w is not significant (p = 0.605, the same after Holm's adjustment), and the family's
+one rejection remains H1-S's.
 
 - `ch1runs.h3`: `claims`, equation (4) on D7: e, the share of the feasible exit withdrawn over 24 hours, on S1 × log
   b × U (β_w, the registered statistic), S1 × log b, log b × U and W (log b, log tenure, the 90-day exits, the

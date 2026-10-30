@@ -27,7 +27,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
 | 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Done (0.14.0 to 0.25.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test with its falsification tests, checks on the errors and robustness set; data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`; G2 passed (git tag `code-g2`) and G3 run, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; D7, the exit histories, built and frozen (0.28.0, git tag `exits-v1`); H3's code written and rehearsed (0.29.0) |
+| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; D7 built and frozen (0.28.0, git tag `exits-v1`); H3 registered (git tag `code-g2h3`) and run once (notebook 07, 30 Oct 2026): not significant |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
@@ -1669,7 +1669,7 @@ data, `reports/05_secondary_hypotheses.ipynb`, sha256 de631ba9ac44c7e4befa5be000
 | --- | --- | --- | --- | --- | --- |
 | H1-S | β_c on S1 × C, equation (1b) (positive) | −0.00096 (0.00036); −0.00167 to −0.00026 | 0.007 | 0.029 | Significant, with the sign against the prediction: at the same utilisation, the response is weaker where the ten largest claims are large beside spare cash |
 | H2 | β more than 3 pp above the kink less β from 5 pp below to it, equation (2) (negative) | −0.0118 (0.0100); −0.0315 to 0.0079 | 0.241 | 0.482 | Not significant; the predicted sign |
-| H3 | β_w, equation (4) (positive) | To follow | — | — (its p counts as 1) | — |
+| H3 | β_w, equation (4) (positive) | 0.000031 (0.000059); −0.000085 to 0.000146 (run after its own registration: G3s, H3, below) | 0.605 | 0.605 | Not significant; the predicted sign |
 | H4 | The sum of θ over hours 1 to 24 after the flat-rate events, equation (5) (positive) | 0.0074 (0.0050); −0.0026 to 0.0175 | 0.143 | 0.430 | Not significant; the predicted sign |
 
 The checks:
@@ -1821,14 +1821,63 @@ ch1runs g2h3                         # the tag's check passing too
 
 Then notebook 07's `WINDOW` becomes "confirmatory", the one change the record allows, and the notebook runs once.
 
+## G3s, H3: H3, run once (30 October 2026)
+
+The tag `code-g2h3` was set on b9f717e at 09:07 UTC on 30 October 2026, its message carrying the record's SHA-256
+(68c2f0db9abe54b73feac1a8c03d8b1e1afbb92ba6502c5ab93150cd6c9b844e), and `ch1runs g2h3` passes all seven checks.
+Notebook 07 then ran once on the confirmatory window on the Mac (9 code cells, no error, 90 seconds; its executed
+copy saved at 09:12 UTC), its `WINDOW` the one change: its cells are those the record registers. The executed
+notebook is kept with the data, `reports/07_h3_claims.ipynb`, sha256
+cd2fbb6a01fd5a8ebdc43fed9b940f3afcd4e766668bac8c7ed279149406ca1c.
+
+The sample: 2,730,252 rows, 130,012 exits with their 2,600,240 controls in 49,130 pool-hours of the primary sample's
+five pools (Core DAI, USDC, USDT and WETH; Prime WETH) over 21,888 hours: the pool-hours with an exit among the
+102,699 the sample rule keeps. The weights add up to the risk sets and no row lacks a term. The exits' mean e is
+0.96, the controls' weighted mean 0.0060.
+
+| Statistic | Estimate (standard error) and 95% interval | p, two-sided | Reading |
+| --- | --- | --- | --- |
+| β_w on S1 × log b × U, registered (positive) | 0.000031 (0.000059); −0.000085 to 0.000146 | 0.605 (Holm-adjusted 0.605) | Not significant; the predicted sign |
+| The conditional logit's β_w (check) | −0.00099 (0.0040); −0.0089 to 0.0069 | 0.81 | Holds zero, the sign turned |
+| β_w on every Aave v3 lending pool (check: 8 pools, 134,241 exits) | 0.000035 (0.000058); −0.000080 to 0.000150 | 0.55 | As the registered estimate |
+
+The family, complete (H1-S, H2 and H4 computed again by the code `code-g2s` froze, as in G3s; H3's p-value in place
+of 1 leaves their adjusted values as they were):
+
+| Hypothesis | Registered statistic (prediction) | p, two-sided | Holm-adjusted p | Reading |
+| --- | --- | --- | --- | --- |
+| H1-S | β_c on S1 × C, equation (1b) (positive) | 0.007 | 0.029 | Significant, the sign against the prediction |
+| H2 | β more than 3 pp above the kink less β from 5 pp below to it, equation (2) (negative) | 0.241 | 0.482 | Not significant |
+| H3 | β_w on S1 × log b × U, equation (4) (positive) | 0.605 | 0.605 | Not significant |
+| H4 | the sum of θ over hours 1 to 24 after flat-rate events, equation (5) (positive) | 0.143 | 0.430 | Not significant |
+
+**Reading.** H3 is not supported. After the same adverse move in the same pool and hour, the gap between a large
+claim's response and a small one's does not widen detectably with utilisation: from 50% to 90% utilisation, a claim
+ten times larger adds 0.03 percentage points more of its feasible exit after a 1% move, the 95% interval from −0.08
+to 0.13 points, against the controls' weighted mean e of 0.60%. The logit, which reads the same comparison in odds,
+holds zero with its sign turned; on every Aave v3 lending pool β_w is much as registered.
+
+**Beside it, not tested** (section 5's chart, planned before the run): at a given utilisation a claim ten times
+larger withdraws more after bad news, (λ + β_w U) log 10, from 0.055% of its feasible exit at 50% utilisation to
+0.087% at 95%, its 95% band clear of zero above about 60%. Size matters for the response to news, about a tenth of
+the controls' mean e for each 1% move, but not more as spare cash thins. W reads as it was meant: large wallets exit
+relatively more when gas is dear (log gas cost × log b, t = 7.5); younger wallets, and those that exited in the 90
+days before, exit more (t = −38 and 30); and without news the size gap in e narrows as utilisation rises (log b × U,
+t = −2.8). H3's premise is also rare in these pools: nine in ten exits hold less than 0.12% of the pool's spare
+cash, so the test speaks to size among claims that are small beside the buffer.
+
+With H3 in, the family shows no sign that scarcity amplifies the pure suppliers' response to bad news, whether
+measured by utilisation (H1), the largest claims' coverage (H1-S), the kink (H2) or the size of a wallet's own claim
+(H3), nor that liquidity news alone moves them (H4); its one rejection remains H1-S's, against its prediction (G3s).
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
   record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
 * **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, registered and run once
-  on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); then H3
-  with the exit histories (D7, 0.28.0; its code, 0.29.0), and H5 and H6 with backstops (R16), the Lido queue
-  (R17) and episode blocks (D9);
+  on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); H3,
+  with the exit histories (D7, 0.28.0; its code, 0.29.0), registered and run once the same day (G3s, H3); then
+  H5 and H6 with backstops (R16), the Lido queue (R17) and episode blocks (D9);
   the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
   October 2026 (docs/decisions.md); in week 26 the frozen
