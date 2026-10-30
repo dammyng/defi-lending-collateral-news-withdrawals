@@ -10,6 +10,9 @@ they find is recorded as exploratory (docs/pipeline.md).
   allocators (ERC-4626 vaults holding a study pool, R20) meet their depositors' redemptions, from idle cash, by
   passing them through or by withdrawing more and hoarding the rest, and whether more so where their pools are
   fuller; the liquidity layers described apart.
+* `contagion`: H5 (the design's exploratory row): when a lending pool is full, its stranded suppliers' borrowing in
+  the market's other pools, its share of their borrowing and of their rise in utilisation, their suppliers' outflow
+  against matched hours, the routes out of the full pool and the order of exits in the named episodes.
 
 Nothing here is part of a registered test: no record (G2's, G2s's, H3's) names these files, and the registered
 packages (analysis, secondary, h3) do not import them.

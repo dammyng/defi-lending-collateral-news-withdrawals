@@ -3,6 +3,23 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.33.0, 30 Oct 2026
+
+Exploratory: H5, contagion through borrowing (Experimental design v2, H5 and equation (6)). Nothing registered
+changes: no record names these files, and `ch1runs g2`, `ch1runs g2s` and `ch1runs g2h3` still pass. Its definitions
+and readings are written in the module and committed before it is run.
+
+- `exploratory/contagion.py`: the full hours (99% or more) of the Aave-family lending pools and their spells; the
+  borrowing of their stranded pure suppliers in the market's other pools, with its share of those pools' borrowing
+  and of their rise in utilisation; those pools' pure outflow against matched hours; the routes out of each spell
+  (withdrawals, aToken transfers, borrowing); and the order of exits in the named episodes (R18), the design's D9
+  computed rather than stored.
+- Notebook 10 (`10_contagion.ipynb`), with WINDOW "pilot" until its one run on the confirmatory window.
+- tests/test_contagion.py: a made-up Aave Core whose WETH fills for a day while two stranded suppliers borrow USDC
+  and USDT (the shares, the matched outflow and the routes recovered, and contagion read as seen), and an episode
+  whose largest suppliers leave first.
+- Docs: decisions.md (H5's reading of the design), pipeline.md, notebooks/README.md, the README.
+
 ## 0.32.1, 30 Oct 2026
 
 Notebook 09 shows how its sample comes about, rule by rule (`hoarding.attrition`): descriptive, no rule or reading

@@ -1946,6 +1946,17 @@ analyses"). They were committed before any vault's own flows or cash were read. 
 Grove's ALM proxies) are described apart. Once R20 is built and its checks pass, the notebook is rehearsed on the
 pilot window, then run once on the confirmatory window.
 
+## H5: contagion through borrowing (notebook 10, exploratory; 0.33.0)
+
+`exploratory/contagion.py` and notebook 10 read H5 as the design's equation (6) describes it. For every hour an
+Aave-family lending pool starts at 99% utilisation or more, they trace the borrowing of its stranded pure suppliers
+into the market's other pools. They report that borrowing's share of those pools' borrowing and of their rise in
+utilisation, and those pools' pure outflow against matched hours. Beside them come two descriptions: the routes by
+which each spell's stranded suppliers leave (withdrawals when cash appears, aToken transfers, borrowing), and the
+order of exits in the named episodes (the design's D9, computed rather than stored). These are the hours H1 leaves
+out (A5). The definitions and readings are in the module and in docs/decisions.md ("H5 and H6"), committed before the
+run: rehearsed on the pilot window, then run once on the confirmatory window.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
@@ -1953,14 +1964,15 @@ pilot window, then run once on the confirmatory window.
 * **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, registered and run once
   on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); H3,
   with the exit histories (D7, 0.28.0; its code, 0.29.0), registered and run once the same day (G3s, H3); then
-  H5 and H6 with backstops (R16), the Lido queue (R17) and episode blocks (D9);
+  H5 (its code, 0.33.0, with the episode blocks, D9, computed rather than stored) and H6 with backstops (R16) and the
+  Lido queue (R17);
   the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
   October 2026 (docs/decisions.md); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.32.0)
+## Module map (version 0.33.0)
 
 | Module | Role |
 | --- | --- |
@@ -2050,4 +2062,5 @@ pilot window, then run once on the confirmatory window.
 | `exploratory/concentration.py` | Exploratory, after G3s: H1-S's C taken apart into concentration within the pure suppliers, their share of the pool and the buffer, freed in equation (1b), beside equation (2)'s bins, and β_c without each pool; its readings written in the module before it was run (chunk 12, 0.27.0) |
 | `exploratory/suppliers.py` | Exploratory, for the paper (decided on 27 October 2026): equation (1) for the direct holders and the managed suppliers (vaults and other contracts) apart, the managed part's outflow exact, the difference of their β from one stacked regression with joint errors, and each part's response at its mean utilisation, with the readings written before the run (0.30.0) |
 | `exploratory/hoarding.py` | Exploratory, for the paper (decided on 27 October 2026): the allocators' cash hoarding, the vault-day panel from R20, D1 and D6_state, the withdrawals and the change in idle cash on redemptions with vault and day effects and two-way clustered errors, the wrappers' rule, seven checks and the liquidity layers apart, with the readings and the paper's go/no-go written before any vault's flows or cash were read (0.32.0) |
+| `exploratory/contagion.py` | Exploratory, H5: the full hours of the Aave-family lending pools, their stranded pure suppliers' borrowing in the market's other pools and its shares of those pools' borrowing and rise in utilisation, their outflow against matched hours, the routes out of each spell, and the order of exits in the named episodes (the design's D9, computed), with the readings written before the run (0.33.0) |
 | `cli.py` | The `ch1runs` command |

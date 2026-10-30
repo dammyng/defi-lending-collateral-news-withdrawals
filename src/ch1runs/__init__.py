@@ -16,4 +16,4 @@ to D6) and freeze the data (G1); chunk 11's analysis starts in
 `ch1runs.analysis`, the code the notebooks in notebooks/ share.
 """
 
-__version__ = "0.32.1"
+__version__ = "0.33.0"

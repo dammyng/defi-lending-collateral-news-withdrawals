@@ -78,7 +78,8 @@ adjustment), so H1-S's reversal stays the family's one rejection (docs/pipeline.
 chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md). 0.30.0 adds notebook 08, exploratory, for the paper:
 the direct holders and the managed suppliers apart; neither amplifies, and holder type makes no difference. 0.31.0
 builds R20, the allocators' own flows and idle cash, and 0.32.0 adds notebook 09, their cash hoarding, its readings
-and the paper's go/no-go written before it reads them.
+and the paper's go/no-go written before it reads them. 0.33.0 adds notebook 10, H5: contagion through borrowing
+when a pool is full, its readings written before it is run.
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
