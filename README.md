@@ -68,8 +68,9 @@ October 2026 (git tag `code-g2s`), and notebook 05 run once: H1-S's β_c is sign
 prediction (−0.00096, p = 0.007, 0.029 after Holm's adjustment), and H2 and H4 are not (0.48 and 0.43 after it;
 docs/pipeline.md, G3s). 0.27.0 adds notebook 06, exploratory, on why H1-S's sign turned: on the primary
 sample, the response flattening as spare cash runs out rather than concentration, though with every lending pool
-concentration, and one pool, Core DAI, carries it. The rest of chunk 12 is planned in
-[docs/pipeline.md](docs/pipeline.md).
+concentration, and one pool, Core DAI, carries it. 0.28.0 builds the wallets' exit histories (D7), H3's
+risk-set sample, with their checks (`qa exits`) and a checksum file of their own, to be frozen beside data
+v2.2 (git tag `exits-v1`). The rest of chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -84,7 +85,7 @@ concentration, and one pool, Core DAI, carries it. The rest of chunk 12 is plann
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
 | 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Done (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, G2 passed (29 Oct 2026), git tag `code-g2`, and G3: notebook 04 run once, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; H3 next |
+| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; D7, the exit histories, built for H3 (0.28.0) |
 
 ## Contents
 
@@ -595,6 +596,20 @@ current rules, every answer the code's query with the revert data, the rows well
 (the `Panic(0x11)` calls above the hour's spare cash at least half the time, the owner's own refusals at most a
 tenth).
 
+### The exit histories (D7, chunk 12, 0.28.0)
+
+H3's risk-set sample reads what chunks 7 to 9 stored (D1 to D3, R05, R13 and D6_pools) and calls no endpoint:
+
+```bash
+ch1runs exit-histories                   # D7, month by month in order (--market, --month and --force as before)
+ch1runs qa exits                         # reports/qa/chunk12_exits.md
+ch1runs exit-histories --checksums       # CHECKSUMS_D7.sha256, for D7's freeze (docs/pipeline.md, chunk 12)
+```
+
+A month reads D7's four months before it (the sit-outs that cross into it and the 90-day exits), so the months are
+built in order and a change to one leaves those after it to be rebuilt. `--checksums` does not write over the file
+an `exits-v*` tag records, unless `--force`; data v2.2's `CHECKSUMS.sha256` is never touched.
+
 ### Governance actions and incidents (chunk 6, 0.6.1)
 
 R18 reads the governance contracts in `config/governance.yaml` over the whole hour index, and joins them to
@@ -703,9 +718,9 @@ GROUP BY market;
 
 ## Quality checks
 
-`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|failed|all`
+`ch1runs qa hours|logs|state|comet|sky|prices|tx|morpho|issuance|governance|ledger|labels|transfers|positions|returns|exposure|panel|shocks|destinations|failed|exits|all`
 reads the data, never changes it, and writes `reports/qa/<check>.md` (to read) and `.json` (for scripts). The
-command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 11 until they have data.
+command exits with status 1 if any check fails; `qa all` skips the checks of chunks 4 to 12 until they have data.
 
 | Chunk | Checks |
 | --- | --- |
@@ -728,6 +743,7 @@ command exits with status 1 if any check fails; `qa all` skips the checks of chu
 | 9, D6 | (`qa panel`) every month current, one row per pool and hour (and group); supply less borrows within 0.01% of the cash or virtual balance; stored indexes and rates equal to the last ReserveDataUpdated log (sample months); the published figures of February and April 2026 within 1%; balances adding up to supply, groups partitioning them; utilisation in range; the outcomes shares, growing with the horizon, empty exactly where their window runs out; withdrawals net of same-transaction round trips, recomputed from D1 in sample months; the 5-minute timing outcome consistent with the 24-hour outflow. (`qa shocks`) every month current and complete; S1 recomputed apart from the build; the shocks in range and missing together; the 5-minute bar where founded |
 | 10, D6_destinations | the exchanges' wallets built from the reference files as they are now; every address that received withdrawn funds probed at the extraction's last block (at most 1% of reads failed); the deposit addresses current; every month current; each row's classes adding up to its withdrawals, none below zero; the groups' withdrawals adding up to D6_state's, pool by pool and month by month; every withdrawal with its R12 window; no shock or exposure table among the inputs; 50 deposit addresses drawn for the hand check |
 | 11, R14 | the months those in which a lending or low-utilisation pool passed 95% utilisation, and no other; every month built from its stored answer under the current rules; every answer the code's query (its SQL for one of the layouts of `traces`, the dataset, the pools and selectors, the month's bounds) with the revert data; no row malformed; every row a failed withdrawal; revert data and reasons only on the calls that failed; A5's reading: on the Aave-family Pools, `Panic(0x11)` above the hour's spare cash at least half the time, each of the owner's own refusals at most a tenth of the time (where it has 20 calls) |
+| 12, D7 | (`qa exits`) every market-month D6 has for Aave v3 built under the current rules and from its current inputs; each pool-hour's count of pure suppliers holding $1 or more D6_outcomes'; every stratum one exit and at most 20 controls at its pool-hour, none of which exits there; every exit starting in hour t + 1, reaching half its feasible exit over 24 hours and holding $1 or more, no wallet starting two exits from a pool within 24 hours; the weights of each pool-hour adding up to its risk set, and the weighted balances to the risk sets' within 5%; 50 exits, drawn by hash, re-derived from D1 alone; the gas cost known in 99% of rows or more |
 
 These checks gate the next chunk. The design's supply reconciliation is made with D1 (chunk 7); its other
 reconciliation checks (indexes, spare cash, published figures) with D6 (chunk 9, `qa panel`); the coverage check

@@ -3,6 +3,27 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.28.0, 30 Oct 2026
+
+Chunk 12 continues: the wallets' exit histories, D7, H3's risk-set sample, with its checks and a checksum file of
+its own (decided with the author on 30 October 2026, docs/decisions.md, fourth table). Nothing registered changes:
+no record names these files, data v2.2's `CHECKSUMS.sha256` stays as its tag records it, and `ch1runs g2` and
+`ch1runs g2s` still pass.
+
+- `exits.py` and `ch1runs exit-histories`: D7 for Aave v3's lending pools, month by month in order. At each
+  pool-hour the risk set is D6's pure group holding $1 or more, less the wallets sitting out an exit; an exit is D6's
+  wallet exit (half the feasible exit withdrawn over 24 hours), dated at the hour before its first withdrawal, after
+  which the wallet sits out 24 hours; every exit is kept with 20 controls drawn by hash from its pool-hour's risk set,
+  with sampling weights; each row carries e, the balance, the claim over spare cash, the wallet's type, tenure and
+  90-day exits, and the gas cost of the hour before (R13). `--checksums` writes `CHECKSUMS_D7.sha256`, for D7's freeze
+  under a git tag of its own, `exits-v<n>`, beside data v2.2.
+- `qa_exits.py` and `ch1runs qa exits` (and in `qa all`): built and current, the counts against D6_outcomes, the
+  strata and the exit rule, the weights against the risk sets and the weighted balances against theirs (the design's
+  check), 50 exits re-derived from D1, the gas cost; `reports/qa/chunk12_exits.md|json`.
+- tests/test_exits.py.
+- Docs: data_dictionary.md (D7, its checksum file, its QA report), decisions.md (fourth table), pipeline.md (chunk
+  12, continued; the module map), the README.
+
 ## 0.27.0, 30 Oct 2026
 
 Exploratory, after the secondary family's one run (G3s): why H1-S's β_c came out negative. Nothing registered

@@ -1757,6 +1757,53 @@ not list: it has no address), `_accounts` (no code, or an EIP-7702 designator), 
 `_not_probed`. Rules 5 from 0.12.0 (rows for the group `pure_no_bots`), 4 from 0.11.0 (ether followed), 3 from 0.10.2 (`same_pool`; the named kinds), 2 from 0.10.1; `unidentified_contracts` (the 20 contracts not recognised that received the
 most of each token, with the tokens).
 
+## D7: the wallets' exit histories (chunk 12, 0.28.0)
+
+H3's risk-set sample (equation (4)), for Aave v3's lending pools: D6_pools' class `lending` in `aave_core` and
+`aave_prime`. Its rules were decided with the author on 30 October 2026 (docs/decisions.md, fourth table). A
+decision hour t = [T, T + 1 h) is the hour whose shock S1 equation (4) reads. Its risk set is D6's pure group at the
+start of hour t holding $1 or more in the pool, as D6_outcomes counts it, less the wallets sitting out an exit. A
+wallet of the risk set exits at t when its withdrawals start in hour t + 1 and, over hours t + 1 to t + 24, reach
+half its feasible exit, the smaller of its balance and the pool's spare cash at the start of hour t (withdrawals net
+of same-transaction round trips, as D6's); it then sits out hours t + 1 to t + 24, so that one sequence of
+withdrawals makes one exit. A window that runs past the data's last hour has no exit.
+
+Every exit is kept, with 20 controls drawn without replacement from the non-exits of its pool-hour's risk set, in
+address order, by a generator seeded with the SHA-256 of (market, pool, hour, the exit's wallet), or all of them
+where fewer remain; a control weighs the pool-hour's non-exits at risk over the controls drawn there, so that each
+pool-hour's weights add up to its risk set. Built by `ch1runs exit-histories` (`exits.py`) from D1 to D3, R05, R13,
+D6_pools and D6_bot_links, month by month in order: a month reads D7's four months before it, for the sit-outs that
+cross into it and the 90-day exits, and its digest names them, so a change to one leaves the months after it to be
+rebuilt. Checked by `ch1runs qa exits`, and frozen by its own checksum file, `CHECKSUMS_D7.sha256`, and git tag,
+`exits-v<n>`, beside data v2.2, whose `CHECKSUMS.sha256` does not list it.
+
+### `derived/D7_exit_histories/market=<market>/month=YYYY-MM/part-0.parquet`
+
+One row per exit or control · key `reserve`, `hour_utc`, `stratum`, `wallet`. Balances, spare cash and type at the
+start of hour t; withdrawals net of same-transaction round trips.
+
+| Column | Type | Unit | Description |
+| --- | --- | --- | --- |
+| `market`, `reserve`, `symbol`, `hour_utc` | string, timestamp | | The pool and the decision hour t |
+| `stratum` | string | | An exit and its controls: the first 16 hexadecimal characters of the SHA-256 of (market, pool, hour, the exit's wallet) |
+| `exit`, `wallet` | bool, string | | The stratum's exit (true) or one of its controls, and the wallet |
+| `weight` | float64 | | 1 for an exit; for a control, the pool-hour's non-exits at risk over the controls drawn there |
+| `pure_count`, `at_risk`, `exits_at_hour` | int64 | | D6's pure group holding $1 or more in the pool (D6_outcomes' count); that less the wallets sitting out an exit, the risk set; and the pool-hour's exits |
+| `risk_balance` | float64 | tokens | The risk set's balance |
+| `balance`, `balance_usd` | float64 | tokens, dollars | The wallet's balance, b, and that at R05's oracle price |
+| `spare_cash`, `feasible` | float64 | tokens | The pool's spare cash (D6_state's), and the feasible exit: the smaller of `balance` and `spare_cash` |
+| `withdrawn_first_hour` | float64 | tokens | Withdrawn in hour t + 1 |
+| `withdrawn_24h_uncapped`, `withdrawn_24h` | float64 | tokens | Withdrawn in hours t + 1 to t + 24, and that capped at `balance`, as D6's outflow is |
+| `share_feasible` | float64 | share | e, equation (4)'s outcome: `withdrawn_24h` ÷ `feasible`, at most 1 (at least 0.5 for an exit) |
+| `share_balance`, `claim_over_spare` | float64 | share | `withdrawn_24h` ÷ `balance`, and `balance` ÷ `spare_cash` |
+| `wallet_type` | string | | D3's type: `plain`, `safe`, `erc4337_account`, `eip7702_delegated`, `proxy_wallet`, `vault`, `exchange` or `contract` (the pure group holds no treasury or Sky account) |
+| `tenure_hours` | float64 | hours | From the wallet's first supply in any of the eight markets (D3's `first_supply_utc`) to T |
+| `exits_90d` | int64 | | The wallet's exits from the pool in the 90 days before t: D7's own, counted from its first month, October 2023, so complete from 29 December 2023 |
+| `gas_usd` | float64 | dollars | The gas cost before the decision: R13's median effective gas price in hour t − 1 times 200,000 gas, at WETH's oracle price at the start of hour t (R05); empty in an hour without a transaction |
+
+Each month's manifest records the rules (1), the pools, the build's counts (`stats`: the exits' candidates, the
+exits, the rows) and the digest of its inputs and settings.
+
 ## The blinding (chunk 11, 0.14.0)
 
 ### `<data>/blinding/s1_shift.json`
@@ -1791,6 +1838,9 @@ Every `x.parquet` has `x.parquet.json`:
 A file whose manifest is missing, or whose `params` do not match the request, is rebuilt.
 `ch1runs checksums` hashes every Parquet file again, stops if any differs from its manifest, and writes
 `CHECKSUMS.sha256` in the data folder (`--without-source` leaves out `source/`).
+`ch1runs exit-histories --checksums` (0.28.0) writes D7's own, `CHECKSUMS_D7.sha256`, the same way, for D7's freeze
+beside data v2.2, whose file it leaves as its tag records it; it does not write over a file that an `exits-v*` tag
+records, unless `--force`.
 
 ## QA reports
 
@@ -1799,8 +1849,9 @@ A file whose manifest is missing, or whose `params` do not match the request, is
 `chunk6_morpho.md|json`, `chunk6_issuance.md|json` (0.6.0), `chunk6_governance.md|json` (0.6.1),
 `chunk6_labels.md|json` (0.6.2), `chunk7_ledger.md|json`, `chunk8_positions.md|json` (0.7.0),
 `chunk9_returns.md|json`, `chunk9_exposure.md|json`, `chunk9_panel.md|json` and `chunk9_shocks.md|json` (0.8.0),
-`chunk10_destinations.md|json` (0.10.0): checks with pass or fail and summary tables; the JSON records when it
-was written (`written_utc`, from 0.13.0). `reports/data_report.md|json` (0.13.0, `ch1runs report`): the data
+`chunk10_destinations.md|json` (0.10.0), `chunk12_exits.md|json` (0.28.0): checks with pass or fail and summary
+tables; the JSON records when it was written (`written_utc`, from 0.13.0). `reports/data_report.md|json` (0.13.0,
+`ch1runs report`): the data
 report for the freeze, built from the QA reports, the manifests, the hand checks and docs/decisions.md (the
 design's eleven checks, the QA reports and whether each is current, the hand checks, the tables, the open
 questions; `ready_to_freeze` and its `reasons`).

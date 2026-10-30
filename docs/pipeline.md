@@ -12,7 +12,7 @@ run on 25 October); and chunk 7, the ledger D1, with 0.5.0 and 0.5.1 (22 October
 debt, the position spells D2 and the wallet status D3, was run on 25 October and passes its checks, the samples
 read from the endpoint included; its manual part, the hand checks of the 500 largest suppliers, is done
 (`tools/hand_checks/`). Chunk 9 (0.8.0), the asset returns D5, the exposure shares D4 and the panel D6, was run on
-25 October and passes its checks; 0.8.1 applies the decisions taken on its results. Chunk 10 (0.9.0 to 0.13.0) completed D6 and ended with the freeze of data v2.0 (G1) on 26 October 2026, git tag `data-v2.0`. Chunk 11 began with 0.14.0: notebooks to explore the frozen data, the blinding's secret and the blinded panel; it ended with G2 and G3 on 29 October 2026. Chunk 12 began with 0.26.0: the code of the secondary hypotheses H1-S, H2 and H4.
+25 October and passes its checks; 0.8.1 applies the decisions taken on its results. Chunk 10 (0.9.0 to 0.13.0) completed D6 and ended with the freeze of data v2.0 (G1) on 26 October 2026, git tag `data-v2.0`. Chunk 11 began with 0.14.0: notebooks to explore the frozen data, the blinding's secret and the blinded panel; it ended with G2 and G3 on 29 October 2026. Chunk 12 began with 0.26.0: the code of the secondary hypotheses H1-S, H2 and H4; 0.28.0 adds the wallets' exit histories (D7) for H3.
 
 | Chunk | Builds | Design tables | Weeks (gate) | Status |
 | --- | --- | --- | --- | --- |
@@ -27,7 +27,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
 | 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Done (0.14.0 to 0.25.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test with its falsification tests, checks on the errors and robustness set; data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`; G2 passed (git tag `code-g2`) and G3 run, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; H3 next |
+| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; D7, the exit histories, built for H3 (0.28.0) |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
@@ -1720,20 +1720,77 @@ other pool it stays below zero (−0.00085 to −0.00139). So in H1's primary sa
 response flattening as spare cash runs out, as H2's bins show above the kink, more than like concentration; but the
 two samples read differently and one pool carries it, so it is a pattern to report as exploratory, not a finding.
 
+## Chunk 12, continued: the exit histories (D7; 0.28.0)
+
+H3 asks whether a wallet whose claim is large beside spare cash responds more to bad news as spare cash runs out
+(equation (4)). Its unit is the wallet, so it needs what the panel does not hold: which pure suppliers exit, when,
+and the wallets that could have and did not. The details the design leaves open were decided with the author on 30
+October 2026, after G3s and before equation (4) was estimated on the confirmatory window (docs/decisions.md, fourth
+table). D7 reads the wallets' balances, withdrawals and status, and no shock.
+
+`exits.py` (`ch1runs exit-histories`) builds D7 month by month, in order, for Aave v3's eight lending pools, six in
+Core and two in Prime. At each pool-hour t the risk set is D6's pure group holding $1 or more, as D6 counts it, less
+the wallets sitting out an exit. A wallet exits at t when its withdrawals start in hour t + 1 and reach half its
+feasible exit, the smaller of its balance and spare cash, by hour t + 24: D6's wallet exit, dated at the hour before
+it starts so that the shock at t comes before the decision. It then sits out 24 hours, so that one sequence of
+withdrawals makes one exit. Every exit is kept, with 20 controls drawn by hash from the other wallets of its
+pool-hour's risk set and weighted so that the pool-hour's weights add up to the risk set. Each row carries what
+equation (4) needs: e, the share of the feasible exit withdrawn over the 24 hours (at most 1), the balance, the
+claim over spare cash, the wallet's type, tenure and exits in the 90 days before, and the gas cost before the
+decision (R13's median effective gas price in hour t − 1, for 200,000 gas, in dollars).
+
+`qa_exits.py` (`ch1runs qa exits`) checks that every month is built and current; that each pool-hour's count is
+D6_outcomes'; the strata (one exit and at most 20 controls, none of which exits there) and the exit rule; that the
+weights add up to the risk sets and the weighted balances to the risk sets' within 5%, the design's check that the
+weighted sample matches the pool totals; that 50 exits drawn by hash and re-derived from D1 alone withdrew what D7
+holds; and that the gas cost is known in 99% of rows or more.
+
+Built on 30 October 2026: 63 market-months, 146,904 exits and 3,084,280 rows (165 MB), every check passing, the
+weighted balances 1.010 of the risk sets' and the gas cost known in every row. Plain wallets make 85% of the rows
+and 76% of the exits; contracts of no kind R15 names, 7% and 14%.
+
+| Pool | Exits | Controls | Weighted balance ÷ the risk set's |
+| --- | --- | --- | --- |
+| Core USDC | 59,672 | 1,193,440 | 0.997 |
+| Core USDT | 44,405 | 888,100 | 1.020 |
+| Core WETH | 33,453 | 669,060 | 0.931 |
+| Core DAI | 3,364 | 67,280 | 1.004 |
+| Core USDe | 3,187 | 63,625 | 0.934 |
+| Prime WETH | 1,451 | 29,020 | 1.067 |
+| Core USDS | 1,324 | 26,380 | 1.025 |
+| Prime USDS | 48 | 471 | 1.000 |
+
+D7 is frozen beside data v2.2, not into it. G2's and G2s's records name data v2.2 by its tag and the hashes it
+records, which a `CHECKSUMS.sha256` listing D7 would no longer match; so D7 has a checksum file and a tag of its
+own, set once its build and checks are those of the committed code:
+
+```bash
+ch1runs exit-histories --force           # the build from the committed code: each manifest names the commit
+ch1runs qa exits                         # every check passing
+ch1runs exit-histories --checksums       # CHECKSUMS_D7.sha256 in the data folder; prints its SHA-256
+git tag -a exits-v1 -m "D7, the exit histories: CHECKSUMS_D7.sha256 <sha256>; chunk12_exits.md <sha256>; data-v2.2"
+```
+
+H3's code follows, written and rehearsed on the pilot, where the loader still moves the shocks, and registered with
+a record and a tag of its own before its one run: equation (4) by weighted least squares with pool × hour fixed
+effects, Driscoll–Kraay errors at 48 hours with the fixed-b critical value, and a conditional logit on the exit
+indicator as its check.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
   record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
 * **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, registered and run once
   on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); then H3
-  with the exit histories (D7), and H5 and H6 with backstops (R16), the Lido queue (R17) and episode blocks (D9);
+  with the exit histories (D7, built in 0.28.0), and H5 and H6 with backstops (R16), the Lido queue (R17) and
+  episode blocks (D9);
   the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
   October 2026 (docs/decisions.md); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.27.0)
+## Module map (version 0.28.0)
 
 | Module | Role |
 | --- | --- |
@@ -1793,6 +1850,8 @@ two samples read differently and one pool carries it, so it is a pattern to repo
 | `failed.py` | R14: the withdrawals that failed, calls at any depth to the pools with a withdrawal's selector, from BigQuery's `traces`, `transactions` and `receipts`, in the months with a pool above 95% utilisation; its dry run, and its reasons decoded (chunk 11, 0.23.0; rules 2, 0.23.2); A5's failures for want of cash, `cash_failures` (0.24.0) |
 | `qa_failed.py` | Checks and report for R14 and A5's reading of it, `qa failed` (chunk 11, 0.25.0) |
 | `qa_destinations.py` | Checks and report for D6_destinations, with the hand-check sample of deposit addresses (chunk 10) |
+| `exits.py` | D7, the wallets' exit histories: H3's risk-set sample for Aave v3's lending pools (the risk set, the exit rule and its 24-hour sit-out, every exit with 20 controls drawn by hash and their sampling weights, the gas cost of the hour before), and D7's own checksum file, `CHECKSUMS_D7.sha256` (chunk 12, 0.28.0) |
+| `qa_exits.py` | Checks and report for D7: built and current, the counts against D6_outcomes, the strata and the exit rule, the weights and weighted balances against the risk sets, 50 exits re-derived from D1, the gas cost (chunk 12, 0.28.0) |
 | `analysis/data.py` | The notebooks' reading of the frozen tables: DuckDB views over the Parquet files, never the shocks; `shocks_alone()` reads them on their own (chunk 11, 0.14.0) |
 | `analysis/style.py` | The charts' look (colours, type, axes) and number formats (chunk 11) |
 | `analysis/blinding.py` | The blinding's secret, drawn once (a new number only with a reason), its fingerprint and the check; the guard on unblinding, the tag `code-g2` (chunk 11) |

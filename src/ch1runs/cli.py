@@ -798,6 +798,24 @@ def cmd_panel(settings: Settings, args) -> int:
     return 0
 
 
+def cmd_exit_histories(settings: Settings, args) -> int:
+    """Chunk 12: the wallets' exit histories (D7), H3's risk-set sample; or, with --checksums, D7's checksum file."""
+    from ch1runs import exits
+    from ch1runs.timeindex import HourIndex
+
+    store = _store(settings)
+    if args.checksums:
+        _print(exits.write_checksums(settings, store, force=args.force))
+        return 0
+    unknown = [m for m in (args.market or []) if m not in exits.MARKETS]
+    if unknown:
+        raise SystemExit(f"unknown market {unknown[0]!r}; choose from {list(exits.MARKETS)}")
+    out = exits.build_exit_histories(settings, store, HourIndex.from_store(store), markets=args.market,
+                                     months=args.month, force=args.force)
+    _print([o for o in out if o.get("status") != "skipped (complete)"] or {"status": "every month complete"})
+    return 0
+
+
 def cmd_shocks(settings: Settings, args) -> int:
     """Chunk 9: the panel's shocks (D6_shocks), apart from its outcomes for the blinding."""
     from ch1runs.shocks import build_shocks
@@ -1019,6 +1037,14 @@ def cmd_qa(settings: Settings, args) -> int:
             print("chunk 11 (R14, the withdrawals that failed) not run yet: its checks are skipped")
         else:
             ok &= qa_failed(settings, store)
+    if args.which in ("exits", "all"):
+        from ch1runs.exits import D7
+        from ch1runs.qa_exits import qa_exits
+
+        if args.which == "all" and not store.files(D7):
+            print("chunk 12 (D7, the exit histories) not run yet: its checks are skipped")
+        else:
+            ok &= qa_exits(settings, store)
     print(f"QA {'PASS' if ok else 'FAIL'}: see {settings.reports_dir / 'qa'}")
     return 0 if ok else 1
 
@@ -1316,6 +1342,18 @@ def build_parser() -> argparse.ArgumentParser:
         s.add_argument("--force", action="store_true", help="rebuild months that are already complete")
         s.set_defaults(func=func)
 
+    s = sub.add_parser("exit-histories", help="chunk 12: the wallets' exit histories D7, H3's risk-set sample (every "
+                                              "exit and 20 controls from its pool-hour), for Aave v3's lending pools "
+                                              "(from D1 to D3, R05, R13 and D6_pools), month by month in order; "
+                                              "offline")
+    s.add_argument("--market", action="append", help="limit to a market (repeatable)")
+    s.add_argument("--month", action="append", help="limit to a month, YYYY-MM (repeatable)")
+    s.add_argument("--force", action="store_true", help="rebuild months that are already complete (with "
+                                                         "--checksums: write over a file a tag records)")
+    s.add_argument("--checksums", action="store_true", help="write CHECKSUMS_D7.sha256, D7's checksums for its "
+                                                            "freeze, instead of building")
+    s.set_defaults(func=cmd_exit_histories)
+
     s = sub.add_parser("bot-links", help="chunk 10: the wallets linked to the MEV bots config/destinations.yaml names "
                                          "(the bots, their creators, and wallets that paid one in the block of their "
                                          "withdrawal), D6_bot_links, for the group pure_no_bots (from R12); offline")
@@ -1344,7 +1382,7 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("qa", help="quality checks; writes reports/qa/*.md")
     s.add_argument("which", choices=["hours", "logs", "state", "comet", "sky", "prices", "tx", "morpho", "issuance",
                                      "governance", "ledger", "labels", "transfers", "positions", "returns",
-                                     "exposure", "panel", "shocks", "destinations", "failed", "all"])
+                                     "exposure", "panel", "shocks", "destinations", "failed", "exits", "all"])
     s.set_defaults(func=cmd_qa)
 
     s = sub.add_parser("blind", help="chunk 11: draw the blinding's secret number of days once (the shocks are moved "
