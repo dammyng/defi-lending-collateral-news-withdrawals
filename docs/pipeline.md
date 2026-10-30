@@ -1946,6 +1946,36 @@ analyses"). They were committed before any vault's own flows or cash were read. 
 Grove's ALM proxies) are described apart. Once R20 is built and its checks pass, the notebook is rehearsed on the
 pilot window, then run once on the confirmatory window.
 
+It was run once on the confirmatory window on 30 October 2026, after R20's pull finished and `qa allocators` passed
+(0.34.1): the code of 9eccb23 with WINDOW "confirmatory", 11 seconds. The executed copy is kept with the data,
+`reports/notebooks/09_cash_hoarding.executed.ipynb`.
+
+Of R20's 454 vaults, 248 are wrappers by the module's rule, 37 have no pool of their own asset and 169 are
+allocators. In the window the wrappers paid out $10.4bn of redemptions and the allocators $1.43bn. Only 24 allocators
+reach the sample (2,789 vault-days): most never hold $1m, and the others often hold none of their asset's study pools.
+The median allocator in the sample holds no idle cash at all.
+
+| Per dollar redeemed, at the mean utilisation (72%) | Estimate (95% interval, clustered by vault and day) |
+| --- | --- |
+| Withdrawn from the study pools (A) | 0.97 (0.84 to 1.09) |
+| Change in idle cash (B) | −0.07 (−0.16 to 0.02) |
+| κ_C, per 10 points of utilisation | 0.005 (−0.019 to 0.029) |
+| γ_C, cash as the pools fill | −0.0005 (−0.0054 to 0.0043) |
+
+**Readings.** Cash shows no change and withdrawals are one for one: the allocators pass redemptions through. The
+prediction is not shown and no cash is built as the pools fill. The weekly check does not agree: at weekly frequency
+cash falls with redemptions (16 cents a dollar), a pecking order. For the paper the reading is **no-go**. The other
+checks read as the main one does, except the check on vault-days of $10m or more, which holds four vaults and says
+nothing.
+
+**The liquidity layers.** The Spark Liquidity Layer supplied more than it withdrew in every band of utilisation, most
+clearly in its fuller pools: at 95% or more, $2.17bn supplied against $1.84bn withdrawn, net supplies of 2.6% of its
+balance a day. It leans against a squeeze rather than adding to it. Grove's proxy moved little.
+
+**For the paper.** H1's null, the supplier split's absent holder-type channel and now no hoarding leave nothing to
+carry a paper in the fund-fragility line. The vaults that move the pools' money are wrappers, which pass every
+redemption through by construction; the allocators that choose hold no idle cash to hoard.
+
 ## H5: contagion through borrowing (notebook 10, exploratory; 0.33.0)
 
 `exploratory/contagion.py` and notebook 10 read H5 as the design's equation (6) describes it. For every hour an
@@ -2025,12 +2055,10 @@ April 2026 in the largest of them. It is described, not a test of buffers.
   record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
 * **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, registered and run once
   on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); H3,
-  with the exit histories (D7, 0.28.0; its code, 0.29.0), registered and run once the same day (G3s, H3); then
-  H5 (its code, 0.33.0, with the episode blocks, D9, computed rather than stored) and H6 with backstops (R16) and the
-  Lido queue (R17);
-  the allocators' own flows and idle
-  cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
-  October 2026 (docs/decisions.md); in week 26 the frozen
+  with the exit histories (D7, 0.28.0; its code, 0.29.0), registered and run once the same day (G3s, H3); H5 and H6, exploratory, run once
+  the same day (notebooks 10 and 11; the episode blocks, D9, computed rather than stored; R16 not pulled); for the
+  paper, the supplier split and the allocators' cash hoarding, with R20 (notebooks 08 and 09); then the Lido queue
+  (R17) and the incident event studies; in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
