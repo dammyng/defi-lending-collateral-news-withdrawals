@@ -2002,7 +2002,22 @@ S1 × U interacted with Umbrella's cover of Core USDC, USDT and WETH from 5 June
 covered pools' response to S1 and its utilisation gradient fall together, leaving β/φ unchanged. The readings,
 written before the run, say beforehand that the prediction cannot be read where β before holds zero, as H1 found. The
 pilot ends before Umbrella, so the notebook runs on the confirmatory window only; it was rehearsed on the blinded
-pilot with a stand-in date.
+pilot with a stand-in date. Run once on 30 October 2026 (40db5d3, 11 seconds); the executed copy is kept with the
+data, `reports/notebooks/11_loss_buffers.executed.ipynb`.
+
+| On H1's primary sample (102,580 pool-hours; covered: 30,678 before, 33,380 after) | Estimate (95% fixed-b interval) |
+| --- | --- |
+| The covered pools' response at their mean utilisation after (83%), old coefficients | 0.00003 (−0.00097 to 0.00104) |
+| The same, new coefficients | 0.00488 (0.00200 to 0.00776) |
+| Its change | 0.00485 (0.00176 to 0.00793), p = 0.002 |
+| Change in β | −0.00512 (−0.01061 to 0.00037) |
+| β before (and in the other pools) | 0.00072 (−0.00029 to 0.00174) |
+
+**Readings.** The buffer raises the response, the gradient shows no change, and the prediction is not readable, β
+before holding zero. So the covered pools responded more to collateral news after Umbrella, not less, the opposite of
+what a buffer should do. The design warned that this is weak, and the reading should be weighed accordingly: three
+pools, the Safety Module already in place, and an after period that holds the crash of October 2025 and the run of
+April 2026 in the largest of them. It is described, not a test of buffers.
 
 ## Chunks 11 and 12
 
