@@ -8,7 +8,10 @@ log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing th
 Chunk 12 begins: the code of the secondary hypotheses H1-S, H2 and H4, the design's Holm family with H3 to follow,
 written and rehearsed on the blinded pilot, and the record that will register it (decided with the author on 29
 October 2026, docs/decisions.md, third table). Nothing here changes what G2 registered: the analysis package and
-notebooks 03 and 04 are as recorded, and `ch1runs g2` still passes.
+notebooks 03 and 04 are as recorded, and `ch1runs g2` still passes. G2s was passed on 30 October 2026: git tag
+`code-g2s` on c49664a, the commit of the record (`docs/g2s_record.json`, sha256 dc97958ff097…). Notebook 05 then
+ran once on the confirmatory window (docs/pipeline.md, G3s): H1-S's β_c is significant at 5% after Holm's
+adjustment, with the sign against its prediction; H2 and H4 are not significant.
 
 - `ch1runs.secondary`: `common` (the guard that refuses the confirmatory window until the tag `code-g2s`, the loader,
   the fixed-b p-value from equation (1)'s simulation, Student's t and chi-squared tails, Holm's adjustment);

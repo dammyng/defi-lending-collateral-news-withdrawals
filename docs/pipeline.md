@@ -27,7 +27,7 @@ read from the endpoint included; its manual part, the hand checks of the 500 lar
 | 9 | Asset returns and episodes; exposure shares and debt near liquidation; the pool × hour panel (state, outcomes, shocks S1 and S2, pool list); the design's index, spare-cash and published-figure checks | D4, D5, D6 | W8 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go and the 5-minute timing (the rest of D6); data report; freeze of data v2.0 | D6, all | W9 (G1, Fri 11 Dec) | Done: data v2.0 frozen (G1) on 26 Oct 2026, git tag `data-v2.0` |
 | 11 | Pilot with S1 blinded and power simulation; code frozen; equation (1) once; falsification, randomisation inference, robustness with failed withdrawals; replications | R14 | W10, W13 (G2, Fri 8 Jan), W14 to W16 (G3, Fri 29 Jan) | Done (0.14.0 to 0.25.0): notebooks, the blinding, the blinded panel, the pilot regression and power, and the confirmatory test with its falsification tests, checks on the errors and robustness set; data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`; G2 passed (git tag `code-g2`) and G3 run, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 written and rehearsed on the blinded pilot (notebook 05); their registration, git tag `code-g2s`, next |
+| 12 | Secondary analyses (H1-S, H2 to H6) with backstops and the Lido queue; exit histories, borrowing events, episode blocks; prospective run; reproducibility package | R16, R17, D7, D8, D9 | W17 to W22, W26, W32 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; H3 next |
 
 Dependencies: 1 → 2 → 3; 4 needs chunk 1, and chunk 2's R03 for the balances in R09; 5 needs chunk 1
 and the registries of chunks 2 and 4 (they name the assets to price), and its checks read R05 and R07; 6
@@ -1657,12 +1657,54 @@ Then notebook 05's `WINDOW` becomes "confirmatory", the one change the record al
 H3 follows: the exit histories (D7: every exit and 20 non-exits per pool-hour, with sampling weights), then equation
 (4) by weighted least squares, a conditional logit as its check, and a record of its own.
 
+## G3s: the secondary family, run once (30 October 2026)
+
+The tag `code-g2s` was set on c49664a at 00:40 UTC on 30 October 2026, its message carrying the record's SHA-256
+(dc97958ff0973bf65bd56ff32d6fef785b2a232c254f305d6d4db03dc85e7a73), and `ch1runs g2s` passes all five checks. Notebook
+05 then ran once on the confirmatory window on the Mac (14 code cells, no error; its executed copy saved at 01:04
+UTC), its `WINDOW` the one change: its cells are those the record registers. The executed notebook is kept with the
+data, `reports/05_secondary_hypotheses.ipynb`, sha256 de631ba9ac44c7e4befa5be000be3b33ee9633cfa814f00e5c95110fb371ee2f.
+
+| Hypothesis | Registered statistic (prediction) | Estimate (standard error) and 95% interval | p, two-sided | Holm-adjusted p | Reading |
+| --- | --- | --- | --- | --- | --- |
+| H1-S | β_c on S1 × C, equation (1b) (positive) | −0.00096 (0.00036); −0.00167 to −0.00026 | 0.007 | 0.029 | Significant, with the sign against the prediction: at the same utilisation, the response is weaker where the ten largest claims are large beside spare cash |
+| H2 | β more than 3 pp above the kink less β from 5 pp below to it, equation (2) (negative) | −0.0118 (0.0100); −0.0315 to 0.0079 | 0.241 | 0.482 | Not significant; the predicted sign |
+| H3 | β_w, equation (4) (positive) | To follow | — | — (its p counts as 1) | — |
+| H4 | The sum of θ over hours 1 to 24 after the flat-rate events, equation (5) (positive) | 0.0074 (0.0050); −0.0026 to 0.0175 | 0.143 | 0.430 | Not significant; the predicted sign |
+
+The checks:
+
+* **H1-S.** Log C gives −0.0041 (t = −3.38), and log hours of cover in its place −0.00093 (t = −2.23), the sign H1-S
+  predicts for it. With every Aave v3 lending pool β_c is −0.00052 (t = −1.23); on SparkLend and Compound v3, 0.00068
+  (t = 0.40).
+* **H2.** Relative to 20 to 5 pp below, the response is −0.0022 more than 20 below, −0.0005 from 5 below to the
+  kink, −0.0037 up to 3 above (95% interval −0.0065 to −0.0009) and −0.0123 more than 3 above, whose 652 pool-hours
+  leave its interval wide (−0.0318 to 0.0071). With every Aave v3 lending pool the contrast is −0.0063, on SparkLend
+  and Compound v3 −0.0001. Equation (3), reported and not tested: θ = 0.0137 (standard error 0.0064; t = 2.13
+  against 1.971), the sign opposite to its prediction, with 19,334 hours in the risk oracle's regime.
+* **H4.** 39 events with controls, 159 control windows a median of 133 days away. The pre-trend's contrast is
+  0.00017 (p = 0.63), and S1 after the events does not differ from their controls' (−0.063, p = 0.36). The joint
+  Wald test of the 23 pre-event θ rejects (79.6 on 23 degrees of freedom), but with 23 restrictions on 39 stacks that
+  test over-rejects: the small-sample F, W (G − q) / (q (G − 1)) on q and G − q degrees of freedom (Pustejovsky and
+  Tipton 2018), computed after the run and not registered, is 1.46, p = 0.22 (S1 after events: p = 0.61). With
+  controls at the same hour of the day (44 events, a median of 16 days away) the sum is −0.0025 (p = 0.38); with
+  every Aave v3 lending pool −0.0014 (p = 0.80); by the design's median rule (23 events, all WETH's) 0.0090 (p =
+  0.063).
+
+Read with G3's Precise null, the family shows no sign that scarcity amplifies the pure suppliers' response to bad
+news. Its one significant result runs the other way and rests on the primary sample: with the thin pools, or on
+SparkLend and Compound v3, β_c holds zero. At a given utilisation C moves with the ten largest suppliers' share of
+supply and with 1 / (1 − U), so β_c mixes concentration with the response's curvature in utilisation, which H2's
+bins show falling above the kink; telling the two apart would be an exploratory analysis, after the registered run.
+H4's interval reaches 1.75% of balance over a day, about a typical day's outflow (1.73%), so it does not rule out an
+effect of that size, and its sign turns with nearer controls.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
   record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
-* **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, their borrowing events
-  built by the code rather than stored (the design's D8); then H3 with the exit histories (D7), and H5 and H6 with
+* **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, registered and run once
+  on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); then H3 with the exit histories (D7), and H5 and H6 with
   backstops (R16), the Lido queue (R17) and episode blocks (D9); the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
   October 2026 (docs/decisions.md); in week 26 the frozen

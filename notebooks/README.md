@@ -14,7 +14,7 @@ again.
 | `02_blinding_and_panel.ipynb` | Draws the blinding's secret (once) and builds the blinded analysis panel on the pilot | Draws it; the panel's shocks are moved |
 | `03_pilot_regression.ipynb` | Equation (1) on the pilot, built in parts: the regression with its fixed effects taken out by hand, checked against dummy variables (part 1); the Driscoll–Kraay errors with fixed-b critical values (part 2); randomisation inference, S1 shifted by whole days (part 3); the design's power simulation, on the primary sample with the pools of few suppliers beside it (part 4) | Blinded; S1 shifted only by `randomisation.null_statistics`; the power simulation's realised regressors stay inside `power.Simulation` |
 | `04_confirmatory_test.ipynb` | The registered test of H1, run once after G2: the smallest effect of interest, β's interval on the primary sample, H1-P's override and its band of equivalence, the pre-shock placebo, randomisation inference and the decision rule, and what H1-P can show (part 1); the design's falsification tests (part 2); the checks on the errors and the robustness set (part 3); the secondary horizons and the replications, with the second look (part 4) | Rehearsed blinded on the pilot; the confirmatory window waits for G2 (`confirmatory.check_window`) |
-| `05_secondary_hypotheses.ipynb` | The secondary hypotheses run so far, the design's Holm family: H1-S, β_c on S1 × the coverage shortfall (part 1); H2, the response by distance to the kink, with slope2's regimes (part 2); H4, the event study of borrower-driven liquidity shocks (part 3); the family's statistics and Holm's adjustment, H3 to follow (part 4) | Rehearsed blinded on the pilot; the confirmatory window waits for the family's registration (`secondary.common.check_window`, the tag `code-g2s`) |
+| `05_secondary_hypotheses.ipynb` | The secondary hypotheses run so far, the design's Holm family: H1-S, β_c on S1 × the coverage shortfall (part 1); H2, the response by distance to the kink, with slope2's regimes (part 2); H4, the event study of borrower-driven liquidity shocks (part 3); the family's statistics and Holm's adjustment, H3 to follow (part 4) | Rehearsed blinded on the pilot; run once on the confirmatory window after the family's registration (`secondary.common.check_window`, the tag `code-g2s`, 30 Oct 2026) |
 | `06` onwards (to come) | H3 with the exit histories, and the exploratory H5 and H6 (chunk 12) | — |
 
 The code the notebooks call is in `src/ch1runs/analysis/`: `data.py` reads the tables (DuckDB views over the Parquet
@@ -87,7 +87,8 @@ no shock sits beside the withdrawals that followed it (docs/decisions.md, 26 Oct
 * **The secondary family's record.** Notebook 05 follows the same rule after G2: `secondary.common.check_window`
   refuses the confirmatory window until the repository has the tag `code-g2s`, which `ch1runs g2s` checks with its
   record, `docs/g2s_record.json`; notebook 05's `WINDOW` is then the one setting that changes, for its one run
-  (docs/pipeline.md, chunk 12).
+  (docs/pipeline.md, chunk 12). The tag was set on 30 October 2026 and notebook 05 run once that night (G3s); its
+  executed copy is kept in the data folder, `reports/05_secondary_hypotheses.ipynb`.
 
 ## Outputs and git
 

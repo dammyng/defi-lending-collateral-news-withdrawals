@@ -63,8 +63,10 @@ the confirmatory window, gives a Precise null (β −0.00001, its 95% interval �
 smallest effect of interest, 0.00173; docs/pipeline.md, G3). 0.26.0 begins chunk 12: the code of the secondary
 hypotheses H1-S, H2 and H4 (`ch1runs.secondary`) and notebook 05, rehearsed on the blinded pilot, with the family's
 record and its check (`ch1runs g2s`), to be registered by the tag `code-g2s` before their one run on the
-confirmatory window; H4's flat-rate events are those below the kink (decided with the author). The rest of chunk 12
-is planned in [docs/pipeline.md](docs/pipeline.md).
+confirmatory window; H4's flat-rate events are those below the kink (decided with the author). G2s was passed on 30
+October 2026 (git tag `code-g2s`), and notebook 05 run once: H1-S's β_c is significant with the sign against its
+prediction (−0.00096, p = 0.007, 0.029 after Holm's adjustment), and H2 and H4 are not (0.48 and 0.43 after it;
+docs/pipeline.md, G3s). The rest of chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -79,7 +81,7 @@ is planned in [docs/pipeline.md](docs/pipeline.md).
 | 9 | Asset returns D5 and episodes; exposure shares and near-liquidation debt D4; the pool × hour panel D6 (state, outcomes, shocks, pool list) | D4, D5, D6 | Run (0.8.0, 25 Oct 2026), checks pass; 0.8.1 rebuilds the shocks and the pool list |
 | 10 | Where withdrawn funds go (D6_destinations); the 5-minute timing; data report and freeze | D6 | Done: data v2.0 frozen (G1, 26 Oct 2026), git tag `data-v2.0` |
 | 11 | Confirmatory analysis: notebooks, the blinding, the pilot and power, equation (1) | R14 | Done (0.14.0 to 0.25.0): exploration, the blinding, the blinded panel, the pilot regression and power, notebook 04 rehearsed on the pilot (parts 1 to 4), R14, data v2.2 frozen (29 Oct 2026), git tag `data-v2.2`, G2 passed (29 Oct 2026), git tag `code-g2`, and G3: notebook 04 run once, a Precise null (29 Oct 2026) |
-| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 written and rehearsed on the blinded pilot (notebook 05); their registration, git tag `code-g2s`, next |
+| 12 | Secondary analyses and the prospective run | R16, R17, D7 to D9 | Begun (0.26.0): H1-S, H2 and H4 registered (git tag `code-g2s`) and run once (notebook 05, 30 Oct 2026): H1-S significant against its prediction, H2 and H4 not significant; H3 next |
 
 ## Contents
 
@@ -770,7 +772,7 @@ are then frozen again under a new tag; 0.25.0).
 * **The secondary family.** H1-S, H2 and H4 (`ch1runs.secondary`, notebook 05) follow the same rule after G2:
   written and rehearsed on the blinded pilot, then registered by `ch1runs g2s --write`, `docs/g2s_record.json` and
   the tag `code-g2s`, before their one run on the confirmatory window, which the package refuses until the tag
-  exists (docs/pipeline.md, chunk 12).
+  exists (docs/pipeline.md, chunk 12). Passed on 30 October 2026, and run once that night (G3s).
 
 Choices that differ from, or add to, the design document are explained in
 [docs/decisions.md](docs/decisions.md) and should be copied into the design's deviations log.
