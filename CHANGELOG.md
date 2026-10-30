@@ -3,6 +3,13 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.33.1, 30 Oct 2026
+
+H5's matched comparison of outflows now takes, for each full pool, only the pools its stranded suppliers borrowed
+from, as the module's definition says ("its pure suppliers' outflow", the borrowed pool's); 0.33.0 compared every
+other pool of the market. Found in the notebook's rehearsal on the pilot window (4 seconds, no error; one full hour,
+Core DAI's, with no stranded borrowing); before any run on the confirmatory window. Its test checks it.
+
 ## 0.33.0, 30 Oct 2026
 
 Exploratory: H5, contagion through borrowing (Experimental design v2, H5 and equation (6)). Nothing registered

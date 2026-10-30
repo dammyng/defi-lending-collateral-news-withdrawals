@@ -161,6 +161,11 @@ def test_contagion_through_borrowing_is_traced(settings):
     assert pooled["share of the rise"] == pytest.approx(1500 / 3800)
     m = r["matched"].set_index("borrowed pool")
     assert set(m.index) == {"USDC", "USDT"} and np.allclose(m["difference"], 0.02)
+    start, end = C.data.windows(settings)["pilot"]                       # only the pools borrowed from are compared
+    st = C.pool_hours(settings, start, end)
+    full = C.full_hours(st, C.lending_pools(settings))
+    only = C.matched_outflow(st, C.pure_outflow(settings, start, end), full, r["episodes"], sb[sb["q"] == USDC])[0]
+    assert list(only["borrowed pool"]) == ["USDC"]
     assert r["reading"] == {"borrowing": "carries the squeeze", "the borrowed pools' suppliers": "leave more",
                             "contagion through borrowing": "seen"}
     rt = r["routes"].iloc[0]

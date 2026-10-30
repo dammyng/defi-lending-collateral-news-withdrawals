@@ -22,10 +22,11 @@ Definitions:
   where that sum is above zero). Pooled over every full hour, each borrowed pool-hour counted once: the stranded
   borrowing's share of the borrowed pools' borrowing, and of the dollars of borrowing their rise in utilisation
   amounts to (the rise times their supply in dollars);
-* q's pure suppliers' outflow (D6_outcomes' `outflow_24h`) in p's full hours against matched hours of q: the same
-  pool, utilisation within 2 percentage points, the same hour of the week, q itself below 99%, no lending pool of
-  the market full in that hour or the 24 before, and no named episode (R18's incidents) within seven days; the
-  difference with the matched hours' mean, averaged over p's full hours with at least one match.
+* for each pool q into which p's stranded suppliers borrowed: q's pure suppliers' outflow (D6_outcomes'
+  `outflow_24h`) in p's full hours against matched hours of q: the same pool, utilisation within 2 percentage points,
+  the same hour of the week, q itself below 99%, no lending pool of the market full in that hour or the 24 before,
+  and no named episode (R18's incidents) within seven days; the difference with the matched hours' mean, averaged over
+  p's full hours with at least one match.
 
 Beside them, two descriptions:
 
@@ -322,10 +323,13 @@ def into_pools(sb: pd.DataFrame, st: pd.DataFrame, full: pd.DataFrame) -> tuple[
     return table, pooled
 
 
-def matched_outflow(st: pd.DataFrame, out: pd.DataFrame, full: pd.DataFrame, episodes: pd.DataFrame) -> tuple:
+def matched_outflow(st: pd.DataFrame, out: pd.DataFrame, full: pd.DataFrame, episodes: pd.DataFrame,
+                    sb: pd.DataFrame) -> tuple:
     """The borrowed pools' pure outflow in the full pools' hours against matched hours (the module's head): one row
-    per pair (p, q) with its hours matched, mean outflow, mean of the matched hours and their difference; and the
-    pooled difference and the share of pairs above zero."""
+    per pair (p, q) of a full pool and a pool its stranded suppliers borrowed from (`sb`), with its hours matched,
+    mean outflow, mean of the matched hours and their difference; and the pooled difference and the number of pairs
+    above zero."""
+    borrowed = sb[sb["tokens"] > 0].groupby(["market", "p"])["q"].agg(lambda q: set(q)).to_dict()
     x = st[["market", "reserve", "symbol", "hour_utc", "utilisation"]].merge(out, on=["market", "reserve",
                                                                                      "hour_utc"], how="left")
     busy = set()
@@ -339,8 +343,8 @@ def matched_outflow(st: pd.DataFrame, out: pd.DataFrame, full: pd.DataFrame, epi
     controls = x[(x["utilisation"] < FULL) & x["outflow_24h"].notna() & ~disturbed & ~near]
     rows, frames = [], []
     for (m, p), fh in full.groupby(["market", "reserve"]):
-        t = x[(x["market"] == m) & (x["reserve"] != p) & x["hour_utc"].isin(set(fh["hour_utc"]))
-              & (x["utilisation"] < FULL) & x["outflow_24h"].notna()]
+        t = x[(x["market"] == m) & x["reserve"].isin(borrowed.get((m, p), set())) & (x["reserve"] != p)
+              & x["hour_utc"].isin(set(fh["hour_utc"])) & (x["utilisation"] < FULL) & x["outflow_24h"].notna()]
         if t.empty:
             continue
         c = controls[controls["market"] == m][["reserve", "how", "utilisation", "outflow_24h"]]
@@ -576,7 +580,8 @@ def run(settings, window: str = "confirmatory") -> dict:
     sb = stranded_borrowing(settings, full, st)
     into, pooled = into_pools(sb, st, full)
     out = pure_outflow(settings, start - DAY, end)
-    matched, mpooled = matched_outflow(st[(st["hour_utc"] >= start) & (st["hour_utc"] < end)], out, full, episodes)
+    matched, mpooled = matched_outflow(st[(st["hour_utc"] >= start) & (st["hour_utc"] < end)], out, full, episodes,
+                                       sb)
     by_size, by_type, exits = order_of_exits(settings, episodes, pools, st)
     return {"window": window, "spells": sp, "stranded borrowing": sb, "into pools": into, "pooled": pooled,
             "matched": matched, "matched, pooled": mpooled, "reading": reading(pooled, mpooled),
