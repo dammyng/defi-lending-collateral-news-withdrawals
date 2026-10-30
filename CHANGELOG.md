@@ -6,7 +6,9 @@ log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing th
 ## 0.27.0, 30 Oct 2026
 
 Exploratory, after the secondary family's one run (G3s): why H1-S's β_c came out negative. Nothing registered
-changes: no record names these files, and `ch1runs g2` and `ch1runs g2s` still pass.
+changes: no record names these files, and `ch1runs g2` and `ch1runs g2s` still pass. Run once on the confirmatory
+window the same day (docs/pipeline.md, G3s): on the primary sample the reading written before the run is the
+response's curvature in utilisation, on every Aave v3 lending pool concentration, and β_c rests on Core DAI.
 
 - `ch1runs.exploratory`, a package for analyses written after a registered result to read it. `concentration`:
   H1-S's C taken apart, log C = log c10 + log p − log b (the top ten's share of the pure suppliers' balance, their

@@ -1707,13 +1707,27 @@ bins hold the response's shape in utilisation free beside concentration; and β_
 Its readings were written in the module and committed before it was run on the confirmatory window; it tests
 nothing.
 
+**What notebook 06 found (exploratory).** Run once on the confirmatory window on 30 October 2026, after 651d243,
+the commit that holds its readings; its executed copy is kept with the data,
+`reports/notebooks/06_h1s_concentration.executed.ipynb`. On the primary sample the reading is the response's
+curvature in utilisation: S1 × (−log b) is −0.0127 (standard error 0.0043; 95% interval −0.0212 to −0.0042),
+while S1 × log c10 holds zero (−0.0008, standard error 0.0017), and S1 × log p is −0.0112 (interval −0.0224 to
+0.0000). With equation (2)'s bins leaving the shape in utilisation free, concentration still holds zero (−0.0007,
+standard error 0.0018). On every Aave v3 lending pool the reading is concentration instead: S1 × log c10 is −0.0056
+(interval −0.0095 to −0.0016) and S1 × (−log b) holds zero (−0.0037), the three pools of few suppliers carrying it.
+And β_c rests on Core DAI: without it β_c is −0.00045, its interval holding zero (−0.0016 to 0.0007); without any
+other pool it stays below zero (−0.00085 to −0.00139). So in H1's primary sample the reversal looks like the
+response flattening as spare cash runs out, as H2's bins show above the kink, more than like concentration; but the
+two samples read differently and one pool carries it, so it is a pattern to report as exploratory, not a finding.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
   record, git tag `code-g2`), and G3 that evening, notebook 04 run once on the confirmatory window: a Precise null.
 * **12. Secondary analyses and prospective run.** Begun (0.26.0, above): H1-S, H2 and H4, registered and run once
-  on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); then H3 with the exit histories (D7), and H5 and H6 with
-  backstops (R16), the Lido queue (R17) and episode blocks (D9); the allocators' own flows and idle
+  on 30 October 2026 (G3s), their borrowing events built by the code rather than stored (the design's D8); then H3
+  with the exit histories (D7), and H5 and H6 with backstops (R16), the Lido queue (R17) and episode blocks (D9);
+  the allocators' own flows and idle
   cash (their ERC-4626 events and daily balances of the underlying) for the cash-hoarding analysis added on 27
   October 2026 (docs/decisions.md); in week 26 the frozen
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility

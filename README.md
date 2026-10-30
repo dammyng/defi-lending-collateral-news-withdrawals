@@ -66,8 +66,10 @@ record and its check (`ch1runs g2s`), to be registered by the tag `code-g2s` bef
 confirmatory window; H4's flat-rate events are those below the kink (decided with the author). G2s was passed on 30
 October 2026 (git tag `code-g2s`), and notebook 05 run once: H1-S's β_c is significant with the sign against its
 prediction (−0.00096, p = 0.007, 0.029 after Holm's adjustment), and H2 and H4 are not (0.48 and 0.43 after it;
-docs/pipeline.md, G3s). 0.27.0 adds notebook 06, exploratory, on why H1-S's sign turned. The rest of chunk 12 is
-planned in [docs/pipeline.md](docs/pipeline.md).
+docs/pipeline.md, G3s). 0.27.0 adds notebook 06, exploratory, on why H1-S's sign turned: on the primary
+sample, the response flattening as spare cash runs out rather than concentration, though with every lending pool
+concentration, and one pool, Core DAI, carries it. The rest of chunk 12 is planned in
+[docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
