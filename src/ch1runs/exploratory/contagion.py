@@ -199,7 +199,10 @@ def status_at(settings, pairs: pd.DataFrame) -> pd.DataFrame:
     if d.empty:
         return out
     d["from_utc"], d["to_utc"] = H._utc(d["from_utc"]), H._utc(d["to_utc"])
-    left = out.drop(columns=["pure", "wallet_type"]).assign(_row=np.arange(len(out))).sort_values("at")
+    # one string type on both sides: under pandas 3 an empty frame's strings come back as objects
+    d["owner"] = d["owner"].astype(str)
+    left = out.drop(columns=["pure", "wallet_type"]).assign(
+        _row=np.arange(len(out)), owner=out["owner"].astype(str), at=H._utc(out["at"])).sort_values("at")
     m = pd.merge_asof(left, d.sort_values("from_utc"), left_on="at", right_on="from_utc", by="owner",
                       direction="backward").sort_values("_row")
     ok = (m["to_utc"] > m["at"]).fillna(False).to_numpy()
@@ -255,6 +258,9 @@ def stranded_borrowing(settings, full: pd.DataFrame, st: pd.DataFrame) -> pd.Dat
         full[["market", "hour_utc", "reserve"]], on=["market", "hour_utc"])
     held = ledger_rows(settings, "t.token_type = 'atoken' AND lower(t.owner) IN (SELECT owner FROM owners)",
                        {"owners": pd.DataFrame({"owner": pd.Series(sorted(set(b["owner"])), dtype=object)})})
+    for frame in (grid, held):
+        for c in ("owner", "market", "reserve"):
+            frame[c] = frame[c].astype(str)
     grid["balance"] = H.positions(held, grid.assign(at=grid["hour_utc"]))
     price = st[["market", "reserve", "hour_utc", "price_usd"]]
     grid = grid.merge(price, on=["market", "reserve", "hour_utc"], how="left")
@@ -413,6 +419,7 @@ def suppliers_at(settings, market: str, reserve: str, at: pd.Timestamp, price: f
         r = r.sort_values(["block_number", "transaction_index", "log_index", "part"]).drop_duplicates("owner",
                                                                                                     keep="last")
         s = pd.concat([s[~s["owner"].isin(set(r["owner"]))], r[["owner", "scaled"]]], ignore_index=True)
+    s["owner"] = s["owner"].astype(str)
     dec = 10.0 ** float(H.reserve_decimals(settings).get(reserve, np.nan))
     unit = 1e15 if market.startswith("comet") else 1e27
     s["tokens"] = s["scaled"].astype(float) * _index_at(settings, market, reserve, at) / unit / dec

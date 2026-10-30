@@ -3,6 +3,13 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.33.2, 30 Oct 2026
+
+H5's first run on the confirmatory window stopped with an error before showing anything: under the analysis
+environment's pandas 3, the wallets of a pool with no position at the month's end (Core USDS before its listing) came
+back as objects, which `merge_asof` will not match with strings. The wallets are now one string type on both sides.
+No definition or reading changes; the notebook is run again.
+
 ## 0.33.1, 30 Oct 2026
 
 H5's matched comparison of outflows now takes, for each full pool, only the pools its stranded suppliers borrowed
