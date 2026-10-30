@@ -1884,7 +1884,7 @@ measured by utilisation (H1), the largest claims' coverage (H1-S), the kink (H2)
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.29.0)
+## Module map (version 0.30.0)
 
 | Module | Role |
 | --- | --- |
@@ -1970,4 +1970,5 @@ measured by utilisation (H1), the largest claims' coverage (H1-S), the kink (H2)
 | `h3/claims.py` | H3, equation (4), on D7: the loader (D7 beside the analysis panel's S1, U and sample rule), the terms, weighted least squares with pool × hour effects and Driscoll–Kraay errors, the conditional logit check, what a larger claim adds by utilisation, the family's table with all four, and the guard that refuses the confirmatory window until the tag `code-g2h3` (chunk 12, 0.29.0) |
 | `h3/record.py` | H3's registration: the record `docs/g2h3_record.json` and its check, `ch1runs g2h3`, D7's freeze and files among what it checks (chunk 12, 0.29.0) |
 | `exploratory/concentration.py` | Exploratory, after G3s: H1-S's C taken apart into concentration within the pure suppliers, their share of the pool and the buffer, freed in equation (1b), beside equation (2)'s bins, and β_c without each pool; its readings written in the module before it was run (chunk 12, 0.27.0) |
+| `exploratory/suppliers.py` | Exploratory, for the paper (decided on 27 October 2026): equation (1) for the direct holders and the managed suppliers (vaults and other contracts) apart, the managed part's outflow exact, the difference of their β from one stacked regression with joint errors, and each part's response at its mean utilisation, with the readings written before the run (0.30.0) |
 | `cli.py` | The `ch1runs` command |

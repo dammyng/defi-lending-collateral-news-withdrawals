@@ -83,3 +83,77 @@ def test_the_run_on_the_blinded_pilot(settings, store):
     assert np.isfinite(r["registered"]["value"]) and r["split"]["pool-hours"] > 0
     assert set(r["split"]["table"].index) == {"s_lc10", "s_lp", "s_nlb"}
     assert isinstance(r["split"]["reading"], str) and len(r["without each pool"]) >= 1
+
+
+# ---------------------------------------------------------------------------------------- the supplier split (paper)
+
+from ch1runs.analysis import estimation  # noqa: E402
+from ch1runs.exploratory import suppliers  # noqa: E402
+
+
+def _direct_world(store):
+    """The pilot world with the direct holders 70 of the pure suppliers' 100 tokens, withdrawing 0.8 of their share:
+    the managed part (30 tokens) then withdraws (100 y - 0.8 y x 70) / 30 = 1.4667 y of its balance."""
+    for path in store.files("derived/D6_outcomes"):
+        t = store.read(path).to_pandas()
+        d = t["group"] == "pure_direct"
+        p = t[t["group"] == "pure"].set_index(["reserve", "hour_utc"])
+        key = pd.MultiIndex.from_frame(t.loc[d, ["reserve", "hour_utc"]])
+        t.loc[d, "balance"] = 70.0
+        for c in ("outflow_24h", "outflow_168h", "outflow_24h_kept_out"):
+            t.loc[d, c] = 0.8 * p.loc[key, c].to_numpy()
+        store.write(pa.Table.from_pandas(t, preserve_index=False), path, name="D6_outcomes")
+
+
+def test_the_managed_part_is_the_pure_less_the_direct(settings, store):
+    _world(store, noisy=True)
+    _direct_world(store)
+    blinding.draw(settings)
+    parts = suppliers.load_parts(settings, "pilot", min_usd=1.0)
+    p, m = parts["pure"].set_index(["pool", "hour_utc"]), parts["managed"].set_index(["pool", "hour_utc"])
+    j = m.index.intersection(p.index)
+    assert len(j) > 1000 and np.allclose(m.loc[j, "balance"], 30.0)
+    assert np.allclose(m.loc[j, "y"], (100 - 0.8 * 70) / 30 * p.loc[j, "y"], equal_nan=True)
+    assert np.allclose(m.loc[j, "y_prev24"], (100 - 0.8 * 70) / 30 * p.loc[j, "y_prev24"], equal_nan=True)
+    assert np.allclose(m.loc[j, "s"], p.loc[j, "s"], equal_nan=True)            # the same (blinded) shocks
+    few = suppliers.load_parts(settings, "pilot", min_usd=1e6)["managed"]
+    assert few.empty or (few["balance"] * few["price_usd"] >= 1e6).all()        # WETH's $90k is below $1m
+
+
+def test_the_stack_gives_each_part_its_own_beta_and_their_difference():
+    a = estimation.sample(_panel(seed=3, su=0.0))
+    b = estimation.sample(_panel(seed=5, su=0.003))
+    r = suppliers.compare(a, b)
+    for name, est in (("direct", a), ("managed", b)):
+        alone = estimation.fit(est).table.loc["s_u"]
+        assert r[name]["value"] == pytest.approx(alone["coefficient"], rel=1e-8, abs=1e-12)
+    assert r["difference"]["value"] == pytest.approx(r["managed"]["value"] - r["direct"]["value"], abs=1e-12)
+    assert r["difference"]["lower"] < 0.003 < r["difference"]["upper"] and r["difference"]["lower"] > 0
+    assert suppliers.classify(r["managed"]) == "amplifies" and suppliers.classify(r["direct"]) == "holds zero"
+
+
+def test_the_readings_written_before_the_run():
+    def stats(lo, hi):
+        return {"value": (lo + hi) / 2, "lower": lo, "upper": hi}
+    own = {"direct": stats(-1, 1), "managed": stats(0.5, 2), "difference": stats(-0.5, 2),
+           "direct, level at mean U": stats(0.1, 1), "managed, level at mean U": stats(-1, 1)}
+    same = own | {"difference": stats(0.2, 2)}
+    r = suppliers.reading(own, same)
+    assert r["managed"] == "amplifies" and r["holder type"] == "suggestive"
+    assert r["holder-type channel, for the paper"] == "there"
+    assert r["response at mean utilisation"] == {"direct": "responds to bad news", "managed": "no response"}
+    none = own | {"managed": stats(-1, 1)}
+    assert suppliers.reading(none, own)["holder-type channel, for the paper"] == "absent"
+
+
+def test_the_split_runs_on_the_blinded_pilot(settings, store):
+    _world(store, noisy=True)
+    _direct_world(store)
+    blinding.draw(settings)
+    out = suppliers.run(settings, "pilot", min_usd=1.0)
+    assert set(out) == set(suppliers.OUTCOMES)
+    t = out["outflow_24h"]["table"]
+    assert {"direct", "managed", "managed less direct", "managed less direct, on the same pool-hours"} <= set(t.index)
+    assert np.isfinite(t["value"].astype(float)).all()
+    assert out["outflow_24h"]["shares"]["median"].between(0.29, 0.31).all()
+    assert out["outflow_24h"]["reading"]["holder-type channel, for the paper"] in ("there", "absent")

@@ -3,6 +3,23 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.30.0, 30 Oct 2026
+
+Exploratory, for the paper: the split of the pure suppliers decided on 27 October 2026 (docs/decisions.md, second
+table), equation (1) for the direct holders and the managed suppliers apart. Nothing registered changes: no record
+names these files, and `ch1runs g2`, `ch1runs g2s` and `ch1runs g2h3` still pass. Its readings, with what would make
+the holder-type channel worth a paper in the line of the fund-fragility literature, are written in the module and
+committed before it is run on the confirmatory window.
+
+- `exploratory.suppliers`: the managed part's outflow, exact as the capped outflow is a sum over wallets, (y_pure ×
+  b_pure − y_direct × b_direct) ÷ (b_pure − b_direct), with its lagged outflows and log balance, where it holds $1m or
+  more; equation (1) for each part, for the registered outcome and the outflow without what is put back within a day;
+  the difference of the two β from one stacked regression, each part with its own terms and fixed effects, the errors
+  joint (twice: each part on its own pool-hours, and on the same ones); each part's response to S1 at its mean
+  utilisation; the readings.
+- Notebook 08, `08_supplier_types.ipynb`, rehearsed on the blinded pilot (no error); tests in tests/test_exploratory.py.
+- Docs: the module map, the notebooks' README.
+
 ## 0.29.0, 30 Oct 2026
 
 Chunk 12 continues: H3's code, the last of the secondary family, written and rehearsed on the blinded pilot, with
