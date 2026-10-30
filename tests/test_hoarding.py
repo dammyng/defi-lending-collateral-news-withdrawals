@@ -228,6 +228,9 @@ def test_hoarding_that_grows_with_utilisation_is_found(settings):
     assert r["kinds"].loc["allocator", "in the sample"] == 12 and r["kinds"].loc["wrapper", "in the sample"] == 0
     assert r["describe"]["vaults"] == 12 and 0 < r["describe"]["vault-days with redemptions"] < 1
     assert len(r["largest"]) == 10 and r["largest"].index[0] == w["allocators"][-1]      # the largest redeems most
+    a = r["attrition"]
+    assert a["vault-days"].iloc[-1] == len(r["sample"]) and a["vault-days"].is_monotonic_decreasing
+    assert a["vaults"].iloc[0] == 12 and a["vault-days"].iloc[0] == 12 * (DAYS + 1)         # with the day before
     c = r["curve"]
     assert (np.diff(c["cash kept"]) > 0).all() and np.allclose(c["cash kept"], c["extra withdrawn"], atol=0.02)
     lay = r["layers"]

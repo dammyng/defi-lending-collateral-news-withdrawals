@@ -422,6 +422,25 @@ def sample(d: pd.DataFrame, kinds: pd.Series, start: pd.Timestamp, end: pd.Times
     return d.loc[keep].reset_index(drop=True)
 
 
+def attrition(d: pd.DataFrame, kinds: pd.Series, start: pd.Timestamp, end: pd.Timestamp,
+              min_usd: float = MIN_USD) -> pd.DataFrame:
+    """How the sample comes about: the allocators' vault-days in the window, then those left after each of `sample`'s
+    rules in turn, with their vaults."""
+    x = d[d["vault"].map(kinds).eq("allocator") & (d["day"] >= start) & (d["until"] <= end)]
+    rules = [("the allocators' vault-days in the window", pd.Series(True, index=x.index)),
+             ("both days read", x["ok"].astype(bool) & x["ok_prev"].astype(bool)),
+             ("total assets above zero the day before", x["TA_prev"] > 0),
+             (f"total assets of ${min_usd / 1e6:.0f}m or more the day before", x["ta_prev_usd"] >= min_usd),
+             ("holds a pool of its asset, with a utilisation, at the day's start", x["u10"].notna()),
+             ("own flows no larger than the vault", (x["r"] <= 1) & (x["dep"] <= 1))]
+    keep = pd.Series(True, index=x.index)
+    rows = []
+    for name, m in rules:
+        keep &= m.fillna(False).astype(bool)
+        rows.append({"rule": name, "vault-days": int(keep.sum()), "vaults": int(x.loc[keep, "vault"].nunique())})
+    return pd.DataFrame(rows).set_index("rule")
+
+
 def winsorised(s: pd.DataFrame, q: float = WINSOR) -> pd.DataFrame:
     """The sample with r, dep, w, nw and dc each clipped at its q and 1 - q quantiles, and r x u10 again."""
     s = s.copy()
@@ -718,6 +737,7 @@ def run(settings, window: str = "confirmatory") -> dict:
             checks[name] = {"error": str(e)}
     weekly_res = None if "error" in checks["weekly"] else checks["weekly"]
     return {"window": window, "vaults": vaults, "kinds": kinds_table(vaults, d, s, start, end),
+            "attrition": attrition(d, vaults["kind"], start, end),
             "describe": describe(s, d, withdrawn_usd(settings, start, end), start, end),
             "largest": largest(s, vaults), "sample": s,
             "main": main, "table": table(main), "reading": reading(main, weekly_res), "checks": checks,

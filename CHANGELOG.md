@@ -3,6 +3,12 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.32.1, 30 Oct 2026
+
+Notebook 09 shows how its sample comes about, rule by rule (`hoarding.attrition`): descriptive, no rule or reading
+changes. Added after the notebook's rehearsal on the pilot window (8 seconds, no error), where only six allocators
+reach the sample, most vaults having come later; before any run on the confirmatory window.
+
 ## 0.32.0, 30 Oct 2026
 
 Exploratory, for the paper: the allocators' cash hoarding, the second analysis decided on 27 October 2026
