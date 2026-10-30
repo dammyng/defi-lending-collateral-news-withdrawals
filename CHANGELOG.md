@@ -3,6 +3,24 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.29.0, 30 Oct 2026
+
+Chunk 12 continues: H3's code, the last of the secondary family, written and rehearsed on the blinded pilot, with
+the record that will register it (decided with the author on 30 October 2026, docs/decisions.md, fourth table).
+Nothing registered changes: `ch1runs g2` and `ch1runs g2s` still pass. D7 was frozen the same day (git tag
+`exits-v1` on 2656e5c).
+
+- `ch1runs.h3`: `claims`, equation (4) on D7: e, the share of the feasible exit withdrawn over 24 hours, on S1 × log
+  b × U (β_w, the registered statistic), S1 × log b, log b × U and W (log b, log tenure, the 90-day exits, the
+  wallet's type alone and times S1, U and S1 × U, log gas cost × log b), by weighted least squares with D7's weights
+  and pool × hour effects, Driscoll–Kraay errors at 48 hours and the fixed-b p-value; a conditional logit on the exit
+  indicator and every Aave v3 lending pool as checks; the family's table with all four; the guard that refuses the
+  confirmatory window until the tag `code-g2h3`. `record`: H3's record, `docs/g2h3_record.json`, and its check,
+  `ch1runs g2h3` (the data, D7's freeze and files, G2's and G2s's records, the settings, every file).
+- Notebook 07, `07_h3_claims.ipynb`, rehearsed on the pilot (no error); tests/test_h3.py.
+- Docs: decisions.md (fourth table: H3's model), pipeline.md (chunk 12: D7's freeze, H3's code; the module map), the
+  README and the notebooks' README.
+
 ## 0.28.0, 30 Oct 2026
 
 Chunk 12 continues: the wallets' exit histories, D7, H3's risk-set sample, with its checks and a checksum file of

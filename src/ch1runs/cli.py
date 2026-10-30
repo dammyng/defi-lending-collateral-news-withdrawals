@@ -1122,6 +1122,18 @@ def cmd_g2s(settings: Settings, args) -> int:
     return _print_checks("G2s", record.check(settings))
 
 
+def cmd_g2h3(settings: Settings, args) -> int:
+    """H3's registration, the last of the secondary family: write its record (docs/g2h3_record.json), or check it."""
+    try:
+        from ch1runs.h3 import record
+    except ImportError as exc:
+        raise SystemExit(f"`ch1runs g2h3` needs the analysis packages (requirements-analysis.txt): {exc}") from exc
+    if args.write:
+        _print(record.write(settings))
+        return 0
+    return _print_checks("G2s, H3", record.check(settings))
+
+
 def cmd_g2(settings: Settings, args) -> int:
     """Gate G2: write the record of the registered analysis (docs/g2_record.json), or check it."""
     try:
@@ -1437,6 +1449,11 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--write", action="store_true",
                    help="write the record from the committed code (before the tag code-g2s only)")
     s.set_defaults(func=cmd_g2s)
+    s = sub.add_parser("g2h3", help="chunk 12: check H3's record (docs/g2h3_record.json) against the code, the data, "
+                                    "D7's freeze, G2's and G2s's records and the tag code-g2h3")
+    s.add_argument("--write", action="store_true",
+                   help="write the record from the committed code (before the tag code-g2h3 only)")
+    s.set_defaults(func=cmd_g2h3)
     return p
 
 
