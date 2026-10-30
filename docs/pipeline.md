@@ -2161,6 +2161,40 @@ print(P.pull(load_settings()))"
 print(P.run(load_settings())['reading'])"
 ```
 
+**What it found (exploratory).** The logs were pulled on 30 October 2026 (17,723 logs, 15,380 swaps, 18 months) and
+the test run once, after 77072a3, the commit that holds its readings. Its tables are kept with the data,
+`reports/exploratory/claimprice_2026-10-30/`.
+
+| Period | Swaps | aWETH sold into the pools | Discount on sales | Median discount after a swap |
+| --- | --- | --- | --- | --- |
+| Before the exploit (4 April 2025 to 17:00 UTC on 18 April 2026) | 1,899 | 12.4 | 21.6% | 0.45% |
+| The lock (20:00 on 18 April to 15:00 on 29 April) | 11,506 | 167,710 | 1.29% | 1.10% |
+| After it (to 1 October) | 1,975 | 432 | 0.18% | 0.04% |
+
+The readings: before the exploit, *below par*; in the lock, *a discount*, *about the modelled loss* (B = 1.66%: the
+modelled 1.54% and 0.12% of interest waited for); after the lock, *a discount persisted*. In the lock the sellers
+gave up 2,170 WETH, about $5.0m; 0xb6dab6…, opened on 19 April, took 120,473 aWETH at 0.83% below par, the older pool
+47,237 at 2.48%. Day by day the discount was 2.6% on 19 April, 1.3% on the 20th, 0.8% on the 21st, 0.3% on the 22nd
+and 23rd, and 0.11% to 0.22% from the 24th to the lock's end. D1 has 371,346 WETH of aWETH retired against WETH debt
+in the lock (`repay_with_atokens`) and 244,283 WETH withdrawn.
+
+**Readings.** Before the exploit the pools held almost nothing (12 aWETH sold in a year, at the prices a near-empty
+pool gives), so *below par* says nothing about the claim. In the lock the claim traded on average 1.3% below par,
+about the shortfall modelled on Core WETH, but the average hides a fall: from 2.6% on the first full day to within
+0.3% of par by 22 April, a week before cash came back, and within 0.2% from 24 April. From then a buyer waited at
+most five days at 4.25% a year (0.06% at most), so the price left about 0.1% (0.09% to 0.21%) for the expected loss
+on Core's claims, a fifteenth of the modelled 1.54%. After the lock the 0.18% comes from the week to 6 May, while the
+pool was still nearly full; from the deficit's recording on, aWETH traded within 0.1% of par, as the withdrawal
+arbitrage keeps it (the look after the run, below).
+
+**Limits.** Two pools only: CoW Protocol's solvers and trades over the counter are not seen. The discount mixes the
+expected loss with the cost of waiting and a premium for cash at once, so the prices near par bound the expected loss
+from above rather than measure it. It is the marginal trader's view, not the pure suppliers'.
+
+**A look after the run, not registered.** The period after the lock split at the deficit's recording (18:00 UTC on 6
+May): before it, 70 sales of 125 aWETH at 0.39% below par; after it, 1,181 sales of 307 aWETH at 0.10%, the median
+price after a swap 0.01% to 0.05% below par month by month (`after_by_month.csv`).
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
