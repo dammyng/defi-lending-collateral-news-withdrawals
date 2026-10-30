@@ -96,3 +96,35 @@ def test_the_checks_catch_a_vault_list_that_moved(settings, store):
     A.build_allocators(s, client, store, hidx, A.vault_months(s))
     A.build_vault_list(s, client, store, hidx, vaults=[{**A.read_vaults(store)[0], "address": "0x" + "ab" * 20}])
     assert not qa_allocators(s, store)
+
+
+def test_the_reads_before_a_vault_exists_are_counted_apart(settings, store):
+    s, client, hidx, b = world(settings, store)
+    # the wrapper enters the pools only on 1 February, and has no totalAssets() before: those two days fail apart
+    d1 = store.read(store.partition(A.D1, market="aave_core", month="2024-01")).to_pylist()
+    rows = [r for r in d1 if r["owner"] != WRAPPER]
+    h = to_unix(utc(2024, 2, 1, 16))
+    store.write(pa.table({"market": [r["market"] for r in rows], "reserve": [r["reserve"] for r in rows],
+                          "owner": [r["owner"] for r in rows],
+                          "block_number": pa.array([r["block_number"] for r in rows], pa.int64()),
+                          "hour_utc": pa.array([to_unix(r["hour_utc"]) for r in rows], pa.timestamp("s", tz="UTC"))}),
+                store.partition(A.D1, market="aave_core", month="2024-01"), name="D1_ledger")
+    store.write(pa.table({"market": ["aave_core"], "reserve": ["0x" + "77" * 20], "owner": [WRAPPER],
+                          "block_number": pa.array([b["red"] + 50], pa.int64()),
+                          "hour_utc": pa.array([h], pa.timestamp("s", tz="UTC"))}),
+                store.partition(A.D1, market="aave_core", month="2024-02"), name="D1_ledger")
+
+    def total(a, block, born=b["red"]):
+        if block < born:
+            raise ValueError("no contract yet")
+        return encode(["uint256"], [7_000 * DEC])
+
+    client.register(WRAPPER, selector("totalAssets()"), total)
+    A.build_allocators(s, client, store, hidx, A.vault_months(s))
+    assert A.read_vaults(store)[1]["first_event_utc"] == h
+    cash = store.read_all(A.CASH).to_pylist()
+    assert sum(not r["total_ok"] for r in cash if r["vault"] == WRAPPER) == 2
+    assert qa_allocators(s, store)
+    report = json.loads((s.reports_dir / "qa" / "chunk12_allocators.json").read_text())
+    read = next(c for c in report["checks"] if "first study-pool event" in c["check"])
+    assert read["pass"] and "2 of 3 failed" in read["detail"], read           # the vault's own 30 January read

@@ -7,7 +7,9 @@ analysis, decided on 27 October 2026, docs/decisions.md).
 * every month of the hourly state has its logs, its decoded flows (from the logs as they are now) and its daily cash
   reads (for the vault list as it is now);
 * every log is decoded: no unknown topic and no decoding error;
-* each vault's balance of its asset and its totalAssets() were read on 99% of its vault-days or more;
+* the vaults' balances of their assets and their totalAssets() were read on 99% of their vault-days or more, from
+  each vault's first study-pool event on; the days read before it, from up to 31 days earlier, are counted apart, as
+  a vault may not exist yet then and its totalAssets() cannot answer (0.34.1);
 * each event moves assets and shares (a deposit or redemption of nothing is counted, not failed).
 
 Tables: the vaults by asset (vaults, events, the pools they touch) and month by month (deposits, redemptions, vault-days
@@ -21,6 +23,7 @@ from typing import Any
 
 from ch1runs import allocators as A
 from ch1runs.qa import _write
+from ch1runs.util import unix_seconds
 
 NAME = "chunk12_allocators"
 READ_SHARE = 0.99
@@ -42,9 +45,10 @@ def qa_allocators(settings, store) -> bool:
     events: Counter = Counter()
     zero = 0
     by_month = []
-    reads = fails = 0
+    reads = fails = lead = lead_fails = 0
     per_vault = Counter()
     addresses = sorted(v["address"] for v in vaults)
+    first_day = {v["address"]: (v["first_event_utc"] // A.DAY) * A.DAY for v in vaults}
     for month in A.vault_months(settings):
         src, flows, cash = (store.partition(t, month=month) for t in (A.SOURCE, A.FLOWS, A.CASH))
         if not (src.is_file() and flows.is_file() and cash.is_file()):
@@ -63,13 +67,23 @@ def qa_allocators(settings, store) -> bool:
             per_vault[r["vault"]] += 1
             if int(r["assets"]) == 0 or int(r["shares"]) == 0:
                 zero += 1
-        c = store.read(cash, columns=["cash_ok", "total_ok"]).to_pydict()
-        n = len(c["cash_ok"])
-        bad = sum(not (a and b) for a, b in zip(c["cash_ok"], c["total_ok"], strict=True))
+        t = store.read(cash, columns=["vault", "day_utc", "cash_ok", "total_ok"])
+        c = t.to_pydict()
+        days = unix_seconds(t.column("day_utc")).tolist()
+        n = bad = n_lead = bad_lead = 0
+        for vault, day, a, b in zip(c["vault"], days, c["cash_ok"], c["total_ok"], strict=True):
+            before = day < first_day.get(vault, 0)
+            n_lead += before
+            bad_lead += before and not (a and b)
+            n += not before
+            bad += (not before) and not (a and b)
         reads += n
         fails += bad
+        lead += n_lead
+        lead_fails += bad_lead
         by_month.append({"month": month, "deposits": k.get("deposit", 0), "redemptions": k.get("redemption", 0),
-                         "vault-days read": n, "failed": bad})
+                         "vault-days read": n, "failed": bad, "days before the first event": n_lead,
+                         "of them failed": bad_lead})
     checks.append({"check": "every month of the hourly state has its logs, decoded flows and daily cash reads, for "
                             "the vault list and the logs as they are now", "pass": not missing and not stale,
                    "detail": "; ".join(x for x in (f"missing: {', '.join(missing[:6])}" if missing else "",
@@ -79,9 +93,11 @@ def qa_allocators(settings, store) -> bool:
                    "pass": unknown == 0 and errors == 0, "detail": f"{unknown} unknown, {errors} errors; "
                                                                    f"{sum(events.values())} events"})
     share = 1 - fails / reads if reads else 0.0
-    checks.append({"check": f"each vault's cash and totalAssets() were read on {READ_SHARE:.0%} of its vault-days or "
-                            "more", "pass": bool(reads) and share >= READ_SHARE,
-                   "detail": f"{share:.2%} of {reads} vault-days"})
+    checks.append({"check": f"the vaults' cash and totalAssets() were read on {READ_SHARE:.0%} of their vault-days or "
+                            "more, from each vault's first study-pool event on (the days before it counted apart)",
+                   "pass": bool(reads) and share >= READ_SHARE,
+                   "detail": f"{share:.2%} of {reads} vault-days; before the first event, {lead_fails} of {lead} "
+                             "failed (a vault not yet deployed has no totalAssets())"})
     checks.append({"check": "each event moves assets and shares (those of nothing are counted)", "pass": True,
                    "detail": f"{zero} of {sum(events.values())} move nothing"})
     by_asset: dict[str, dict] = defaultdict(lambda: {"vaults": 0, "events": 0, "pools": 0})

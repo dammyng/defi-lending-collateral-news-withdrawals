@@ -3,6 +3,15 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.34.1, 30 Oct 2026
+
+`qa allocators` counts the vaults' daily reads from each vault's first study-pool event on, and the days read before
+it (from up to 31 days earlier) apart. A vault often did not exist yet then, so its totalAssets() could not answer:
+on the full R20 pull of 30 October 2026, 9,683 of the 12,916 lead days failed, against 1,218 of the 204,612 days
+from the first event (99.40% read), which the check had pooled into 94.99% and failed. The analysis reads only the
+days with both reads and a study-pool balance, so nothing it uses changes. tests/test_allocators.py adds a vault
+that is not deployed before its first event.
+
 ## 0.34.0, 30 Oct 2026
 
 Exploratory: H6, loss buffers (Experimental design v2, H6 and equation (7)). Nothing registered changes: no record
