@@ -3,6 +3,20 @@
 All notable changes to the pipeline. Changes to the design itself go in the design document's deviations
 log; [docs/decisions.md](docs/decisions.md) lists the ones made while writing the code.
 
+## 0.27.0, 30 Oct 2026
+
+Exploratory, after the secondary family's one run (G3s): why H1-S's β_c came out negative. Nothing registered
+changes: no record names these files, and `ch1runs g2` and `ch1runs g2s` still pass.
+
+- `ch1runs.exploratory`, a package for analyses written after a registered result to read it. `concentration`:
+  H1-S's C taken apart, log C = log c10 + log p − log b (the top ten's share of the pure suppliers' balance, their
+  share of supply, and spare cash over supply); equation (1b) with the three parts' products with S1 freed
+  (`split`), on the primary sample and on every Aave v3 lending pool; the parts beside equation (2)'s bins
+  (`at_the_kink`); and the registered β_c without each pool (`without_each_pool`). Its readings are written in the
+  module, and were committed before it was run on the confirmatory window.
+- Notebook 06, `06_h1s_concentration.ipynb`; tests/test_exploratory.py.
+- Docs: pipeline.md (G3s: the exploratory notebook; the module map), the notebooks' README, the README.
+
 ## 0.26.0, 29 Oct 2026
 
 Chunk 12 begins: the code of the secondary hypotheses H1-S, H2 and H4, the design's Holm family with H3 to follow,

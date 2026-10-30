@@ -1699,6 +1699,14 @@ bins show falling above the kink; telling the two apart would be an exploratory 
 H4's interval reaches 1.75% of balance over a day, about a typical day's outflow (1.73%), so it does not rule out an
 effect of that size, and its sign turns with nearer controls.
 
+**Exploratory, after the run.** Notebook 06 (`exploratory/concentration.py`, 0.27.0) asks why H1-S's sign turned.
+Log C is the sum of three parts, log c10 + log p − log b: the top ten's share of the pure suppliers' balance
+(concentration within the group whose outflow is the outcome), the pure suppliers' share of supply, and minus the
+log of spare cash over supply (the buffer's scarcity). Equation (1b) frees their products with S1; equation (2)'s
+bins hold the response's shape in utilisation free beside concentration; and β_c is estimated without each pool.
+Its readings were written in the module and committed before it was run on the confirmatory window; it tests
+nothing.
+
 ## Chunks 11 and 12
 
 * **11. Confirmatory analysis.** Done (above): data v2.2 frozen on 29 October, G2 passed the same day (0.25.0's
@@ -1711,7 +1719,7 @@ effect of that size, and its sign turns with nearer controls.
   pipeline pulls 17 October 2026 to 31 March 2027 and runs equation (1) once; the reproducibility
   package in week 32.
 
-## Module map (version 0.26.0)
+## Module map (version 0.27.0)
 
 | Module | Role |
 | --- | --- |
@@ -1792,4 +1800,5 @@ effect of that size, and its sign turns with nearer controls.
 | `secondary/events.py` | H4, equation (5): borrower-driven liquidity shocks (candidates, bursts, the borrower rule from D1 and D2, the conditions on news, governance and A6), matched controls, the stacked event study with errors clustered by stack, flat-rate events below the kink, the pre-trend and S1 after events (chunk 12, 0.26.0) |
 | `secondary/family.py` | The family's table: each registered statistic, its two-sided p-value and Holm's adjustment, H3's counting as 1 until it is in (chunk 12, 0.26.0) |
 | `secondary/record.py` | The secondary family's registration: the record `docs/g2s_record.json` and its check, `ch1runs g2s` (chunk 12, 0.26.0) |
+| `exploratory/concentration.py` | Exploratory, after G3s: H1-S's C taken apart into concentration within the pure suppliers, their share of the pool and the buffer, freed in equation (1b), beside equation (2)'s bins, and β_c without each pool; its readings written in the module before it was run (chunk 12, 0.27.0) |
 | `cli.py` | The `ch1runs` command |

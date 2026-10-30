@@ -66,7 +66,8 @@ record and its check (`ch1runs g2s`), to be registered by the tag `code-g2s` bef
 confirmatory window; H4's flat-rate events are those below the kink (decided with the author). G2s was passed on 30
 October 2026 (git tag `code-g2s`), and notebook 05 run once: H1-S's β_c is significant with the sign against its
 prediction (−0.00096, p = 0.007, 0.029 after Holm's adjustment), and H2 and H4 are not (0.48 and 0.43 after it;
-docs/pipeline.md, G3s). The rest of chunk 12 is planned in [docs/pipeline.md](docs/pipeline.md).
+docs/pipeline.md, G3s). 0.27.0 adds notebook 06, exploratory, on why H1-S's sign turned. The rest of chunk 12 is
+planned in [docs/pipeline.md](docs/pipeline.md).
 
 | Chunk | Builds | Design tables | Status |
 | --- | --- | --- | --- |
@@ -159,7 +160,8 @@ ch1-liquidity-runs/
 ├── src/ch1runs/            the package (one module per step; see docs/pipeline.md)
 │   ├── analysis/           what the notebooks share: reading the tables, the charts' look, the blinding, the panel,
 │   │                       the estimator, randomisation inference, the power simulation
-│   └── secondary/          the secondary hypotheses H1-S, H2 and H4, and the family's record (chunk 12)
+│   ├── secondary/          the secondary hypotheses H1-S, H2 and H4, and the family's record (chunk 12)
+│   └── exploratory/        analyses written after a registered result, to read it (chunk 12)
 ├── notebooks/              the analysis, run in VS Code (see notebooks/README.md)
 ├── tests/                  offline tests: fake chain, fake RPC, simulated markets (tests/worlds.py)
 ├── tools/hand_checks/      the scripts of the hand checks of the 500 largest suppliers, kept as run
