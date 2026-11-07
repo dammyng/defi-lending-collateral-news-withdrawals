@@ -857,6 +857,5 @@ goes to OSF:
 ## Citation, licence and contact
 
 * **Citation:** see `CITATION.cff` (GitHub and Zenodo read it automatically).
-* **Licence:** the code is released under the MIT licence (`LICENSE`). Suggested for the deposited data
-  and documentation: CC BY 4.0 (to be confirmed before the deposit).
-* **Contact:** Damilola Kassim, Aston University.
+* **Licence:** the code is released under the MIT licence (`LICENSE`). The deposited data and documentation are released under CC BY 4.0.
+* **Contact:** Damilola Kassim, Aston University, kassimdamilola@outlook.com.
