@@ -11,10 +11,13 @@ minutes on a laptop, without an Ethereum node.
 | `REVIEWERS.md` | This guide (also at the top of the code) |
 | `ch1runs.bundle` | The code with its full git history and tags. Clone it rather than copying the code: the analysis lifts the blinding only when the tag `code-g2` is present. |
 | `ch1runs-el-data.zip` | The tables the analysis reads (2.3 GB), with their manifests, the frozen data's checksums, the blinding's secret and the executed notebooks (`data/reports/`). Its SHA-256 is in `ch1runs-el-data.zip.sha256`. |
-| `experimental_design_v2.pdf` | The design document (revision of 5 October 2026) with its deviations log |
 
 Not deposited: the exchanges' minute prices (`R10`), which come under the exchanges' own terms, and the raw logs and
 other raw tables from which the deposited tables were built. The hourly returns built from the prices are deposited.
+
+The design document is not deposited, because it covers the whole thesis chapter, and it is available from the
+author on request. `docs/g2_record.json` records the registered test as the code states it, and `docs/decisions.md`
+records, with dates, every choice that differs from or adds to the design.
 
 ## Setting up
 
