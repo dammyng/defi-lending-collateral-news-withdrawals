@@ -55,8 +55,9 @@ The script prints four things.
 
 Two points help in reading it.
 
-* Git dates are set by the author's machine, so they are not independent evidence. The independent record is the
-  e-mail of the blinding's fingerprint to the supervisors on 27 October 2026, before the code was registered.
+* Git dates are set by the author's machine, so they are not independent evidence. The fingerprint was committed but
+  not sent to anyone when it was drawn, so the checks show that the records agree with each other, not when each was
+  made.
 * In November 2026 the history was rewritten with git filter-repo to correct commit metadata. The rewrite changed
   every commit hash but no file, date or tag message. The gates' records, and documents written before then, quote
   the old hashes, and `docs/commit_map.txt` maps them to the current ones. The gates' check of the data's identity

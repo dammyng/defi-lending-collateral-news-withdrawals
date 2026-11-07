@@ -673,6 +673,10 @@ last valued the debt. The design asked for 50 hours; drawing four kinds tests th
 
 Newest first, each with its answer, then what was asked.
 
+* **Was the fingerprint e-mailed?** Answered on 7 November 2026 by the author: no. The fingerprint drawn on 27 October
+  2026 was committed (now 60cfa03) but not e-mailed to the supervisors, as the entry of 26 October planned, so its date
+  rests on git alone. Asked: the entry of 26 October on the blinding says the fingerprint is committed and e-mailed to
+  the supervisors the day it is drawn.
 * **The supervisors' confirmation (before G2).** Answered on 29 October 2026 by the author: the supervisors had
   confirmed the decisions of 24 to 29 October (the second table) before the tag `code-g2` was set that day, on
   31ef25c (G2 passed), the randomisation test's shifts among them as the code registers them (every whole-day shift

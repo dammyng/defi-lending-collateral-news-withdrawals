@@ -802,8 +802,8 @@ are then frozen again under a new tag; 0.25.0).
   (D6_outcomes) are separate tables, which only the analysis loader (`ch1runs.analysis.panel`) joins, and no
   check reads both. Until gate G2 the loader moves every shock column by a secret whole number of days (30 to
   153), each pool's gaps staying where they are, drawn once by `ch1runs blind` or notebook 02 and kept in the data
-  folder; its SHA-256 fingerprint is committed (`docs/blinding_fingerprint.txt`) and e-mailed to the supervisors,
-  so that at unblinding anyone can check that the number in use was fixed before any result was seen (it was drawn
+  folder; its SHA-256 fingerprint is committed (`docs/blinding_fingerprint.txt`),
+  so that at unblinding anyone can check the number in use against the fingerprint committed before any result was seen (it was drawn
   again once, on 27 October 2026, after a flaw in the code had shown the first: docs/decisions.md). Unblinding
   needs the git tag of the registered code, `code-g2`, set on 29 October 2026; the number, shown at unblinding,
   was 81 days, and it matches the fingerprint committed on 27 October (docs/blinding_fingerprint.txt).

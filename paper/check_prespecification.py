@@ -63,8 +63,8 @@ def main():
     text = (root / "docs" / "blinding_fingerprint.txt").read_text()
     drawn = re.search(r"^drawn (\S+)", text, re.M)
     print(f"  the blinding's fingerprint was drawn at {drawn.group(1) if drawn else '?'} "
-          "(docs/blinding_fingerprint.txt); git dates are set by the author's machine, so the independent record "
-          "is the e-mail of the fingerprint to the supervisors that day")
+          "(docs/blinding_fingerprint.txt); git dates are set by the author's machine, and the fingerprint was not "
+          "sent to anyone at the time, so these dates are not independent evidence")
 
     print("\n2. The blinding")
     print(f"  the secret matches the committed fingerprint: {blinding.check(settings)} "

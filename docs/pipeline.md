@@ -1319,7 +1319,7 @@ packages (pandas, matplotlib, DuckDB, the notebook kernel) are installed apart f
   had shown the first: docs/decisions.md), uniformly between 30 and 153, by which every
   column of D6_shocks is moved forward, for all pools together, circularly within the analysis window, until G2.
   The number and a salt are kept in `<data>/blinding/s1_shift.json`; their SHA-256 goes into
-  `docs/blinding_fingerprint.txt`, committed and e-mailed to the supervisors the day it is drawn. `ch1runs blind
+  `docs/blinding_fingerprint.txt`, committed the day it is drawn. `ch1runs blind
   --check` (or the notebook) checks that the secret still matches it.
 * **The blinded panel** (`analysis/panel.py`, `load_panel`). The only code that puts outcomes and shocks side by
   side: one row per pool and hour of a window (pilot, confirmatory or prospective) for a class of pools or a list
