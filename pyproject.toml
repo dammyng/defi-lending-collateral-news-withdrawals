@@ -9,7 +9,7 @@ description = "Data pipeline for Chapter 1: liquidity buffers and run incentives
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-authors = [{ name = "KD" }]
+authors = [{ name = "Damilola Kassim" }]
 keywords = ["DeFi", "Aave", "bank runs", "global games", "Ethereum", "reproducibility"]
 classifiers = [
   "Programming Language :: Python :: 3",

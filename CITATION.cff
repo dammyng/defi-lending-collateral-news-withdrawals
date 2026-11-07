@@ -1,16 +1,14 @@
-# Fill in the placeholders before depositing on OSF.
 cff-version: 1.2.0
 message: "If you use this code or the data it builds, please cite it as below."
 title: "Liquidity buffers and run incentives in decentralised lending: data pipeline (Chapter 1)"
-version: 0.15.0
-date-released: 2026-10-26
+version: 0.37.0
+date-released: 2026-11-07
 license: MIT
 authors:
-  - family-names: "<Surname>"
-    given-names: "<Given names>"
+  - family-names: "Kassim"
+    given-names: "Damilola"
     affiliation: "Aston University"
-    # orcid: "https://orcid.org/0000-0000-0000-0000"
-repository-code: "<OSF or Git repository URL>"
+repository-code: "https://osf.io/h4k5w/"
 keywords:
   - decentralised finance
   - bank runs

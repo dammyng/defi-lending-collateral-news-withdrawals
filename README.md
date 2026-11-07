@@ -828,6 +828,9 @@ Choices that differ from, or add to, the design document are explained in
 
 ## The replication package (OSF, at the end)
 
+The package for the Economics Letters submission is deposited at [osf.io/h4k5w](https://osf.io/h4k5w/), private
+until publication, with a view-only link for the reviewers ([REVIEWERS.md](REVIEWERS.md) lists what it holds).
+
 Nothing is registered or published while the work is under way (decided on 26 October 2026): the design's gates
 G0 to G3 are internal milestones, each recorded by a git tag and, for the data, by `CHECKSUMS.sha256`, and the
 deviations log keeps its role as the record of every change. When the chapter is done, one replication package
@@ -856,4 +859,4 @@ goes to OSF:
 * **Citation:** see `CITATION.cff` (GitHub and Zenodo read it automatically).
 * **Licence:** the code is released under the MIT licence (`LICENSE`). Suggested for the deposited data
   and documentation: CC BY 4.0 (to be confirmed before the deposit).
-* **Contact:** `<name, institution, email>`.
+* **Contact:** Damilola Kassim, Aston University.
