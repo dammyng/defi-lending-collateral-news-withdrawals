@@ -6,6 +6,9 @@ manifest, and checked before the next step uses it. The one exception, as the de
 transaction metadata of chunk 6 (R13), which comes from Google's public Ethereum dataset on BigQuery and is
 checked there against the logs read from the chain, log by log, and against the endpoint on a sample.
 
+**Reviewers of the Economics Letters submission** can start with [REVIEWERS.md](REVIEWERS.md), which checks the
+pre-specification and reproduces the main result from the deposited tables in a few minutes.
+
 **Status, version 0.25.0 (29 October 2026).** Chunks 1 to 10 of 12 are written and run, and chunk 11 has begun;
 the code passes 366 offline tests (a simulated chain, Aave, Compound v3 and Morpho Blue markets, Sky contracts, stablecoins,
 governance contracts, DEX pools, exchange files and a fake BigQuery; no network; R12's query also runs on
